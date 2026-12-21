@@ -15,7 +15,7 @@ releases older than 3.0, and those never come first anyway.
 
 ## How it ranks
 
-- **The Kickstart decides, where it is a chip.** Without a PiStorm, the ROM
+- The Kickstart decides, where it is a chip. Without a PiStorm, the ROM
   chosen on the Machine step is the one fitted in the machine. Only releases
   that run on it are suggested, and one **made for** it comes first, newest
   first: 3.9 on a 3.1 chip with a 68020, 3.2 on a 3.2 chip. One that only runs
@@ -23,10 +23,10 @@ releases older than 3.0, and those never come first anyway.
   the pairing with a documented crash - comes after, and says so.
 - **On a PiStorm the Kickstart is a file**, so any release's own ROM can be
   had: the newest release that runs, on its own ROM.
-- **No ROM given, without a PiStorm:** the newest release that runs with an
+- No ROM given, without a PiStorm: the newest release that runs with an
   accelerator, the newest on a Kickstart the machine takes as its own without
   one - and the suggestion asks for the ROM, since the chip decides.
-- **The processor:** 3.5 and 3.9 need a 68020; 3.2 and the floppy releases run
+- The processor: 3.5 and 3.9 need a 68020; 3.2 and the floppy releases run
   on a 68000.
 
 ## The matrix

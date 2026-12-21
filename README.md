@@ -851,12 +851,12 @@ is not the same as an Amiga drawing a screen from it.
 The System step asks a single question about where the card's contents come
 from, because the answers are alternatives rather than additions:
 
-- **Default** - a new drive, which can then have AmigaOS installed onto it
+- Default - a new drive, which can then have AmigaOS installed onto it
   from your floppy images or from an AmigaOS 3.2, 3.5 or 3.9 CD image, or be
   left as bare formatted partitions.
-- **PiMiga installation** - its drives, games and demos wholesale, with the
+- PiMiga installation - its drives, games and demos wholesale, with the
   graphics driver replaced for the target machine.
-- **Amiga hard disk image** - the partition scheme and contents of an existing
+- Amiga hard disk image - the partition scheme and contents of an existing
   `.hdf`, again with the graphics driver adapted.
 
 Choosing one drops the source it replaces. A PiMiga folder left behind after an
@@ -1037,13 +1037,13 @@ everything else on the boot partition.
 Three things follow from that, and each is handled rather than left to the
 person:
 
-- **It is published for some boards and not others.** There is no bare
+- It is published for some boards and not others. There is no bare
   Raspberry Pi build, so choosing it for that board would silently leave the
   release's own kernel in place; the row refuses instead and says why, and a
   build driven from a saved job or the command line stops rather than writing
   a card whose kernel is not the one asked for.
 - **It is built against 1.1**, so it cannot be laid over an older release.
-- **The two halves can be different ages.** The kernel is Emu68 1.1.0-alpha.2
+- The two halves can be different ages. The kernel is Emu68 1.1.0-alpha.2
   (28 July 2026) while the current official release is 1.1.0-beta.1 (1
   September). The build reads the version string out of *both* kernels - the
   one the release shipped and the one that replaced it - and says both in the
@@ -1099,7 +1099,7 @@ spindle it is far worse.
 
 Two ways round it, both worth more than any change here:
 
-- **Build straight to the card.** Reads come off the USB disk and writes go to
+- Build straight to the card. Reads come off the USB disk and writes go to
   the SD card, so nothing contends, and it saves writing the image out
   afterwards as a separate pass. The size box also locks to the card's real
   capacity, which is the other thing that has bitten.
@@ -1347,7 +1347,7 @@ The order matters, because only the last step cannot be undone:
 1. Patch `de_HighCyl` on the last partition, and `rdb_Cylinders` (offsets 64,
    80, 96, 100, and `rdb_HiCylinder` at 140 as `cylinders - 1`).
 2. Re-read the RDB and check the Amiga area now ends at or before the card.
-3. **Reformat the trimmed drive** - its file system was laid out for the old
+3. Reformat the trimmed drive - its file system was laid out for the old
    cylinder count. Check it is empty first; if it is not, it has to be emptied
    or the trim has to come from somewhere else.
 4. Shrink the MBR partition entry to end on the card's last sector.
@@ -1883,7 +1883,7 @@ A drawer moves with its program when nothing else uses it:
 - **Programs and Utilities** are shared by many packages and by Workbench, so
   they never move as a whole. Only `Programs/AWeb_APL` and
   `Utilities/AmiTimeKeeper` do.
-- **Workbench's own drawers** - Tools, Utilities, the trashcan and AmigaOS's
+- Workbench's own drawers - Tools, Utilities, the trashcan and AmigaOS's
   places - never move whole, even when only one package uses them. Emu68's
   tools are the only package in `Tools`, and 0.14.0 moved the whole drawer:
   the boot script's `Path` then looked for `Tools/Commodities` on the
@@ -2016,27 +2016,27 @@ best of what is: **Use Workbench 3.1 now**.
 
 It is worked out, not looked up (`core/suggest.py`):
 
-- **What each release needs:** the processor and the Kickstarts it runs on,
+- What each release needs: the processor and the Kickstarts it runs on,
   from the CD releases' own descriptions and the floppy releases' facts
   (`amigaos.FLOPPY_RELEASES`), and **when it came out**. The numbers do not
   say that: 3.5 and 3.9 are years older than 3.2.
-- **The machine:** the processor that will run the card (Emu68's 68040 on a
+- The machine: the processor that will run the card (Emu68's 68040 on a
   PiStorm, an accelerator's, or the stock one) and whether the screen is RTG,
   which needs a 3.x release.
-- **The Kickstart fitted decides, unless it can be soft-loaded.** Without a
+- The Kickstart fitted decides, unless it can be soft-loaded. Without a
   PiStorm the ROM chosen on the Machine step is the chip in the machine. Only
   releases that run on it are suggested, and one made for it comes first,
   newest first: an A600 with a 68020 card and a 3.1 chip gets AmigaOS 3.9, and
   with a 3.2 chip gets 3.2. 3.2 on a 3.1 chip, by soft-loading its modules at
   every boot, comes after and says why. On a PiStorm the Kickstart is a file,
   so the release's own ROM can always be had.
-- **The ranking otherwise:** with a PiStorm or an accelerator, the newest
+- The ranking otherwise: with a PiStorm or an accelerator, the newest
   release that runs. On a stock 68000 with no ROM given, the newest release
   on a Kickstart the machine takes as its own, which is 3.1 on an A500. With
   no ROM given and no PiStorm, it asks for the ROM.
 - **Every combination is listed** in `docs/os-suggestions.md`, redrawn from
   the code by `python3 tests/os_suggestions.py`.
-- **The Kickstart:** the release's best ROM first. 3.2 is best on its own 3.2
+- The Kickstart: the release's best ROM first. 3.2 is best on its own 3.2
   ROM (`best_kickstart`): it runs on 3.1 by loading its modules over it, and
   that is the combination with the documented crash. Next, one built for the
   machine's chipset, and the newest revision. The 3.2 CD carries its own
@@ -2053,9 +2053,9 @@ repair cannot lose files.
 
 What it looks for, and fixes where it can:
 
-* **MaxTransfer above `0x1FE00`** - the classic cause of silent data corruption
+* MaxTransfer above `0x1FE00` - the classic cause of silent data corruption
   on real hardware, and very common in images built for emulators.
-* **A transfer Mask that allows odd addresses.**
+* A transfer Mask that allows odd addresses.
 * A partition whose **file system handler is not in the RDB** and is not one
   Kickstart provides. PFS3 is the usual case; the handler can be lifted out of
   any other image that has one, and a PFS3 and PDS3 handler are the same binary,
@@ -2301,11 +2301,11 @@ there rather than left as an archive to unpack on the Amiga.
 Three decisions in it are worth writing down, because each was a check rather
 than a guess:
 
-- **Which `ahi.device`.** The archive ships `.000`, `.060` and a plain 68020+
+- Which `ahi.device`. The archive ships `.000`, `.060` and a plain 68020+
   build. Emu68 presents a 68040, so the plain one is right - and none of the
   binaries copied contains a floating point instruction, which was counted
   rather than assumed.
-- **Which prefs program.** AHI ships MUI and BGUI builds side by side. The MUI
+- Which prefs program. AHI ships MUI and BGUI builds side by side. The MUI
   build is used and `mui` is declared as a requirement. The BGUI one would
   avoid that dependency, and was passed over because its `bgui.library` carries
   floating point instructions - reasoning that [no longer
@@ -2314,7 +2314,7 @@ than a guess:
   dependency costs nothing. It also has to be **renamed**
   to `AHI` as it lands, because the icon in the archive is `AHI.info` and would
   otherwise point at nothing.
-- **The `AUDIO:` handler ships with its mountlist, or not at all.** ClassicWB's
+- The `AUDIO:` handler ships with its mountlist, or not at all. ClassicWB's
   Startup-Sequence runs `C:Mount >NIL: DEVS:DOSDrivers/~(#?.info)`, so a
   DOSDriver copied without `L:AHI-Handler` beside it is an error requester on
   every boot.
@@ -2526,7 +2526,7 @@ Writing to a card runs the build under `pkexec`, so it runs **as root** and
 therefore invisible to it. Two consequences, one merely wasteful and one not:
 
 - Every package was downloaded again, into root's cache.
-- **Roadshow was left off the card entirely.** Its publisher serves the archive
+- Roadshow was left off the card entirely. Its publisher serves the archive
   only to a browser, so it can never be downloaded; the copy that would have
   satisfied it was in the user's cache where the privileged build could not
   look. No Roadshow means no TCP/IP - so no networking at all, with NetSurf,
@@ -2631,17 +2631,17 @@ sources offer the same file **the one that lands first wins**. That was being
 settled by the order the build happened to run in, and it produced three
 separate faults:
 
-1. **The software never reached an imported drive at all.** Packages were
+1. The software never reached an imported drive at all. Packages were
    applied only by the floppy-install pass. Import a drive as DH0 without
    ticking the Workbench disks and every program in the list was silently
    left off the card.
-2. **With both, the floppy install was thrown away.** `_install_amigaos`
+2. With both, the floppy install was thrown away. `_install_amigaos`
    formatted DH0, installed Workbench and applied the packages; the content
    pass then re-created the same drive from the image, destroying all of it.
    A card built that way is the imported distribution and nothing else - which
    is exactly what a card built here turned out to be when its `Programs`
    drawer was read back: fifteen programs, none of them from this catalogue.
-3. **A package could never replace an older copy.** Whatever the drive or the
+3. A package could never replace an older copy. Whatever the drive or the
    floppies carried was there first, so the current release the user had
    ticked was skipped as "already present".
 
@@ -2870,15 +2870,15 @@ what it finds on the Programs tab beside the other three lists - refreshed by
 the auto-config button, and never acted on by itself, because a drawer goes
 whole:
 
-* **Empty by construction** - a drawer whose tree holds no files at all. Icons
+* Empty by construction - a drawer whose tree holds no files at all. Icons
   do not count; a drawer of nothing but `.info` files is empty to anybody using
   the card. A *scaffold* - many drawers around almost no files, which is what a
   WHDLoad collection's A-Z letter drawers look like - is offered as a question
   defaulting to keep, because "almost empty" is a judgement.
-* **Emulator-only** - a drawer whose every readable file invokes one of the
+* Emulator-only - a drawer whose every readable file invokes one of the
   commands in `compat.EMULATOR_COMMANDS`. Recognised by what the files do, not
   by what they are called.
-* **An assign whose target is going** - `A-Games:` points at `SYS:Games`, and a
+* An assign whose target is going - `A-Games:` points at `SYS:Games`, and a
   card that leaves that drawer out has an assign to a drawer that is not there.
   Everything reading from it then fails and the boot says nothing anybody would
   connect to the choice that caused it.
@@ -3130,7 +3130,7 @@ The new entries, and what was learned fitting them:
 | Tools | Scout |
 | Emu68 and the Pi | Emu68's own tools (EmuControl, Emu68Info, Emu68EDID, ListDeviceTree), and SetClockI2C for a clock module on the Pi |
 
-* **AmiSSL is installed, not staged.** It used to be unpacked into
+* AmiSSL is installed, not staged. It used to be unpacked into
   `Storage/Install` for its installer to be run on the Amiga, and until
   somebody did, YAM, NetSurf and everything else that asks for it failed. It
   is now laid out as that installer lays it out for a self-contained install on
@@ -3140,7 +3140,7 @@ The new entries, and what was learned fitting them:
   per processor, and the card gets the 68060's on a 68060 and the 68020-40
   build otherwise. Booted in FS-UAE from a 3.2 build, `OpenSSL version` answers
   with AmiSSL 5.27 loaded.
-* **The clock is the host's time zone.** UnZip's readme says that without
+* The clock is the host's time zone. UnZip's readme says that without
   `TZ` it treats the UTC times in modern archives as local time, and
   AmiTimeKeeper takes only an offset from Locale unless it is given a rule. The
   card gets `ENVARC:TZ` and a `TZ=` line in AmiTimeKeeper's settings, both the
@@ -3148,12 +3148,12 @@ The new entries, and what was learned fitting them:
   `GMT0BST,M3.5.0/1,M10.5.0` in Britain - so daylight saving is right too.
   Where the host has none, `TZ` is left out and AmiTimeKeeper's settings are
   written without it.
-* **The freeware adventures are in ScummVM's launcher.** They used to be
+* The freeware adventures are in ScummVM's launcher. They used to be
   copied into `Games/ScummVM/games` and ScummVM opened to an empty list until
   each drawer was found with Add Game. `scummvm.ini` is now the one ScummVM
   ships, with a section for each game ticked beside it - as Add Game writes
   them, its path taken from where that game is put.
-* **A package never puts an older file over the system's own.** Ticking a
+* A package never puts an older file over the system's own. Ticking a
   package used to push the system's copy of every file it carries aside, with
   no comparison - so on AmigaOS 3.2 the WarpJPEG, WarpPNG and akGIF datatypes,
   and Picasso96's V43 `picture.datatype`, would each have replaced a newer,
@@ -3183,12 +3183,12 @@ The new entries, and what was learned fitting them:
   which missed 2.04, 3.0 and the A3000's ROM that WHDLoad also takes; it is
   now every released Kickstart there is a table for. A patched or damaged ROM
   does not add up and is left out, as WHDLoad would refuse it.
-* **A rolling release is looked up, not named.** YAM's only build that speaks
+* A rolling release is looked up, not named. YAM's only build that speaks
   current TLS is a nightly release that keeps its three newest files, so a fixed
   address would stop working within weeks. A download can name a GitHub release
   and a pattern, and the newest matching file is fetched; offline, the newest
   cached one is used.
-* **An archive inside the archive.** id's shareware episodes are DOS
+* An archive inside the archive. id's shareware episodes are DOS
   self-extractors inside a zip, DOOM's split over two files; they are joined
   and unpacked with 7-Zip. Both payloads match id's published checksums, and
   Quake's licence is installed beside its data.
@@ -3197,7 +3197,7 @@ The new entries, and what was learned fitting them:
   `brcm-sdhc.device` on a Pi 3 and `brcm-emmc.device` on a Pi 4 or CM4, and is
   left out, with a log line, when no Pi was chosen. It is mounted on request,
   never at boot - see below.
-* **Nothing new runs at boot that an emulator cannot prove.** A card rebuilt
+* Nothing new runs at boot that an emulator cannot prove. A card rebuilt
   with this catalogue crashed the moment the A1200 started, and booted
   perfectly in FS-UAE. Two additions were the difference, both talking to the
   Pi's own hardware, which FS-UAE has not got: fat95's mountlist for the SD
@@ -3214,7 +3214,7 @@ The new entries, and what was learned fitting them:
   The boot check that should have caught the second one did not, because the
   build it ran ticked both TCP/IP stacks, and with two the WiFi interface file
   - and with it the wait - is left out.
-* **Nothing in a startup line may hold the boot.** Booted in FS-UAE with every
+* Nothing in a startup line may hold the boot. Booted in FS-UAE with every
   package ticked, the 3.2 drive stopped dead at `SetClockI2C LOAD`, waiting for
   an I2C controller that is not there; it now runs in the background, and the
   same drive reaches the end of its startup in 36 seconds.
@@ -3236,11 +3236,11 @@ The new entries, and what was learned fitting them:
   starts its game. On AGA the menu is a 256-colour screen laid out for a
   WHDLoad screenshot at its full 320x256; elsewhere it is AGS2's own 16-colour
   layout.
-* **Pictures and extras are asked about.** Software that can bring material it
+* Pictures and extras are asked about. Software that can bring material it
   does not need to run - AGS2's screenshots and descriptions, a few hundred
   kilobytes a game - says so on the Software step, with a switch for each
   ticked package, off unless turned on.
-* **WookieChat uses the shared MUI classes.** Its installer copied a 2008 set of
+* WookieChat uses the shared MUI classes. Its installer copied a 2008 set of
   NList classes into `SYS:Libs/MUI`, which `LIBS:` searches before MUI's own
   drawer, so they shadowed the 2021 classes every other MUI program was built
   against. It now requires the shared packages instead.
@@ -3252,22 +3252,22 @@ suit the hardware (a PCMCIA driver on an A500, a USB stack on a Pi 3), or it
 is a bad idea on the AmigaOS being installed. Nothing is greyed out for either
 reason, and nothing is ticked or unticked behind anybody's back:
 
-- **The row says why, first**: *Not advised here.* and the reason, before the
+- The row says why, first: *Not advised here.* and the reason, before the
   description.
-- **Ticking it asks.** A dialog gives the reason, with **Leave it off** or
+- Ticking it asks. A dialog gives the reason, with **Leave it off** or
   **Install anyway**. What a package brings with it is asked about in the same
   question.
-- **Several at once** - choosing the 3.2 CD on the System step when the
+- Several at once - choosing the 3.2 CD on the System step when the
   suggested set is already ticked, say - are asked about when the Software page
   is next open, in one dialog with a switch per package. Every switch starts
   off, so only what is switched on goes on.
-- **The answer is kept.** "Install anyway" is saved in the setup
+- The answer is kept. "Install anyway" is saved in the setup
   (`against_advice`) and the build honours it: what does not suit the hardware
   is no longer left out. It is still listed on the Review page with its reason,
   every time. Taking the tick off forgets the answer.
-- **A suggestion never overrules the advice**: the suggested load leaves out
+- A suggestion never overrules the advice: the suggested load leaves out
   anything advised against on the AmigaOS chosen.
-- **What the display needs is not a question.** Picasso96 is switched on and
+- What the display needs is not a question. Picasso96 is switched on and
   held by an RTG display, and comes off again quietly if that display is
   changed, because the display chose it, not you.
 
@@ -3680,7 +3680,7 @@ this source.
 So the names come from the archives the chosen packages install, and the drive
 is searched for them. What makes that safe rather than a guess:
 
-- **Only principal programs.** What a package puts at the *top* of a drawer, and
+- Only principal programs. What a package puts at the *top* of a drawer, and
   only real AmigaDOS executables. Matching every file inside a package's tree
   turned a PFS3 tool in `MyFiles` into a duplicate of something buried in
   Visage - and the version comparison made it look certain.
@@ -3695,7 +3695,7 @@ is searched for them. What makes that safe rather than a guess:
   contains an `LhA`; and `Tools/Commodities`, holding Exchange, Blanker,
   CrossDOS and the rest, because Commodore's own `ClickToFront` commodity lives
   in it. Nine offers became two, and both of those are real.
-- **Evidence, not names.** The `$VER:` strings decide. A copy is offered by
+- Evidence, not names. The `$VER:` strings decide. A copy is offered by
   default only where both versions are readable and ours is strictly newer;
   anything else is listed as a question, switched off, with what it found
   spelled out. That is what separates the two real duplicates from the two
@@ -3741,14 +3741,14 @@ stands unchanged - that is the MUI case it was written for.
 
 The two faults on either side of it:
 
-- **A single file landing in a drawer does not fill it.** `filling` took the
+- A single file landing in a drawer does not fill it. `filling` took the
   destination of *every* overlay pair, so a package dropping its icon beside
   its drawer put the bare parent into the set. `Programs`, `Utilities`, `Audio`,
   `System`, `Prefs`, `Storage`, `Libs`, `C`, `S`, `L`, `Devs`, `Locale` and
   `WBStartup` were all in there, and everything beneath them was skipped. That
   is why this search had only ever reported one answer: `Tools` is the one
   place no package happens to put a file.
-- **A version cookie can be anywhere in a binary.** `version_of` read the first
+- A version cookie can be anywhere in a binary. `version_of` read the first
   200,000 bytes. AWeb APL 3.5.09 is 695,848 bytes and carries its `$VER:` at
   offset **493,908**, so the chosen copy claimed no version at all and could not
   have been compared with the drive's even if it had been found.
@@ -3810,9 +3810,9 @@ is now immediate.
 Each answer is left out whole, which is a strong thing to do, so it is fenced
 further:
 
-- **The match is a path boundary, not a prefix.** `Tools/SysInfo` does not
+- The match is a path boundary, not a prefix. `Tools/SysInfo` does not
   take `Tools/SysInfoExtra` with it.
-- **The drawer and its icon go, not just the files inside.** The first version
+- The drawer and its icon go, not just the files inside. The first version
   asked `skip()` about files only, and both copy paths create a drawer without
   asking at all - so a card came out with an empty `Tools/SysInfo` whose icon
   was still on the desktop, opening an empty window. That is worse than having
@@ -3859,12 +3859,12 @@ disks - matched on the drawer's own name and otherwise any drawer icon among
 them. Two things decide
 which one is usable:
 
-* **It must be a drawer icon.** Icons are typed, and only a drawer icon opens a
+* It must be a drawer icon. Icons are typed, and only a drawer icon opens a
   drawer; a project icon tells Workbench to run its default tool, so a drawer
   wearing one answers *unable to open script* on a double click. Matching purely
   on the name gave the `Storage/Install` drawer MagicWB's `Install.info`, which
   is the project icon for MagicWB's own installer script.
-* **Its remembered position is cleared.** An icon copied from elsewhere brings
+* Its remembered position is cleared. An icon copied from elsewhere brings
   that drawer's snapshotted coordinates with it, so several drawers given the
   same fallback icon all claim one square of the window and land on top of each
   other.
@@ -4149,7 +4149,7 @@ is shaped like one sits in a `Workbench` drawer beside the documentation, the
 one level in, places `C`, `Libs`, `Devs`, `S`, `Locale` and `Storage` from
 there, and stages the rest in `Storage/Install/Roadshow`. Two details matter:
 
-- **`S/User-Startup` is never placed.** Roadshow's copy is four lines meant to
+- `S/User-Startup` is never placed. Roadshow's copy is four lines meant to
   be *added* to the card's, and placing it as a file would either overwrite
   everything the build wrote there or be skipped, leaving the stack unstarted.
   The lines go in through the same `startup` mechanism every other package
@@ -4176,7 +4176,7 @@ profiles say which models have one (`pcmcia_slot`), and a package that is only
 for a card in it says so (`needs_pcmcia`): it is offered on those two machines
 and not on an A500 or A2000, and on those the Software step says why.
 
-- **PCMCIA CD-ROM drive** - Aidan Holmes' PcmciaCD 1.9 (Aminet
+- PCMCIA CD-ROM drive - Aidan Holmes' PcmciaCD 1.9 (Aminet
   `driver/media/PcmciaCD.lha`), for Sony's PCGA-CD51 and its relatives, which
   plug straight in and need no power of their own. `pcmciacd.device` goes into
   `Devs`, and a mountlist into `Storage/DOSDrivers` as **PCD0** - PCD0 rather
@@ -4641,11 +4641,11 @@ never offered, single files are:
 - **an emulator's control program**, by the name scripts call it by -
   `C:uae-configuration`, `C:uaectrl`, `C:uae-control`, `C:host-run`,
   `C:winuaeenforcer` (`compat.EMULATOR_COMMANDS`);
-- **a script whose every command is an emulator's** - PiMiga's `Tools/Power`
+- a script whose every command is an emulator's - PiMiga's `Tools/Power`
   is the one line `host-run sudo shutdown -h now`, and
   `Graphics/DPaintIV/copy_of_DPaintJS` opens a Linux desktop file. A script
   that also does real work stays;
-- **a sound mode with no driver**: each file in `DEVS:AudioModes` names its
+- a sound mode with no driver: each file in `DEVS:AudioModes` names its
   AHI driver, and PiMiga lists UAE's modes (and AHI's file-saving ones)
   without `uae.audio` or `filesave.audio`, so choosing one in AHI Prefs leaves
   the machine silent;
@@ -4901,14 +4901,14 @@ whole thing off with `fix_compatibility=False` if you would rather do it by hand
 Such a drive was assembled under rules that are not the Amiga's, and the
 differences have to be settled on the way in:
 
-* **Character set.** Amiga names are ISO-8859-1 bytes, and Linux stores file
+* Character set. Amiga names are ISO-8859-1 bytes, and Linux stores file
   names as bytes too, so `português.language` already carries exactly the bytes
   AmigaOS wants - even though Python cannot read them as UTF-8. Those names are
   passed through untouched. A name genuinely stored as UTF-8 is converted, and
   the occasional letter ISO-8859-1 has no room for is folded to its unaccented
   form (`čeština` -> `cestina`) rather than replaced with `?`, which AmigaDOS
   reads as a pattern wildcard.
-* **Case.** AmigaDOS cannot tell `Bombuzal.slave` from `Bombuzal.Slave`, and a
+* Case. AmigaDOS cannot tell `Bombuzal.slave` from `Bombuzal.Slave`, and a
   collection built on Linux is full of such pairs - on PiMiga's Games drive,
   289 of them. Only one of each can exist here, and, which is what decides the
   matter, only one can be *reached*: every spelling of a name finds the same
@@ -4926,7 +4926,7 @@ differences have to be settled on the way in:
 
   Two drawers of the same name are **merged into one** rather than either being
   renamed, which would leave a game looking for half of its files.
-* **What a Linux file cannot hold.** An Amiga file carries protection bits, a
+* What a Linux file cannot hold. An Amiga file carries protection bits, a
   datestamp and a comment, and a Linux directory has nowhere to put them.
   Emulators that mount a directory as a drive keep them in a sidecar beside
   each file, named `<file>.uaem`. Where a tree has them they are read, so a
@@ -4934,7 +4934,7 @@ differences have to be settled on the way in:
   themselves are not copied onto the card. A `.uaem` file with no file beside
   it to describe is an ordinary file, and is copied as one. A tree without
   sidecars is copied as it always was.
-* **Length.** FFS allows 30 characters, PFS3 far more. Only a name that really
+* Length. FFS allows 30 characters, PFS3 far more. Only a name that really
   had to be cut short is reported as shortened, and that is the warning worth
   acting on: a shortened name can stop a game starting, because a WHDLoad slave
   and an icon's tool types both name files. Where the reference is one this tool
