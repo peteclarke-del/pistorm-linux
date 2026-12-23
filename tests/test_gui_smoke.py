@@ -24,7 +24,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib  # noqa: E402
+from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from pistorm_imager.core import (bootcfg, builder, emu68, jobs,  # noqa: E402
                                  machines,
@@ -454,6 +454,9 @@ def _check_application_updates(window) -> None:
 
 
 def on_activate(app: ImagerApplication) -> None:
+    #  The test swaps the stack's pages faster than a person can; a page
+    #  removed mid-fade crashes libadwaita's animation, so there is none.
+    Gtk.Settings.get_default().set_property("gtk-enable-animations", False)
     try:
         window = app.window
         check(window is not None, "window constructed")
@@ -3174,6 +3177,12 @@ def _task_rules_checks(window) -> None:
     check(window._primary() == "default"
           and not window.quick_primary.get_visible(),
           "Rebuild does not offer a PiMiga or image to build around")
+    window._sync_visibility()
+    window._quick_preview()
+    check(not any(row.get_visible() for row in (
+        window.quick_pimiga, window.quick_pimiga_info,
+        window.quick_hdf, window.quick_hdf_info)),
+        "Rebuild offers no PiMiga or image row")
     window.quick_pimiga.set_path(str(SCRATCH / "pimiga-left-over"))
     window.quick_hdf.set_path(str(SCRATCH / "left-over.hdf"))
     from unittest import mock
@@ -3244,6 +3253,7 @@ def main() -> int:
     app.connect_after("activate", on_activate)  # after do_activate has built the window
     app.run([])
     print()
+    sys.stdout.flush()
     if failures:
         print(f"{len(failures)} check(s) failed")
         return 1
@@ -3252,4 +3262,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    #  Leave without tearing GTK down: its teardown can crash after every
+    #  check has run, which hid a pass behind a signal.
+    code = main()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
