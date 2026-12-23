@@ -646,6 +646,10 @@ class BuildConfig:
         """
         from . import amigacd, kickstart, machines            # noqa: PLC0415
         release = amigacd.RELEASES_BY_KEY.get(self.os_cd_release)
+        if release is None and not self.os_cd_release \
+                and self.os_cd and Path(self.os_cd).is_file():
+            #  A job that names the disc and not its release: read it.
+            release = amigacd.identify(self.os_cd).release
         if release is None:
             return []
         accelerator = machines.Accelerator(self.accelerator or "pistorm")
@@ -974,6 +978,19 @@ class BuildConfig:
                         "vectors at address 0 and will crash.")
         return said
 
+    def emu68_needs(self) -> list[tuple[str, tuple[int, ...]]]:
+        """Chosen packages and boot add-ons that need a minimum Emu68."""
+        needing = []
+        for key in packages.expand(self.package_keys or [],
+                                   self.os_release()):
+            package = packages.CATALOGUE_BY_KEY.get(key)
+            if package is not None and package.min_emu68:
+                needing.append((package.label, package.min_emu68))
+        for addon in self.chosen_addons():
+            if addon.min_emu68:
+                needing.append((addon.label, addon.min_emu68))
+        return needing
+
     def unverified_emu68_concerns(self) -> list[str]:
         """Choices that need a newer Emu68 than the newest stable may be.
 
@@ -984,15 +1001,7 @@ class BuildConfig:
         if self.release_tag or not self.install_emu68 \
                 or not self.runs_emu68():
             return []
-        needing = []
-        for key in packages.expand(self.package_keys or [],
-                                   self.os_release()):
-            package = packages.CATALOGUE_BY_KEY.get(key)
-            if package is not None and package.min_emu68:
-                needing.append((package.label, package.min_emu68))
-        for addon in self.chosen_addons():
-            if addon.min_emu68:
-                needing.append((addon.label, addon.min_emu68))
+        needing = self.emu68_needs()
         if not needing:
             return []
         names = ", ".join(f"{label} (Emu68 "
@@ -1492,6 +1501,13 @@ def _prepare_emu68(config: BuildConfig, workdir: Path,
                           if not r.prerelease and emu68.has_variant(r, config.variant)), None)
             if match is None:
                 raise RuntimeError("no stable Emu68 release found for this board")
+            for label, wanted in config.emu68_needs():
+                if not emu68.at_least(match.tag, wanted):
+                    raise RuntimeError(
+                        f"{label} needs Emu68 "
+                        f"{'.'.join(str(part) for part in wanted)} or newer, "
+                        f"and the newest stable release is {match.tag}. "
+                        f"Choose a newer release.")
         progress.log(f"Emu68 {match.display()} for "
                      f"{emu68.VARIANTS_BY_KEY[config.variant].label}")
         #  So that whatever else ships with a release - the RTG driver, today -

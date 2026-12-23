@@ -34,6 +34,15 @@ class CdRequirements(unittest.TestCase):
         self.assertTrue(any("MC68020" in p for p in cfg.validate()))
 
 
+    def test_a_job_naming_only_the_disc_is_checked_too(self):
+        from unittest import mock
+        from pistorm_imager.core import amigacd
+        match = mock.Mock(release=amigacd.RELEASES_BY_KEY["3.5"])
+        cfg = self.config()
+        with mock.patch.object(amigacd, "identify", return_value=match):
+            self.assertTrue(any("MC68020" in p for p in cfg.validate()))
+
+
 class SuggestedRtg(unittest.TestCase):
     def test_both_outputs_keep_picasso96(self):
         from pistorm_imager.core import machines, packages
@@ -64,3 +73,18 @@ class UnverifiedEmu68(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NewestStableTooOld(unittest.TestCase):
+    def test_build_refuses_when_stable_is_older_than_a_package_needs(self):
+        from unittest import mock
+        from pistorm_imager.core import emu68
+        cfg = builder.BuildConfig(
+            target="t.img", mode=builder.BuildMode.FRESH, pi_model="pi4",
+            package_keys=["neptune"], install_emu68=True, release_tag="")
+        old = mock.Mock(tag="v1.0.7", prerelease=False)
+        with mock.patch.object(emu68, "fetch_releases", return_value=[old]), \
+                mock.patch.object(emu68, "has_variant", return_value=True):
+            with self.assertRaisesRegex(RuntimeError, "needs Emu68 1.1"):
+                builder._prepare_emu68(cfg, Path(tempfile.gettempdir()),
+                                       builder.Progress())
