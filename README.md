@@ -4546,6 +4546,16 @@ the template for writing one by hand sitting on the card in
 this project keeps finding; one that is deliberately not written has to say it
 out loud.
 
+The wired socket's interface file is in the format of the stack on the card.
+Roadshow gets its own keys (`device`, `unit`, `configure=dhcp` and the buffer
+tuning). With lwip-amiga the file carries `DEVICE`, `UNIT` and `ADDRESS=DHCP`
+and nothing else: lwip-amiga accepts Roadshow's keys but ignores the ones that
+tune Roadshow's buffers. A file declares the stacks it is for with `only_with`
+and the ones it is wrong for with `unless`. The imager offers no static
+address, so both forms use DHCP; the commented template in
+`Storage/NetInterfaces` shows `ADDRESS`, `NETMASK` and `GATEWAY` for setting
+one by hand.
+
 ### NVMe on the Compute Module
 
 `nvme.device` puts a PCIe NVMe SSD on the Amiga as ordinary drives: partitions
