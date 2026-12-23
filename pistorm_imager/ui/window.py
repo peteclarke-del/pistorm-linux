@@ -621,6 +621,9 @@ def _version(pair) -> str:
 
 
 class ImagerWindow(Adw.ApplicationWindow):
+    #  What the display row lists, in its order.
+    _display_choices = list(machines.Display)
+
     def __init__(self, application: Adw.Application):
         super().__init__(application=application, title=APPLICATION_NAME,
                          default_width=880, default_height=760)
@@ -881,9 +884,7 @@ class ImagerWindow(Adw.ApplicationWindow):
                 self.quick_primary.set_selected(
                     PRIMARY_SOURCES.index("pimiga"))
                 if not self._display().uses_rtg:
-                    select_matching(self.quick_display, machines.Display,
-                                    lambda display: display is
-                                    machines.Display.RTG_HDMI)
+                    self._select_display(machines.Display.RTG_HDMI)
         finally:
             self._ready = was
         #  An image already chosen decides between a card and a drive again,
@@ -1554,7 +1555,9 @@ class ImagerWindow(Adw.ApplicationWindow):
         return machines.MACHINES[self.quick_machine.get_selected()]
 
     def _display(self) -> machines.Display:
-        return list(machines.Display)[self.quick_display.get_selected()]
+        choices = self._display_choices
+        return choices[min(self.quick_display.get_selected(),
+                           len(choices) - 1)]
 
     def _prefer_rtg_screen(self) -> bool:
         """Whether Workbench is wanted on the RTG screen, where there is a choice."""
@@ -1709,13 +1712,31 @@ class ImagerWindow(Adw.ApplicationWindow):
         self._sync_visibility()
         self._on_layout_changed()
 
+    def _offer_displays(self, wanted: list[machines.Display]) -> None:
+        """List ``wanted`` in the display row, on the Pi's HDMI if it changes."""
+        if wanted == self._display_choices:
+            return
+        self._display_choices = wanted
+        self.quick_display.set_model(combo([d.label for d in wanted]))
+        self.quick_display.set_selected(
+            wanted.index(machines.Display.RTG_HDMI))
+
+    def _select_display(self, display: machines.Display) -> None:
+        if display in self._display_choices:
+            self.quick_display.set_selected(
+                self._display_choices.index(display))
+
     def _fit_display_to_machine(self, machine: machines.Machine) -> None:
         """A machine with no Amiga hardware can only be watched on the Pi's
         HDMI, and has no processor to choose."""
         bare = machine.chipset is machines.Chipset.NONE
+        #  Only a display with no Amiga video is offered: validate() refuses
+        #  the others on a bare Pi, so they are not listed.
+        wanted = ([d for d in machines.Display
+                   if d.uses_rtg and not d.uses_native]
+                  if bare else list(machines.Display))
+        self._offer_displays(wanted)
         if bare:
-            self.quick_display.set_selected(
-                list(machines.Display).index(machines.Display.RTG_HDMI))
             self.quick_accelerator.set_selected(
                 list(machines.Accelerator).index(machines.Accelerator.PISTORM))
         self.quick_display.set_sensitive(not bare)
@@ -6113,6 +6134,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         try:
             select_matching(self.quick_machine, machines.MACHINES,
                             lambda machine: machine.key == state.get("machine"))
+            self._offer_displays(list(machines.Display))
             select_matching(self.quick_display, machines.Display,
                             lambda display: display.name == state.get("display"))
             self.quick_workbench_screen.set_selected(
@@ -6297,6 +6319,7 @@ class ImagerWindow(Adw.ApplicationWindow):
             self.quick_primary.set_selected(PRIMARY_SOURCES.index("default"))
             self.quick_system_source.set_selected(0)
             self.quick_machine.set_selected(0)
+            self._offer_displays(list(machines.Display))
             self.quick_display.set_selected(0)
             self.quick_workbench_screen.set_selected(0)
             self.quick_trapdoor.set_active(False)

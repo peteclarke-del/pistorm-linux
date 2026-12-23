@@ -3297,9 +3297,14 @@ def _task_rules_checks(window) -> None:
     check(window._display() is machines.Display.RTG_HDMI
           and not window.quick_display.get_sensitive(),
           "a bare Raspberry Pi is set to the Pi's HDMI and cannot change it")
+    check(window.quick_display.get_model().get_n_items() == 1
+          and window._display_choices == [machines.Display.RTG_HDMI],
+          "a bare Raspberry Pi is not offered a display with Amiga video")
     window.quick_machine.set_selected(keys.index("a500"))
     check(window.quick_display.get_sensitive(),
           "the display can be chosen again on an Amiga")
+    check(window._display_choices == list(machines.Display),
+          "and every display is listed again")
     window._leave_task()
     #  AmiSSL 6 sits on AmiSSL 5, and a program built for 5 is fine beside it.
     window._leave_task()
