@@ -123,10 +123,15 @@ class Runner(unittest.TestCase):
         self.assertLess(text.index("FailAt 21"), text.index("Installer \""))
         self.assertNotIn("If ERROR", text)
 
-    def test_missing_installer_keeps_the_runner(self):
+    def test_missing_installer_says_so_once_and_removes_the_runner(self):
         text = firstboot.render([firstboot.Job("A", "X", "Install_A")])
         missing = text.split("If WARN")[1].split("Else")[0]
-        self.assertIn("Set left 1", missing)
+        self.assertIn("RequestChoice", missing)
+        self.assertNotIn("Set left 1", missing)
+        #  Nothing is left set, so the clean-up that follows deletes the
+        #  runner, its icon and its state.
+        self.assertIn("If $left EQ 0", text.split("Else")[-1])
+        self.assertIn("Delete >NIL: SYS:WBStartup/FirstBoot", text)
 
     def test_icon_carries_a_stack(self):
         with tempfile.TemporaryDirectory() as tmp:

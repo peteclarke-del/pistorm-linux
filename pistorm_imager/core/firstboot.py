@@ -90,7 +90,8 @@ def render(jobs: list[Job]) -> str:
         "; Written by the PiStorm imager. Runs the installers this card was",
         "; built to run on its first boot, once each, and removes itself and",
         "; its icon when they have all been run. An installer that is",
-        "; cancelled is offered again on the next boot.",
+        "; cancelled is offered again on the next boot. Without Installer it",
+        "; says so once and removes itself.",
         "",
         #  Installer returns 5 (WARN) when cancelled and 10 or more (ERROR)
         #  when it fails; without this the script would stop at the first
@@ -102,9 +103,10 @@ def render(jobs: list[Job]) -> str:
         "EndIf",
         "Which >NIL: Installer",
         "If WARN",
+        #  Said once: the runner removes itself below, so a card without
+        #  Installer does not ask on every boot.
         '  RequestChoice >NIL: "First boot" "Installer is not on this system,*n'
         'so its installers were left in Storage/Install." "OK"',
-        "  Set left 1",
         "Else",
     ]
     for number, job in enumerate(jobs, 1):
