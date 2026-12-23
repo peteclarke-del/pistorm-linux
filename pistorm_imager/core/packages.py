@@ -722,6 +722,9 @@ class Package:
     #  already; this is for the ones that name neither - the Pi's WiFi,
     #  the Pi's clock, Emu68's own tools.
     emu68_only: bool = False
+    #  Drives the Pi's WiFi, and so reads the network entered on the Emu68
+    #  step; without one, that network is on the card and nothing uses it.
+    drives_wifi: bool = False
     #  Puts the RTG driver, Emu68's VideoCore.card, on the card itself, so the
     #  copy that otherwise follows the Emu68 release is not written over it.
     supplies_rtg_card: bool = False
@@ -2376,6 +2379,7 @@ CATALOGUE: list[Package] = [
              "reads the same wpa_supplicant.conf the Pi is given.",
         default=True,
         emu68_only=True,
+        drives_wifi=True,
     ),
 
     Package(

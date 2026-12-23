@@ -451,6 +451,7 @@ class BuildConfig:
             said = self.drives_part().concerns(boot_card_built=True)
             said += [c for c in self.boot_card_part().concerns()
                      if c not in said]
+            said.extend(self.wifi_concerns())
             return said
         said: list[str] = []
         keys = set(self.package_keys or ())
@@ -461,6 +462,7 @@ class BuildConfig:
             if label not in left_out:
                 said.append(f"{label} is not advised: " + " ".join(reasons))
         said.extend(self.unverified_emu68_concerns())
+        said.extend(self.wifi_concerns())
         said.extend(self.boot_option_concerns())
         #  Floppies chosen, and the drive they would go on filled from
         #  somewhere else: the drive wins and the install is skipped. That is
@@ -894,6 +896,19 @@ class BuildConfig:
                    == packages.ROLE_TCP_IP_STACK
                    for key in packages.expand(self.package_keys)
                    if key in packages.CATALOGUE_BY_KEY)
+
+    def wifi_concerns(self) -> list[str]:
+        """A WiFi network was entered and nothing on the card will join it."""
+        if not self.wifi_ssid or self.amiga_only:
+            return []
+        drivers = [p for p in packages.CATALOGUE if p.drives_wifi]
+        chosen = set(packages.expand(self.package_keys))
+        if not drivers or any(p.key in chosen or self._system_carries(p)
+                              for p in drivers):
+            return []
+        return [f"A WiFi network is set but nothing on the card uses it. "
+                f"Choose {' or '.join(p.label for p in drivers)}, or leave "
+                f"the network empty."]
 
     def network_problems(self) -> list[str]:
         """What is wrong with the network settings, when they are in use."""
