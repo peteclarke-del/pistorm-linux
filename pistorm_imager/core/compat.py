@@ -654,7 +654,7 @@ class Compatibility:
             #  itself from what is actually here, which cannot be wrong.
             self.note("removed",
                       f"{relative} (iGame builds its own from the card - "
-                      f"Actions > Scan Repositories, once)")
+                      f"Collections > Scan Collection, once)")
             return True
         if not self.workbench_on_rtg \
                 and relative.replace("\\", "/").lower() in SCREENMODE_PREFS:
