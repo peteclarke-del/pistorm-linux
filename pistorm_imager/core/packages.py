@@ -1229,6 +1229,13 @@ CATALOGUE: list[Package] = [
                      why='It needs AmigaOS 2.0 or newer.',
                      source='https://aminet.net/util/libs/MMULib.readme'),
         ),
+        clashes=(
+            Clash('whdload',
+                  why='With MMULib installed every WHDLoad game stops at a '
+                      'yellow screen, a CPU exception, the moment it is '
+                      'launched on a PiStorm.',
+                  refused=True),
+        ),
     ),
     Package(
         "mui", "MUI",
@@ -2647,7 +2654,8 @@ CATALOGUE: list[Package] = [
         #  plays nothing in MP3 without mpega and nothing in WAV without
         #  sndfile, and it talks to the sound hardware only through AHI.
         requires=("ahi", "asyncio", "mpegalib", "sndfile", "classact"),
-        needs_cpu=Cpu.M68020,
+        #  The mpega.library put on the card is the 68040 build.
+        needs_cpu=Cpu.M68040,
         note="Installed into Audio/AmigaAMP3. Its plain window and its "
              "preferences are drawn with ReAction, which ClassAct supplies on "
              "Workbench 3.1. AHI comes already set to the stereo++ mode it "
@@ -2814,7 +2822,7 @@ CATALOGUE: list[Package] = [
             made=(Made("ScummVM/scummvm.ini", "scummvm.ini", "Games/ScummVM",
                        lambda source, chosen: scummvm_ini(
                            source, chosen, "Games/ScummVM")),)),
-        requires=("ahi",),
+        requires=("ahi", "picasso96"),
         rtg_only=True,
         #  Built for the 68060 and its readme names the PiStorm as the machine
         #  it is for.  Emu68 presents itself as a 68040 but executes the whole
@@ -2843,6 +2851,8 @@ CATALOGUE: list[Package] = [
             (("lure", "Games/ScummVM/games/Lure"),),
             source="scummvm.org"),
         requires=("scummvm",),
+        rtg_only=True,
+        needs_cpu=Cpu.M68040,
         scummvm=ScummGame("lure", "lure",
                           "Lure of the Temptress (DOS/English)"),
     ),
@@ -2860,6 +2870,8 @@ CATALOGUE: list[Package] = [
              ("readme.txt", "Games/ScummVM/games/BASS")),
             source="scummvm.org"),
         requires=("scummvm",),
+        rtg_only=True,
+        needs_cpu=Cpu.M68040,
         scummvm=ScummGame("sky", "sky",
                           "Beneath a Steel Sky (Floppy/DOS/English)"),
     ),
@@ -2874,6 +2886,8 @@ CATALOGUE: list[Package] = [
             (("FOTAQ_Floppy", "Games/ScummVM/games/FOTAQ"),),
             source="scummvm.org"),
         requires=("scummvm",),
+        rtg_only=True,
+        needs_cpu=Cpu.M68040,
         scummvm=ScummGame("queen", "queen",
                           "Flight of the Amazon Queen (Floppy/DOS/English)"),
     ),
@@ -2890,6 +2904,8 @@ CATALOGUE: list[Package] = [
              ("drascula.doc", "Games/ScummVM/games/Drascula")),
             source="scummvm.org"),
         requires=("scummvm",),
+        rtg_only=True,
+        needs_cpu=Cpu.M68040,
         scummvm=ScummGame("drascula", "drascula",
                           "Drascula: The Vampire Strikes Back (DOS/English)"),
     ),
@@ -2941,6 +2957,9 @@ CATALOGUE: list[Package] = [
             inner=("DOOMS_19.1", "DOOMS_19.2"),
             source="the idgames archive (id Software's idstuff)"),
         requires=("adoom",),
+        chipsets=(Chipset.AGA,),
+        or_rtg=True,
+        needs_cpu=Cpu.M68020,
     ),
     Package(
         "amiquake", "AmiQuake",
@@ -2962,7 +2981,7 @@ CATALOGUE: list[Package] = [
              ("AmiQuake/WQREADME.TXT", "Games/AmiQuake"),
              ("AmiQuake/GNU.TXT", "Games/AmiQuake"),
              ("AmiQuake.info", "Games"))),
-        requires=("ahi",),
+        requires=("ahi", "picasso96"),
         rtg_only=True,
         needs_cpu=Cpu.M68040,
         note="Installed into Games/AmiQuake, about 22 MB. Its author asks for "
@@ -2991,6 +3010,8 @@ CATALOGUE: list[Package] = [
             inner=("resource.1",),
             source="the idgames archive (id Software's idstuff)"),
         requires=("amiquake",),
+        rtg_only=True,
+        needs_cpu=Cpu.M68040,
         note="id's shareware licence allows it to be installed and played for "
              "free; it does not allow a card carrying it to be sold.",
     ),
