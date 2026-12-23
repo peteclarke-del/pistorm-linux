@@ -267,6 +267,18 @@ GLOWICONS = Option(
     default=True)
 
 
+#  Not on the disc: FamiOS is a separate download that goes on top of 3.2.
+#  Its author's installer needs a 68030 or better; a PiStorm runs Emu68, which
+#  counts as a 68040. Nothing on the disc depends on the answer, so no layer
+#  names it - the build installs it once the disc's tree is staged.
+FAMIOS = Option(
+    "famios", "Install FamiOS",
+    "FamiOS from radicadesign.com, a desktop layer for AmigaOS 3.2, "
+    "downloaded when the card is built. Needs a 68030 or better, or a "
+    "PiStorm; 64 MB of fast RAM and an RTG screen are recommended.")
+FAMIOS_NEEDS_CPU = Cpu.M68030
+
+
 def _floppy(name: str) -> str:
     return f"ADF/{name}{FLOPPY_SUFFIX}"
 
@@ -401,7 +413,8 @@ RELEASES = (
     #  3.2 runs on a 68000, and on any Kickstart from 3.1 up: on a 3.2 ROM as
     #  it is, and on an older one by loading the modules above.
     Release("3.2", "AmigaOS 3.2", "AmigaOS3.2CD", OS32_LAYERS,
-            needs_cpu=Cpu.M68000, kickstart_to=None, options=(GLOWICONS,),
+            needs_cpu=Cpu.M68000, kickstart_to=None,
+            options=(GLOWICONS, FAMIOS),
             drawers=OS32_DRAWERS, places=OS32_PLACES, roms="ROM",
             year=2021, best_kickstart=47),
     Release("3.5", "AmigaOS 3.5", "AmigaOS3.5", OS35_LAYERS, year=1999),
@@ -865,7 +878,8 @@ def kickstart_on_disc(match: CdMatch, machine: machines.Machine,
 def requirements(release: Release, machine: machines.Machine,
                  accelerator: machines.Accelerator,
                  card_cpu: Cpu | None = None,
-                 kickstart_version: int | None = None) -> list[str]:
+                 kickstart_version: int | None = None,
+                 options=None) -> list[str]:
     """What stops this release running on this machine, in plain words.
 
     An empty list means nothing does.  Both checks are made every time even
@@ -882,6 +896,12 @@ def requirements(release: Release, machine: machines.Machine,
             f"{release.label} needs a {release.needs_cpu.label} or better, and "
             f"{machine.label} with a {accelerator.label.lower()} has a "
             f"{cpu.label}.")
+    if FAMIOS.key in release.chosen(options) \
+            and not cpu.at_least(FAMIOS_NEEDS_CPU):
+        problems.append(
+            f"FamiOS needs a {FAMIOS_NEEDS_CPU.label} or better, or a "
+            f"PiStorm; {machine.label} with a {accelerator.label.lower()} "
+            f"has a {cpu.label}.")
 
     #  A Kickstart is only wrong once one has been chosen; not having chosen
     #  yet is a different complaint and belongs to whatever asks for one.

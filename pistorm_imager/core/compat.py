@@ -90,7 +90,7 @@ GAMES_LIST = "gameslist.csv"
 #  iGame's list of drawers to scan, one AMIGA:path per line.  It is written
 #  from what the donor system had, so it names collections that this card was
 #  told to leave out.
-GAMES_REPOS = "repos.prefs"
+GAMES_REPOS = ("repos.prefs", "collections.prefs")
 WHDLOAD_HOOKS = ("executestartup", "executecleanup")
 
 #  A saved screen mode points at a specific display board.  Carried over to a
@@ -654,7 +654,7 @@ class Compatibility:
             #  itself from what is actually here, which cannot be wrong.
             self.note("removed",
                       f"{relative} (iGame builds its own from the card - "
-                      f"Actions > Scan Repositories, once)")
+                      f"Collections > Scan Collection, once)")
             return True
         if not self.workbench_on_rtg \
                 and relative.replace("\\", "/").lower() in SCREENMODE_PREFS:
@@ -731,7 +731,7 @@ class Compatibility:
         name = Path(posix).name.lower()
         if name in WHDLOAD_PREFS:
             return self._clean_whdload_prefs(posix, data)
-        if name == GAMES_REPOS:
+        if name in GAMES_REPOS:
             return self._filter_repositories(posix, data)
         return data
 
@@ -828,7 +828,8 @@ class Compatibility:
         dropped: list[str] = []
         for line in data.decode("latin-1").splitlines(keepends=True):
             path = line.strip()
-            if not path or path.startswith(";"):
+            #  A collections list names each list in a [section].
+            if not path or path.startswith((";", "[")):
                 out.append(line)
                 continue
             if self._on_the_card(path) is False:

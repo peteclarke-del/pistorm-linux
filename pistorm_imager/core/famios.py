@@ -76,7 +76,11 @@ _MENU_LINES = (
     ("FamiFriends", "Friends|SYS:FamiOS/FamiFriends"),
 )
 _REQUIRED = ("Install", "Files/FamiOS", "Files/FamiOS/Legal/LICENSE.txt",
-             "Files/FamiOS/Version", "DISCLAIMER.txt")
+             "Files/FamiOS/Version", "DISCLAIMER.txt", "Files/Fonts",
+             "Files/FamiOS.info", "Files/FamiOS/Theme", "Files/AmiMate/Programs",
+             "Files/AmiMate/Profiles", "Files/AmiMate/WBStartup/AmiMate.info")
+_SCRIPT_START = re.compile(rb"\s*(;|\.(KEY|BRA|KET|DEF|DOT)\b|FailAt\b)",
+                           re.IGNORECASE)
 _VERSION_STRING = re.compile(rb"\$VER:[^\x00]{0,60}?(\d+)\.(\d+)")
 
 
@@ -283,11 +287,12 @@ def install(installer: Installer, system: Path, cpu: Cpu, *,
 
     ``user_startup_before`` is what S:User-Startup holds apart from FamiOS's
     blocks, kept as the copy Remove FamiOS goes back to when the tree has no
-    file of its own yet. ``amissl_present`` says another package puts AmiSSL
-    in SYS:AmiSSL, which is then used as it is. ``amissl_at`` names a folder
-    on another volume and what the Amiga calls it (for example ``Work:``'s
-    AmiSSL drawer). ``wifi`` overrides the probe that decides whether
-    AmiWifi starts at boot.
+    file of its own yet. ``amissl_present`` says an AmiSSL: assign already
+    exists, so none is written; ``amissl_at`` is then required, so the files
+    go where the assign points. ``amissl_at`` is a folder on another volume
+    and what the Amiga calls it (for example ``Work:``'s AmiSSL drawer), used
+    in the assign when one is written. ``wifi`` overrides the probe that
+    decides whether AmiWifi starts at boot.
     """
     log = progress.log if progress is not None else (lambda text: None)
     staging = _Staging(system)
@@ -349,7 +354,8 @@ def install(installer: Installer, system: Path, cpu: Cpu, *,
 
 
 def _is_script(path: Path) -> bool:
-    """A text file with no extension that starts as a script (a comment)."""
+    """A text file with no extension that starts as a script: a comment or
+    an AmigaDOS directive such as .KEY."""
     if "." in path.name:
         return False
     try:
@@ -357,7 +363,7 @@ def _is_script(path: Path) -> bool:
             head = handle.read(256)
     except OSError:
         return False
-    return head.startswith(b";") and b"\x00" not in head
+    return bool(_SCRIPT_START.match(head)) and b"\x00" not in head
 
 
 def _install_famios(installer, staging, put, copy_tree, append_line,
@@ -428,14 +434,15 @@ def _install_amissl(source: Path, staging, cpu: Cpu, present: bool,
     ssl = source / "AmiSSL"
     if not ssl.is_dir():
         return
-    existing = at is not None or present \
-        or staging.find("AmiSSL") is not None
+    if present and at is None:
+        raise ValueError("amissl_at is needed when an AmiSSL: assign exists, "
+                         "so the files go where it points")
     if at is not None:
         base, assign, prefix = _Staging(at[0]), at[1], ""
     else:
         base, assign, prefix = staging, "SYS:AmiSSL", "AmiSSL"
     result.amissl = assign
-    if not existing:
+    if not present:
         result.blocks.append(("AmiSSL", [f'Assign AmiSSL: "{assign}"',
                                          "Assign LIBS: AmiSSL:Libs ADD"]))
 

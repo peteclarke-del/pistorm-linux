@@ -24,7 +24,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib  # noqa: E402
+from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from pistorm_imager.core import (bootcfg, builder, emu68, jobs,  # noqa: E402
                                  machines,
@@ -34,7 +34,7 @@ from pistorm_imager.ui.window import (FRESH_SOURCES,  # noqa: E402
 
 import tempfile  # noqa: E402
 
-from test_amigacd import rom as test_amigacd_rom  # noqa: E402
+from test_amigacd import rom as amigacd_rom  # noqa: E402
 
 #  Self-contained stand-ins so the test never depends on files left behind by
 #  an earlier run.
@@ -454,6 +454,9 @@ def _check_application_updates(window) -> None:
 
 
 def on_activate(app: ImagerApplication) -> None:
+    #  The test swaps the stack's pages faster than a person can; a page
+    #  removed mid-fade crashes libadwaita's animation, so there is none.
+    Gtk.Settings.get_default().set_property("gtk-enable-animations", False)
     try:
         window = app.window
         check(window is not None, "window constructed")
@@ -658,9 +661,24 @@ def on_activate(app: ImagerApplication) -> None:
                   f"{window.gather().os_cd_release!r}")
             check(all(row.get_visible() for row in asked.values()),
                   "and its questions are put")
-            check(window.gather().os_cd_options == sorted(asked),
+            check(sorted(window.gather().os_cd_options) == sorted(asked),
                   f"an answer given reaches the build: "
                   f"{window.gather().os_cd_options}")
+            check(window.famios_licence.get_visible()
+                  and not window.gather().famios_licence_accepted
+                  and any("licence" in m for m in window._missing_choices()),
+                  "FamiOS asks for its licence before the build may start")
+            window.famios_licence.set_active(True)
+            check(window.gather().famios_licence_accepted
+                  and not any("licence" in m
+                              for m in window._missing_choices()),
+                  "and takes the acceptance")
+            check(window.gather().installers == "now",
+                  "installers run now, and on the first boot, by default")
+            window.installers_row.set_selected(2)
+            check(window.gather().installers == "leave",
+                  "and the one question about them reaches the build")
+            window.installers_row.set_selected(0)
             for row in asked.values():
                 row.set_active(False)
             check(window.gather().os_cd_options == [],
@@ -717,7 +735,7 @@ def on_activate(app: ImagerApplication) -> None:
                 list(machines.Accelerator).index(machines.Accelerator.PISTORM))
             window._on_accelerator_changed()
             theirs = SCRATCH / "theirs.rom"
-            theirs.write_bytes(test_amigacd_rom(40, 68))
+            theirs.write_bytes(amigacd_rom(40, 68))
             window.rom_row.set_path(str(theirs))
             window._on_os_cd_chosen()
             check(window.rom_row.path == str(theirs),
@@ -1333,6 +1351,54 @@ def on_activate(app: ImagerApplication) -> None:
               f"and no socket is claimed ({config.usb_port!r})")
         check(not window.usb_group.get_visible(),
               "and the question goes away with the software that asked it")
+
+        #  Neptune is the other stack. Ticking it brings the same driver and
+        #  asks the same question, and the two never share a card.
+        rows["neptune"].set_active(True)
+        pump()
+        check(rows["xhcidriver"].get_active() and rows["mui"].get_active(),
+              "Neptune brings the host controller driver and MUI too")
+        check(window.usb_group.get_visible(),
+              "and asks which socket as well")
+        check(any(line.startswith("C:USBStart >NIL: xhci.device ")
+                  and "{" not in line for line in
+                  builder._package_startup_lines(window.gather(), credit={})),
+              "its one startup line names the unit")
+        rows["poseidon"].set_active(True)
+        pump()
+        check(rows["poseidon"].get_active() and not rows["neptune"].get_active(),
+              "ticking Poseidon takes Neptune off, one stack to a card")
+        rows["harald"].set_active(True)
+        pump()
+        check(not rows["harald"].get_active(),
+              "Harald is refused beside Poseidon, which has no Bluetooth class")
+        rows["neptune"].set_active(True)
+        pump()
+        check(rows["neptune"].get_active() and not rows["poseidon"].get_active(),
+              "choosing Neptune instead takes Poseidon off")
+        rows["harald"].set_active(True)
+        pump()
+        check(rows["harald"].get_active() and rows["neptune"].get_active(),
+              "and Harald is then allowed beside it")
+        check(window.gather().package_keys.index("neptune")
+              < window.gather().package_keys.index("harald"),
+              "after Neptune, so its startup line follows Neptune's")
+        rows["poseidon"].set_active(True)
+        pump()
+        check(rows["neptune"].get_active() and rows["harald"].get_active()
+              and not rows["poseidon"].get_active(),
+              "Poseidon is refused beside Neptune and Harald, so the card "
+              "keeps a USB stack")
+        rows["harald"].set_active(False)
+        rows["neptune"].set_active(False)
+        pump()
+        rows["harald"].set_active(True)
+        pump()
+        check(rows["harald"].get_active() and not rows["neptune"].get_active()
+              and not rows["xhcidriver"].get_active(),
+              "Harald alone needs no USB stack for the Pi's own chip")
+        rows["harald"].set_active(False)
+        pump()
         check(not any("AddUSBHardware" in line for line in
                       builder._package_startup_lines(config, credit={})),
               "and nothing attaches a stack that is not there")
@@ -3070,6 +3136,8 @@ def on_activate(app: ImagerApplication) -> None:
               and not window.bottom_bar.get_visible(),
               "leaving a task lands on the first screen, with no bar")
 
+        _task_rules_checks(window)
+
     except Exception as error:  # noqa: BLE001
         import traceback
         traceback.print_exc()
@@ -3079,6 +3147,183 @@ def on_activate(app: ImagerApplication) -> None:
         app.quit()
 
 
+def _task_rules_checks(window) -> None:
+    """What each task asks for, and what it leaves alone."""
+    _b = builder
+    #  A task that never shows the System step does not ask for a system.
+    window._leave_task()
+    for task in (_b.Task.BOOT_CARD, _b.Task.UPDATE):
+        window._start_task(task)
+        window.adf_row.set_path("")
+        window.quick_system_source.set_selected(FRESH_SOURCES.index("adf"))
+        asked = " ".join(window._missing_choices())
+        check("floppy" not in asked and "CD image" not in asked,
+              f"{task.name} does not ask for Workbench disks: {asked}")
+        window.quick_system_source.set_selected(FRESH_SOURCES.index("cd"))
+        asked = " ".join(window._missing_choices())
+        check("CD image" not in asked,
+              f"{task.name} does not ask for a CD image: {asked}")
+        window.quick_system_source.set_selected(FRESH_SOURCES.index("adf"))
+    #  Updating leaves the drives alone, whatever an earlier task left on.
+    window._start_task(_b.Task.DRIVE_IMAGE)
+    window.expand_row.set_active(True)
+    window.repair_row.set_active(True)
+    window.patch_display_row.set_active(True)
+    window._start_task(_b.Task.UPDATE)
+    window._sync_visibility()
+    config = window.gather(require_target=False)
+    check(not (config.expand_to_fill or config.repair_rdb
+               or config.patch_display),
+          "Update does not grow, repair or adapt the drives")
+    check(not window.display_group.get_visible(),
+          "Update does not offer to adapt the display")
+    #  Rebuilding a drive offers no PiMiga or image source it would ignore.
+    window._start_task(_b.Task.PIMIGA)
+    window._start_task(_b.Task.REBUILD)
+    check(window._primary() == "default"
+          and not window.quick_primary.get_visible(),
+          "Rebuild does not offer a PiMiga or image to build around")
+    window._sync_visibility()
+    window._quick_preview()
+    check(not any(row.get_visible() for row in (
+        window.quick_pimiga, window.quick_pimiga_info,
+        window.quick_hdf, window.quick_hdf_info)),
+        "Rebuild offers no PiMiga or image row")
+    window.quick_pimiga.set_path(str(SCRATCH / "pimiga-left-over"))
+    window.quick_hdf.set_path(str(SCRATCH / "left-over.hdf"))
+    from unittest import mock
+    from pistorm_imager.core import presets
+    with mock.patch.object(presets, "machine_setup",
+                           wraps=presets.machine_setup) as setup:
+        window._quick_config()
+    kw = setup.call_args.kwargs
+    check(not kw["hdf_source"] and not kw["pimiga_folder"],
+          "Rebuild ignores a PiMiga folder or image left in the rows")
+    window.quick_pimiga.set_path("")
+    window.quick_hdf.set_path("")
+    window._start_task(_b.Task.NEW_CARD)
+    check(window.quick_primary.get_visible(),
+          "a new card still offers what to build around")
+    #  Declining an alternative after advice puts back what it displaced.
+    window._start_task(_b.Task.NEW_CARD)
+    rows = window.package_rows
+    for first, second in (("neptune", "poseidon"), ("warppng", "lumipng")):
+        if first not in rows or second not in rows:
+            continue
+        window._leave_task()
+        window._start_task(_b.Task.NEW_CARD)
+        rows[second].set_active(False)
+        rows[first].set_active(True)
+        rows[second].set_active(True)
+        check(rows[first].get_active() is False
+              and rows[second].get_active(),
+              f"{second} takes {first} off")
+        if second in window._advice_pending:
+            window._answer_advice(leave=[second])
+            check(rows[first].get_active() and not rows[second].get_active(),
+                  f"leaving {second} off puts {first} back")
+        else:
+            check(second not in window._displaced,
+                  f"{second} needs no advice, so {first} is not held back")
+            rows[first].set_active(True)
+        rows[first].set_active(False)
+        #  Unticked by hand, the newcomer's displaced entry is dropped.
+        rows[second].set_active(True)
+        rows[second].set_active(False)
+        check(second not in window._displaced,
+              f"unticking {second} forgets what it displaced")
+        rows[first].set_active(False)
+    #  Emu68 is on when Update starts, whatever the task before left.
+    for first in (_b.Task.REBUILD, _b.Task.AMIGA_DRIVE):
+        window._start_task(first)
+        window._start_task(_b.Task.UPDATE)
+        check(window.install_emu_row.get_active(),
+              f"Update starts with Emu68 on after {first.name}")
+    window.install_emu_row.set_active(False)
+    window.target_row.set_selected(1)
+    (SCRATCH / "update.img").write_bytes(b"x")
+    window.file_row.set_path(str(SCRATCH / "update.img"))
+    window._update_summary()
+    check("keeping the Emu68" in window.summary.get_text(),
+          "Update says it keeps the Emu68 already on the card")
+    window._start_task(_b.Task.NEW_CARD)
+    window.adf_row.set_path("")
+    check(any("floppy" in m for m in window._missing_choices()),
+          "a new card still asks for Workbench disks")
+    #  Backing out of PiMiga leaves nothing of it in the next task.
+    window._start_task(_b.Task.PIMIGA)
+    window._leave_task()
+    window._start_task(_b.Task.NEW_CARD)
+    check(window._primary() == "default"
+          and window._system_source() != "pimiga",
+          "a new card after PiMiga is not built around PiMiga")
+    #  A task with no Software or System step ignores what was ticked before.
+    window._leave_task()
+    window._start_task(_b.Task.NEW_CARD)
+    if "lha" in window.package_rows:
+        window.package_rows["lha"].set_active(True)
+    window._start_task(_b.Task.UPDATE)
+    config = window.gather(require_target=False)
+    check(not config.package_keys and not config.os_cd
+          and not config.os_cd_options,
+          "Update carries no software or disc left by an earlier task")
+    #  Rebuilding a drive that does not boot has no Workbench or software
+    #  page, and asks no question about them.
+    window._leave_task()
+    window._start_task(_b.Task.REBUILD)
+    from unittest import mock
+    drive = _b.Drive("DH1", "Work", 1 << 30, "PFS3", False)
+    with mock.patch.object(window, "_rewrite_drive", return_value=drive):
+        window.quick_system_source.set_selected(FRESH_SOURCES.index("adf"))
+        window.adf_row.set_path("")
+        window._on_rewrite_drive()
+        check("source" not in window._task_steps()
+              and "packages" not in window._task_steps()
+              and not window.stack.get_page(
+                  window._step_pages["source"]).get_visible(),
+              "rebuilding a drive that does not boot lists no source or "
+              "software step")
+        check(not any("floppy" in m for m in window._missing_choices(
+            dataclasses.replace(window.gather(require_target=False),
+                                mode=_b.BuildMode.REWRITE))),
+              "rebuilding a drive that does not boot asks for no floppies")
+    window._leave_task()
+    #  A machine with no Amiga hardware is watched on the Pi's HDMI.
+    window._start_task(_b.Task.NEW_CARD)
+    keys = [m.key for m in machines.MACHINES]
+    window.quick_display.set_selected(
+        list(machines.Display).index(machines.Display.NATIVE))
+    window.quick_machine.set_selected(keys.index("raspi"))
+    check(window._display() is machines.Display.RTG_HDMI
+          and not window.quick_display.get_sensitive(),
+          "a bare Raspberry Pi is set to the Pi's HDMI and cannot change it")
+    check(window.quick_display.get_model().get_n_items() == 1
+          and window._display_choices == [machines.Display.RTG_HDMI],
+          "a bare Raspberry Pi is not offered a display with Amiga video")
+    window.quick_machine.set_selected(keys.index("a500"))
+    check(window.quick_display.get_sensitive(),
+          "the display can be chosen again on an Amiga")
+    check(window._display_choices == list(machines.Display),
+          "and every display is listed again")
+    window._leave_task()
+    #  AmiSSL 6 sits on AmiSSL 5, and a program built for 5 is fine beside it.
+    window._leave_task()
+    window._start_task(_b.Task.NEW_CARD)
+    rows = window.package_rows
+    if all(k in rows for k in ("amissl", "amissl6", "yam")):
+        for key in ("amissl", "amissl6", "yam"):
+            rows[key].set_active(False)
+        rows["amissl6"].set_active(True)
+        check(rows["amissl"].get_active(), "ticking AmiSSL 6 ticks AmiSSL 5")
+        rows["yam"].set_active(True)
+        check(rows["yam"].get_active() and rows["amissl6"].get_active()
+              and rows["amissl"].get_active(),
+              "YAM is accepted beside AmiSSL 6")
+        for key in ("yam", "amissl6", "amissl"):
+            rows[key].set_active(False)
+    window._leave_task()
+
+
 def main() -> int:
     #  Never share the running application's id, or this test hands its
     #  activation to that instance and silently checks nothing.
@@ -3086,6 +3331,7 @@ def main() -> int:
     app.connect_after("activate", on_activate)  # after do_activate has built the window
     app.run([])
     print()
+    sys.stdout.flush()
     if failures:
         print(f"{len(failures)} check(s) failed")
         return 1
@@ -3094,4 +3340,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    #  Leave without tearing GTK down: its teardown can crash after every
+    #  check has run, which hid a pass behind a signal.
+    code = main()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)

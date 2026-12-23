@@ -24,12 +24,13 @@ from .. import APPLICATION_NAME, __version__  # noqa: E402
 from ..core import (amigacd, amigaos, boingbag, bootaddon, bootcfg,  # noqa: E402
                     builder, content, devices,
                     distributions,
-                    emu68, hdfcheck, jobs, kickstart, machines, packages,
+                    emu68, famios, firstboot, hdfcheck, jobs, kickstart, machines, packages,
                     pimiga, prepare, presets, suggest)
 from ..core.util import (GIB, Progress, describe_size,  # noqa: E402
                          exact_size_text, human_size,  # noqa: E402
                          parse_size)
-from .app_updater import AppUpdateControls, AppUpdater, attach_to_about  # noqa: E402
+from .app_updater import (AppUpdateControls, AppUpdater,  # noqa: E402
+                           attach_to_about, open_uri)  # noqa: E402
 
 
 @functools.lru_cache(maxsize=8)
@@ -88,6 +89,12 @@ MODES = [
 ]
 
 FILESYSTEMS = ["PFS3", "PDS3", "FFS-INTL", "FFS", "SFS"]
+INSTALLER_CHOICES = {
+    firstboot.NOW: "Now: install what the build can; the rest run on the "
+                   "first boot",
+    firstboot.FIRST_BOOT: "On the first boot: every installer runs then",
+    firstboot.LEAVE: "Leave them in Storage/Install to run by hand",
+}
 
 #  The steps a task can take, as the pages that hold them: the stack name,
 #  then the title and icon the switcher shows.
@@ -235,7 +242,8 @@ KEPT_ACROSS_QUICK_SETUP = (
     #  no opinion about them and must not throw them away.
     "accelerator", "accelerator_cpu", "amiga_only",
     "os_cd", "os_cd_release", "os_cd_options", "boingbag_archives",
-    "boingbags", "boingbag_emulator",
+    "boingbags", "boingbag_emulator", "famios_licence_accepted",
+    "installers",
     #  Which Raspberry Pi is plugged into the board, which of its USB sockets
     #  the Amiga was given, how much chip RAM is fitted and what is going onto
     #  the boot partition are facts about somebody's hardware and their
@@ -613,6 +621,9 @@ def _version(pair) -> str:
 
 
 class ImagerWindow(Adw.ApplicationWindow):
+    #  What the display row lists, in its order.
+    _display_choices = list(machines.Display)
+
     def __init__(self, application: Adw.Application):
         super().__init__(application=application, title=APPLICATION_NAME,
                          default_width=880, default_height=760)
@@ -832,7 +843,6 @@ class ImagerWindow(Adw.ApplicationWindow):
         else: none of them is shown as a switch that a later page could
         turn into a card that cannot work.
         """
-        left = self._task
         self._task = task
         was, self._ready = self._ready, False
         try:
@@ -840,27 +850,41 @@ class ImagerWindow(Adw.ApplicationWindow):
                             lambda entry: entry[1] is task.mode)
             self.boot_only_row.set_active(task is builder.Task.BOOT_CARD)
             self.amiga_only_row.set_active(task is builder.Task.AMIGA_DRIVE)
-            if task.emu68 is not None:
-                self.install_emu_row.set_active(task.emu68)
+            #  Where the task leaves it to the user, it starts on: a switch
+            #  left off by the last task would hide the Emu68 choices, and
+            #  skip the very thing Update is for.
+            self.install_emu_row.set_active(
+                True if task.emu68 is None else task.emu68)
             #  A task that writes Emu68 is for a PiStorm, whatever the
             #  processor row was last left saying.
             if task.writes_boot_partition and task is not builder.Task.EXPORT:
                 self.quick_accelerator.set_selected(
                     list(machines.Accelerator).index(
                         machines.Accelerator.PISTORM))
-            if left is builder.Task.PIMIGA and task is not builder.Task.PIMIGA:
-                #  PiMiga was the tile's choice, not the user's: another task
-                #  starts from building a drive of its own again.
+            if task is builder.Task.REBUILD:
+                #  Rebuilding a drive is filled from a folder, the software
+                #  and the system source; a PiMiga or an image chosen for a
+                #  new card would be ignored, so none is carried over.
                 self.quick_primary.set_selected(
                     PRIMARY_SOURCES.index("default"))
+                self._on_primary_changed()
+            if getattr(self, "_primary_from_tile", False) \
+                    and task is not builder.Task.PIMIGA:
+                #  PiMiga was the tile's choice, not the user's, and Back
+                #  leaves the task before another is chosen, so it is undone
+                #  on the way into the next: that one starts from building a
+                #  drive of its own again.
+                self._primary_from_tile = False
+                self.quick_primary.set_selected(
+                    PRIMARY_SOURCES.index("default"))
+                self.quick_pimiga.set_path("")
             if task is builder.Task.PIMIGA:
+                self._primary_from_tile = True
                 #  PiMiga's system, on the screen it was laid out for.
                 self.quick_primary.set_selected(
                     PRIMARY_SOURCES.index("pimiga"))
                 if not self._display().uses_rtg:
-                    select_matching(self.quick_display, machines.Display,
-                                    lambda display: display is
-                                    machines.Display.RTG_HDMI)
+                    self._select_display(machines.Display.RTG_HDMI)
         finally:
             self._ready = was
         #  An image already chosen decides between a card and a drive again,
@@ -868,11 +892,19 @@ class ImagerWindow(Adw.ApplicationWindow):
         if task in IMAGE_TASKS.values() and self.image_row.path:
             self._on_image_chosen()
         self._suggest_what_was_found()
-        self._show_steps(TASK_STEPS[self._task])
+        self._show_steps(self._task_steps())
         self._on_accelerator_changed()
         self._sync_visibility()
         self._relayout_partitions()
         self._update_summary()
+
+    def _task_steps(self) -> tuple[str, ...]:
+        """The steps the task shows now: rebuilding a drive that does not
+        boot has no Workbench or software to choose."""
+        steps = TASK_STEPS[self._task]
+        if self._task is builder.Task.REBUILD and not self._rewrite_boots():
+            steps = tuple(s for s in steps if s not in ("source", "packages"))
+        return steps
 
     def _leave_task(self) -> None:
         self._task = None
@@ -1383,6 +1415,9 @@ class ImagerWindow(Adw.ApplicationWindow):
         folder still filling the card after a hard disk image was chosen to
         replace it - so whichever source is no longer primary is cleared.
         """
+        if self._ready:
+            #  A source picked by hand is the user's, not the tile's.
+            self._primary_from_tile = False
         primary = self._primary()
         if primary != "pimiga":
             self.quick_pimiga.set_path("")
@@ -1520,7 +1555,9 @@ class ImagerWindow(Adw.ApplicationWindow):
         return machines.MACHINES[self.quick_machine.get_selected()]
 
     def _display(self) -> machines.Display:
-        return list(machines.Display)[self.quick_display.get_selected()]
+        choices = self._display_choices
+        return choices[min(self.quick_display.get_selected(),
+                           len(choices) - 1)]
 
     def _prefer_rtg_screen(self) -> bool:
         """Whether Workbench is wanted on the RTG screen, where there is a choice."""
@@ -1675,11 +1712,42 @@ class ImagerWindow(Adw.ApplicationWindow):
         self._sync_visibility()
         self._on_layout_changed()
 
+    def _offer_displays(self, wanted: list[machines.Display]) -> None:
+        """List ``wanted`` in the display row, on the Pi's HDMI if it changes."""
+        if wanted == self._display_choices:
+            return
+        self._display_choices = wanted
+        self.quick_display.set_model(combo([d.label for d in wanted]))
+        self.quick_display.set_selected(
+            wanted.index(machines.Display.RTG_HDMI))
+
+    def _select_display(self, display: machines.Display) -> None:
+        if display in self._display_choices:
+            self.quick_display.set_selected(
+                self._display_choices.index(display))
+
+    def _fit_display_to_machine(self, machine: machines.Machine) -> None:
+        """A machine with no Amiga hardware can only be watched on the Pi's
+        HDMI, and has no processor to choose."""
+        bare = machine.chipset is machines.Chipset.NONE
+        #  Only a display with no Amiga video is offered: validate() refuses
+        #  the others on a bare Pi, so they are not listed.
+        wanted = ([d for d in machines.Display
+                   if d.uses_rtg and not d.uses_native]
+                  if bare else list(machines.Display))
+        self._offer_displays(wanted)
+        if bare:
+            self.quick_accelerator.set_selected(
+                list(machines.Accelerator).index(machines.Accelerator.PISTORM))
+        self.quick_display.set_sensitive(not bare)
+        self.quick_accelerator.set_sensitive(not bare)
+
     def _on_machine_changed(self) -> None:
         if not self._ready:
             return
-        self._derive_boot_rows()
         machine = self._machine()
+        self._fit_display_to_machine(machine)
+        self._derive_boot_rows()
         self.quick_machine_hint.set_subtitle(
             f"{machine.board_label} - {machine.chipset.value} chipset "
             f"({machine.chipset.native_colours})")
@@ -1750,15 +1818,19 @@ class ImagerWindow(Adw.ApplicationWindow):
         if self._task is builder.Task.SPLIT:
             size = self._drives_target()[2]
         hdmi_choice = bootcfg.HDMI_MODES[self.hdmi_row.get_selected()]
+        #  A rebuilt drive takes nothing from a PiMiga or an image, whatever
+        #  a saved setup left in those rows.
+        rebuilding = self._task is builder.Task.REBUILD
         return self._keep_other_pages(presets.machine_setup(
             self._machine(), self._display(), base.target,
             base.target_is_device, size, detected,
-            pimiga_folder=str(self._pimiga_disks() or ""),
+            pimiga_folder="" if rebuilding
+            else str(self._pimiga_disks() or ""),
             hdmi=(hdmi_choice[1], hdmi_choice[2]),
             system_size=system, boot_size=self._boot_size(),
             trapdoor_to_chip=self.quick_trapdoor.get_active(),
             system_source=self._system_source(),
-            hdf_source=self.quick_hdf.path,
+            hdf_source="" if rebuilding else self.quick_hdf.path,
             work_partition=self.quick_work.get_active(),
             package_keys=self._chosen_packages(),
             prefer_rtg_screen=self._prefer_rtg_screen()), base)
@@ -1998,6 +2070,12 @@ class ImagerWindow(Adw.ApplicationWindow):
         #  A CD carries the whole operating system, so a build taking one
         #  wants no floppies at all - and asking for them anyway is what kept
         #  Apply switched off with a 3.9 disc chosen and nothing missing.
+        #  A task that never shows the System step has no system to ask
+        #  for: the choice it was left on by an earlier task is not its own.
+        if not self._task_asks_for_a_system() or (
+                config.mode is builder.BuildMode.REWRITE
+                and not self._rewrite_boots()):
+            return missing
         if self._system_source() == "cd":
             if not config.os_cd:
                 missing.append(f"an AmigaOS {amigacd.release_names()} CD "
@@ -2029,6 +2107,14 @@ class ImagerWindow(Adw.ApplicationWindow):
                                        + ", ".join(r.label for r in gaps)
                                        + " disk")
         return missing
+
+    def _task_asks_for_a_system(self) -> bool:
+        """Whether the task in hand fills a drive, and so asks for AmigaOS."""
+        task = self._task
+        if task is None:
+            return True
+        return task.fills_drives and (task is not builder.Task.REBUILD
+                                      or self._rewrite_boots())
 
     def _hand_edited_partitions(self):
         """The partitions if they have been edited, else None.
@@ -2298,6 +2384,23 @@ class ImagerWindow(Adw.ApplicationWindow):
                             lambda *_a: self._update_summary())
                 group.add(row)
                 self.os_cd_options[option.key] = row
+        #  FamiOS is installed under its author's licence, which the real
+        #  installer asks to be accepted first.
+        self.famios_licence = Adw.SwitchRow(
+            title="Accept the FamiOS licence",
+            subtitle=self._as_markup(
+                "Free to install and use; it may only be redistributed "
+                "complete and unmodified, free of charge, so it is "
+                "downloaded from its author's site when the card is built. "
+                "The licence and disclaimer are on its page, and in the "
+                "installer."))
+        read = Gtk.Button(label="Read", valign=Gtk.Align.CENTER)
+        read.connect("clicked", lambda b: open_uri(b, famios.HOME_PAGE))
+        self.famios_licence.add_suffix(read)
+        self.famios_licence.set_visible(False)
+        self.famios_licence.connect("notify::active",
+                                    lambda *_a: self._update_summary())
+        group.add(self.famios_licence)
         self.boingbag_row = FileRow(
             "BoingBag archives folder", folder=True,
             subtitle="The update packs, as downloaded (.lha). Every pack that "
@@ -2369,6 +2472,15 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.replace_older_row.connect("notify::active",
                                        lambda *_a: self._update_summary())
         self.packages_group.add(self.replace_older_row)
+        #  One question for every installer on the card, FamiOS's included.
+        self.installers_row = Adw.ComboRow(
+            title="When installers run",
+            model=combo(list(INSTALLER_CHOICES.values())))
+        show_full_value(self.installers_row)
+        self.installers_row.connect("notify::selected",
+                                    lambda *_a: self._installers_changed())
+        self.packages_group.add(self.installers_row)
+        self._show_famios_when()
         #  What a fresh window starts with is the same recommendation the
         #  "suggest a set" button makes, for the machine and screen the
         #  window opens on.  Ticking ``package.default`` directly is what let
@@ -2380,6 +2492,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         #  Ticked although the user was told it does not suit, or is a poor
         #  choice on the AmigaOS chosen - their decision, kept and saved.
         self._against_advice: set[str] = set()
+        self._displaced: dict[str, list[str]] = {}
         #  Ticked packages a later change made unsuitable, waiting to be
         #  asked about when the Software page is next in front of somebody.
         self._advice_pending: set[str] = set()
@@ -2684,8 +2797,55 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.software_list.invalidate_filter()
         self.software_list.invalidate_headers()
 
+    def _installers_choice(self) -> str:
+        row = getattr(self, "installers_row", None)
+        keys = list(INSTALLER_CHOICES)
+        return keys[row.get_selected()] if row is not None \
+            and row.get_selected() < len(keys) else firstboot.DEFAULT
+
+    def _installers_says(self, package: packages.Package) -> str:
+        """What will happen to a package, under the choice made."""
+        if package.staged is not None:
+            if self._installers_choice() == firstboot.NOW:
+                return firstboot.SAYS_INSTALLED
+            package = packages.for_own_installer(package)
+        if packages.installs_itself(package):
+            kept = {kind for row in getattr(self, "partition_rows", [])
+                    for spec in [row.spec()] if not spec.bootable
+                    for kind in spec.software}
+            if package.run_by_hand:
+                return firstboot.SAYS_BY_HAND
+            if package.category.value in kept \
+                    and firstboot.runs_installers(self._installers_choice()):
+                return firstboot.SAYS_ELSEWHERE
+            return firstboot.SAYS[self._installers_choice()]
+        if package.download is None:
+            return ""
+        return firstboot.SAYS_COPIED
+
+    def _installers_changed(self) -> None:
+        self._show_famios_when()
+        self._update_summary()
+        selected = getattr(self, "_described_software", None)
+        if selected in getattr(self, "package_rows", {}):
+            self._describe_software(selected)
+
+    def _show_famios_when(self) -> None:
+        """Keep the FamiOS switch in step with the installers choice."""
+        row = self.os_cd_options.get(amigacd.FAMIOS.key)
+        if row is not None:
+            says = {firstboot.NOW: "Installed while the card is built.",
+                    firstboot.FIRST_BOOT: "Its installer runs on the first "
+                                          "boot.",
+                    firstboot.LEAVE: "Its installer is left in "
+                                     "Storage/Install."}
+            row.set_subtitle(self._as_markup(
+                f"{amigacd.FAMIOS.description} "
+                f"{says[self._installers_choice()]}"))
+
     def _describe_software(self, key: str) -> None:
         """Say what a package is, and what it is tied to, in the details strip."""
+        self._described_software = key
         package = packages.CATALOGUE_BY_KEY[key]
         row = self.package_rows[key]
         text = (f"<b>{GLib.markup_escape_text(package.label)}</b>  "
@@ -2706,6 +2866,9 @@ class ImagerWindow(Adw.ApplicationWindow):
             ties.append("Needed by: " + ", ".join(needed_by) + ".")
         if ties:
             text += "\n<i>" + GLib.markup_escape_text("  ".join(ties)) + "</i>"
+        says = self._installers_says(package)
+        if says:
+            text += "\n" + GLib.markup_escape_text(says + ".")
         self.software_details.set_markup(text)
 
     def _count_software(self) -> None:
@@ -3339,6 +3502,14 @@ class ImagerWindow(Adw.ApplicationWindow):
             self.os_group.set_visible(boots)
             for group in self.package_groups:
                 group.set_visible(boots)
+            if self._task is builder.Task.REBUILD:
+                #  Only which pages are listed changes; the one being
+                #  looked at stays where it is.
+                self._steps = self._task_steps()
+                for name in ("source", "packages"):
+                    self.stack.get_page(self._step_pages[name]).set_visible(
+                        name in self._steps)
+                self._update_navigation()
         self._update_summary()
 
     def _rewrite_spec(self) -> list[builder.AmigaPartitionSpec]:
@@ -3486,9 +3657,10 @@ class ImagerWindow(Adw.ApplicationWindow):
         #  or a drive imported onto a card this build partitions. A Workbench
         #  installed from floppies has never been watched on anything.
         self.display_group.set_visible(
-            mode not in builder.FILLS_DRIVES
-            or any(row.spec().content_hdf for row in self.partition_rows)
-            or bool(self.quick_hdf.path))
+            mode is not builder.BuildMode.CUSTOMISE
+            and (mode not in builder.FILLS_DRIVES
+                 or any(row.spec().content_hdf for row in self.partition_rows)
+                 or bool(self.quick_hdf.path)))
         #  Only a card that imports a drive can have the clash this settles.
         self.replace_older_row.set_visible(
             show_packages
@@ -3524,10 +3696,16 @@ class ImagerWindow(Adw.ApplicationWindow):
             else "Only removable drives are listed. Everything on the chosen "
                  "card will be destroyed.")
         self.file_group.set_visible(not self._writing_to_device())
+        updating = mode is builder.BuildMode.CUSTOMISE
+        self.file_row.must_exist = rebuilding or updating
+        self.file_row.set_title("Image file" if rebuilding or updating
+                                else "Save image as")
         self.file_group.set_description(
             "The card image or .hdf that already has the drive." if rebuilding
-            else "A sparse .img file you can write to a card later, or use with "
-                 "an emulator.")
+            else "The card image that already has the boot partition."
+            if updating else
+            "A sparse .img file you can write to a card later, or use with "
+            "an emulator.")
         partitions_ours = mode in (builder.BuildMode.FRESH, builder.BuildMode.HDF)
         self.file_size_row.set_visible(not self._writing_to_device() and partitions_ours)
         #  A card names its own size in this title; it is only reset where
@@ -3559,9 +3737,10 @@ class ImagerWindow(Adw.ApplicationWindow):
                                     if task is builder.Task.SPLIT
                                     else "SD card")
         self._drives_target_changed()
-        fills = task.fills_drives and (task is not builder.Task.REBUILD
-                                       or self._rewrite_boots())
+        fills = self._task_asks_for_a_system()
         self.group_primary.set_visible(fills)
+        #  A rebuilt drive takes nothing from a PiMiga or an image.
+        self.quick_primary.set_visible(task is not builder.Task.REBUILD)
         self.os_cd_group.set_visible(fills and self._system_source() == "cd")
         #  The floppy group's rows follow whether floppies are wanted; with
         #  none of them shown its heading stood on its own over nothing.
@@ -4481,13 +4660,23 @@ class ImagerWindow(Adw.ApplicationWindow):
             self._against_advice.discard(key)
             self._forced_on.discard(key)
             self._advice_pending.discard(key)
+            #  Nothing it displaced is wanted back by a later answer.
+            self._displaced.pop(key, None)
         self._settling_packages = True
         try:
             if row is not None and row.get_active():
+                #  What it needs may be the rival of something already
+                #  ticked: refuse before anything is switched on for it.
+                clash = packages.required_rivals(self._chosen_packages())
+                if clash:
+                    row.set_active(False)
+                    self._toast(clash[0])
+                    return
                 for needed in self._expand([key]):
                     other = self.package_rows.get(needed)
                     if other is not None and needed != key:
                         other.set_active(True)
+                self._settle_exclusive(key, row)
             elif row is not None:
                 #  Whatever required it cannot work without it - unless the
                 #  AmigaOS being installed carries it (self._expand leaves
@@ -4528,6 +4717,47 @@ class ImagerWindow(Adw.ApplicationWindow):
                                     and self.package_rows[k].get_active()],
                                    beside=[k for k in self._chosen_packages()
                                            if k not in came])
+            #  No question to come: what it displaced stays displaced.
+            if key not in self._advice_pending:
+                self._displaced.pop(key, None)
+
+    def _settle_exclusive(self, key: str, row) -> None:
+        """Alternatives that cannot share a card, and pairs that are refused.
+
+        Choosing a second USB stack takes the first off; choosing a package
+        the card cannot carry beside what is already chosen puts it back off
+        and says why.
+        """
+        package = packages.CATALOGUE_BY_KEY.get(key)
+        if package is None:
+            return
+        rivals = [k for k, r in self.package_rows.items()
+                  if k != key and r.get_active()
+                  and package.role in packages.EXCLUSIVE_ROLES
+                  and getattr(packages.CATALOGUE_BY_KEY.get(k), "role",
+                              None) == package.role]
+        #  A pair that is refused is refused before it takes anything off.
+        said = packages.refused_pairs(
+            [k for k in self._chosen_packages() if k not in rivals])
+        if said:
+            row.set_active(False)
+            self._toast(said[0])
+            return
+        if package.role in packages.EXCLUSIVE_ROLES:
+            for other_key, other_row in self.package_rows.items():
+                other = packages.CATALOGUE_BY_KEY.get(other_key)
+                if other_key != key and other_row.get_active() \
+                        and other is not None and other.role == package.role:
+                    other_row.set_active(False)
+                    #  Remembered, so declining the newcomer after advice
+                    #  puts back what it displaced.
+                    self._displaced.setdefault(key, []).append(other_key)
+                    self._toast(f"{package.label} replaces {other.label}: "
+                                f"only one {package.role} can be on a card")
+        said = packages.refused_pairs(self._chosen_packages())
+        if said:
+            row.set_active(False)
+            self._toast(said[0])
 
     def _expand(self, keys: Iterable[str]) -> list[str]:
         """``packages.expand`` for the AmigaOS being installed: what it
@@ -4652,8 +4882,22 @@ class ImagerWindow(Adw.ApplicationWindow):
             labels = [packages.CATALOGUE_BY_KEY[key].label for key in install]
             self._toast(f"{', '.join(labels)} will be installed against "
                         f"advice")
+        for key in install:
+            self._displaced.pop(key, None)
         for key in leave:
+            displaced = self._displaced.pop(key, [])
             self.package_rows[key].set_active(False)
+            #  An alternative that was taken off to make room for this one
+            #  goes back: leaving the newcomer off must not leave neither.
+            was = getattr(self, "_settling_packages", False)
+            self._settling_packages = True
+            try:
+                for old_key in displaced:
+                    row = self.package_rows.get(old_key)
+                    if row is not None and not row.get_active():
+                        row.set_active(True)
+            finally:
+                self._settling_packages = was
         #  Whatever the display needs is held on again, should anything
         #  above have taken it off: a switch that is locked must never be
         #  locked off.
@@ -5040,6 +5284,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         if not self._ready:
             return
         self._refresh_suggestion()
+        self._show_os_cd_options()
         #  Before anything can return early: the button names the task, not
         #  the state of it, and an unfinished export was still offering to
         #  "Write card".
@@ -5112,6 +5357,8 @@ class ImagerWindow(Adw.ApplicationWindow):
             count = len(concerns)
             note = (f"  ·  {count} thing{'s' if count > 1 else ''} worth "
                     f"checking on the Review step")
+        if task is builder.Task.UPDATE and not config.install_emu68:
+            what += " (keeping the Emu68 already on it)"
         self.summary.set_text(f"{what} → {target}{note}")
         self.write_button.set_sensitive(True)
 
@@ -5209,14 +5456,28 @@ class ImagerWindow(Adw.ApplicationWindow):
         if not match or not match.release:
             return []
         return [option.key for option in match.release.options
-                if self.os_cd_options[option.key].get_active()]
+                if self._os_cd_offered(option)
+                and self.os_cd_options[option.key].get_active()]
+
+    def _os_cd_offered(self, option: amigacd.Option) -> bool:
+        """Whether this machine can take what the option installs."""
+        if option.key != amigacd.FAMIOS.key:
+            return True
+        cpu = self._machine().cpu_fitted(self._accelerator(),
+                                         self._accelerator_cpu())
+        return cpu.at_least(amigacd.FAMIOS_NEEDS_CPU)
+
+    def _famios_wanted(self) -> bool:
+        return amigacd.FAMIOS.key in self._os_cd_chosen_options()
 
     def _show_os_cd_options(self) -> None:
         match = getattr(self, "_os_cd_match", None)
-        asked = {option.key for option in match.release.options} \
+        asked = {option.key for option in match.release.options
+                 if self._os_cd_offered(option)} \
             if match and match.release else set()
         for key, row in self.os_cd_options.items():
             row.set_visible(key in asked)
+        self.famios_licence.set_visible(self._famios_wanted())
 
     def _boingbag_archives(self) -> list[str]:
         """Every .lha in the chosen folder, for the builder to sort out.
@@ -5381,7 +5642,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         splitting = self._task is builder.Task.SPLIT
         drives_target, drives_on_card, drives_size = (
             self._drives_target() if splitting else ("", False, 8 * GIB))
-        return builder.BuildConfig(
+        config = builder.BuildConfig(
             mode=mode,
             target=target,
             drives_target=drives_target,
@@ -5410,8 +5671,12 @@ class ImagerWindow(Adw.ApplicationWindow):
                            getattr(self, "export_rows", {}).items()
                            if row.get_active()],
             export_dir=getattr(getattr(self, "export_dir", None), "path", "") or "",
-            repair_rdb=self.repair_row.get_active(),
-            patch_display=self.patch_display_row.get_active(),
+            #  Updating the boot partition leaves the drives alone, and has
+            #  no page on which to see these.
+            repair_rdb=(self.repair_row.get_active()
+                        and mode is not builder.BuildMode.CUSTOMISE),
+            patch_display=(self.patch_display_row.get_active()
+                           and mode is not builder.BuildMode.CUSTOMISE),
             boot_size=boot_size,
             boot_only=self.boot_only_row.get_active(),
             amiga_only=self.amiga_only_row.get_active(),
@@ -5446,6 +5711,9 @@ class ImagerWindow(Adw.ApplicationWindow):
                    and (not rebuilding or self._rewrite_boots()) else ""),
             os_cd_release=self._os_cd_release(),
             os_cd_options=self._os_cd_chosen_options(),
+            famios_licence_accepted=(self._famios_wanted()
+                                     and self.famios_licence.get_active()),
+            installers=self._installers_choice(),
             boingbag_archives=self._boingbag_archives(),
             boingbags=self._chosen_boingbags(),
             boingbag_emulator=self.boingbag_emulator.get_active(),
@@ -5528,9 +5796,34 @@ class ImagerWindow(Adw.ApplicationWindow):
             wifi_password=self.psk_row.get_text(),
             wifi_country=self.country_row.get_text().strip() or "GB",
             expand_to_fill=(self.expand_row.get_active()
-                            and mode is not builder.BuildMode.FRESH),
+                            and mode not in (builder.BuildMode.FRESH,
+                                             builder.BuildMode.CUSTOMISE)),
             extra_partitions=[row.spec() for row in self.extra_rows],
         )
+        return self._without_unasked_choices(config)
+
+    def _without_unasked_choices(self, config: builder.BuildConfig
+                                 ) -> builder.BuildConfig:
+        """``config`` without what an earlier task left in controls that this
+        task shows no page for.
+
+        Ticks and a chosen disc outlive the task that made them, and nothing
+        in the task could clear them, yet they would be validated, warned
+        about and written.
+        """
+        if self._task is None:
+            return config
+        steps = self._task_steps()
+        blank: dict = {}
+        if "packages" not in steps:
+            blank.update(package_keys=[], with_media=[], against_advice=[],
+                         replace_older_software=False)
+        if "source" not in steps:
+            blank.update(os_cd="", os_cd_release="", os_cd_options=[],
+                         famios_licence_accepted=False, boingbag_archives=[],
+                         boingbags=[], adf_folder="", adf_version="",
+                         install_amigaos=False)
+        return dataclasses.replace(config, **blank) if blank else config
 
     def _selected_adf_version(self) -> str:
         versions = getattr(self, "_adf_versions", [])
@@ -5841,6 +6134,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         try:
             select_matching(self.quick_machine, machines.MACHINES,
                             lambda machine: machine.key == state.get("machine"))
+            self._offer_displays(list(machines.Display))
             select_matching(self.quick_display, machines.Display,
                             lambda display: display.name == state.get("display"))
             self.quick_workbench_screen.set_selected(
@@ -6025,6 +6319,7 @@ class ImagerWindow(Adw.ApplicationWindow):
             self.quick_primary.set_selected(PRIMARY_SOURCES.index("default"))
             self.quick_system_source.set_selected(0)
             self.quick_machine.set_selected(0)
+            self._offer_displays(list(machines.Display))
             self.quick_display.set_selected(0)
             self.quick_workbench_screen.set_selected(0)
             self.quick_trapdoor.set_active(False)
@@ -6166,6 +6461,9 @@ class ImagerWindow(Adw.ApplicationWindow):
         if config.os_cd_options is not None:
             for key, row in self.os_cd_options.items():
                 row.set_active(key in config.os_cd_options)
+        self.famios_licence.set_active(config.famios_licence_accepted)
+        self.installers_row.set_selected(
+            list(INSTALLER_CHOICES).index(firstboot.valid(config.installers)))
         self.boingbag_emulator.set_active(config.boingbag_emulator)
         #  The community pack is a switch rather than a name in the list, so
         #  it is read back from whether the list carries it.
@@ -6365,7 +6663,8 @@ class ImagerWindow(Adw.ApplicationWindow):
         #  about all over again.
         self._against_advice = set(config.against_advice or ())
         self._refresh_packages()
-        wanted = set(config.package_keys)
+        wanted = set(self._expand(
+            packages.settle_alternatives(config.package_keys)))
         was = getattr(self, "_settling_packages", False)
         self._settling_packages = True
         try:

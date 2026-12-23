@@ -564,11 +564,15 @@ class NiceToHaves(unittest.TestCase):
                                     {"amplifier", "hippoplayer",
                                      "digibooster", "ahi", "amigaamp",
                                      "riva", "frogger", "warpjpeg",
-                                     "warppng", "akgif"}),
+                                     "warppng", "akgif", "lumipng",
+                                     "lumiavif", "lumiwebp", "lumitiff",
+                                     "lumiheic", "lumisvg", "lumibmp",
+                                     "lumiico", "lumipcx", "lumipsd",
+                                     "lumitga"}),
                                    (packages.Category.EXTRAS,
                                     {"dockit", "visage", "snoopdos",
                                      "kingcon", "sysinfo", "virusz",
-                                     "scout", "installer",
+                                     "scout", "installer", "parma",
                                      "newinstaller"})):
             keys = {p.key for p in packages.in_category(category)}
             self.assertEqual(keys, expected)
@@ -748,18 +752,12 @@ class TheRaspberryPisOwnEthernetSocket(unittest.TestCase):
     def setUp(self):
         self.package = packages.CATALOGUE_BY_KEY["genet"]
 
-    def test_it_is_the_sana_two_driver_that_is_installed(self):
-        """The archive carries two builds of the same driver under one name.
-
-        The zero-copy netdev build can only be opened by the stack bundled
-        with it, and on an official Emu68 it is *slower* than this one: its
-        speed comes from cache extensions that are not in Emu68 upstream. The
-        classic SANA-II build works with Roadshow, AmiTCP, Miami and the
-        bundled stack alike, which is why it is the one taken.
-        """
+    def test_it_is_the_one_driver_every_stack_opens(self):
+        """From 2.4 the archive carries a single genet.device, for netdev and
+        SANA-II alike, in DEVS/ and no longer under Storage/."""
         sources = [inside for inside, _dest in self.package.download.items]
         driver = [s for s in sources if s.endswith("genet.device")]
-        self.assertEqual(driver, ["Storage/DEVS/Networks/genet.device"])
+        self.assertEqual(driver, ["DEVS/Networks/genet.device"])
 
     def test_it_asks_for_the_hardware_that_decides_it(self):
         #  The socket is on the Pi, and only two of the three have this one.
@@ -1677,7 +1675,7 @@ class TheUnpackedTreeFollowsTheArchive(unittest.TestCase):
 
 
 class IgameIsToldWhereTheGamesAre(unittest.TestCase):
-    """iGame keeps the drawers it scans in repos.prefs, and ships none.
+    """iGame keeps the drawers it scans in collections.prefs, and ships none.
 
     Installed cleanly from Aminet it came up with nothing to scan, so "Scan
     Repositories" found nothing and the list stayed empty - on a card whose
@@ -1705,7 +1703,7 @@ class IgameIsToldWhereTheGamesAre(unittest.TestCase):
         from pistorm_imager.core import builder                # noqa: PLC0415
         pairs = [p for p in builder._igame_instances(config, Progress(), [],
                                                 packages.CATALOGUE_BY_KEY["igame"])
-                 if p[0].endswith("repos.prefs")]
+                 if p[0].endswith("collections.prefs")]
         if not pairs:
             return None
         return Path(pairs[0][0]).read_text()
@@ -1716,7 +1714,7 @@ class IgameIsToldWhereTheGamesAre(unittest.TestCase):
         text = self.written(self.config([
             self.part("DH0", "Workbench", bootable=True),
             self.part("DH1", "Games", str(games))]))
-        self.assertEqual(text, "Games:WHDLoad\n")
+        self.assertEqual(text, "[Default]\nGames:WHDLoad\n\n")
 
     def test_the_drive_itself_when_there_is_no_whdload_drawer(self):
         demos = self.folder / "demos"
@@ -1724,7 +1722,7 @@ class IgameIsToldWhereTheGamesAre(unittest.TestCase):
         text = self.written(self.config([
             self.part("DH0", "Workbench", bootable=True),
             self.part("DH1", "Demos", str(demos))]))
-        self.assertEqual(text, "Demos:\n")
+        self.assertEqual(text, "[Default]\nDemos:\n\n")
 
     def test_a_drive_this_build_did_not_fill_is_not_named(self):
         #  Pointing iGame at a drawer that is not there is exactly what the
@@ -1748,7 +1746,7 @@ class IgameIsToldWhereTheGamesAre(unittest.TestCase):
             self.part("DH1", "Games", str(games))]), Progress(), [],
             packages.CATALOGUE_BY_KEY["igame"])
         self.assertEqual(pairs[0][1], "Programs/iGame")
-        self.assertTrue(pairs[0][0].endswith("repos.prefs"))
+        self.assertTrue(pairs[0][0].endswith("collections.prefs"))
 
 
 class SoftwareThatNeedsTheBootScriptIsLeftOut(unittest.TestCase):
@@ -1892,7 +1890,9 @@ class IgameIsInstalledStandalone(unittest.TestCase):
 
     def test_it_comes_from_its_own_release(self):
         self.assertIsNotNone(self.package.download)
-        self.assertIn("iGame", self.package.download.path)
+        self.assertEqual(self.package.download.path, "util/misc/igame.lha")
+        self.assertTrue(all(i.startswith("iGame-v3.0.0")
+                            for i, _d in self.package.download.items))
 
     def test_the_processor_matched_build_is_the_one_the_icon_launches(self):
         """Emu68 gives a PiStorm a 68040, one binary per processor is
@@ -2284,7 +2284,7 @@ class ChoicesThatBuildAndMislead(unittest.TestCase):
             if package.role:
                 by_role.setdefault(package.role, []).append(package)
         for role, rivals in sorted(by_role.items()):
-            if len(rivals) > 1:
+            if len(rivals) > 1 and role not in pk.EXCLUSIVE_ROLES:
                 return role, rivals
         self.skipTest("no two packages share a role")
         raise AssertionError                        # unreachable
@@ -4177,7 +4177,7 @@ class NothingShipsABinaryThisMachineCannotRun(unittest.TestCase):
 class EachContentDriveGetsItsOwnLauncher(unittest.TestCase):
     """Games and demos are not the same thing and do not share a window.
 
-    One iGame with one repos.prefs covering every drive put four hundred
+    One iGame with one collections.prefs covering every drive put four hundred
     games and a few hundred demos in the same list, which is not what either
     is for. Each content drive gets its own installation instead, the way
     PiMiga does it - the first keeps the familiar name, and a Demos drive
@@ -4215,14 +4215,14 @@ class EachContentDriveGetsItsOwnLauncher(unittest.TestCase):
 
     def test_each_scans_only_its_own_drive(self):
         made = self._instances(self._config([("Games", True), ("Demos", True)]))
-        scans = {dest: Path(src).read_text().strip()
-                 for src, dest in made if src.endswith("repos.prefs")}
+        scans = {dest: Path(src).read_text().split()[1]
+                 for src, dest in made if src.endswith("collections.prefs")}
         self.assertEqual(scans["Programs/iGame"], "Games:WHDLoad")
         self.assertEqual(scans["Programs/iDemos"], "Demos:WHDLoad")
 
     def test_the_second_installation_is_the_whole_program(self):
-        #  A repos.prefs on its own is a launcher with nothing to launch it.
-        pairs = [("/tmp/iGame-v2.6.1", "Programs/iGame"),
+        #  A collections.prefs on its own is a launcher with nothing to launch it.
+        pairs = [("/tmp/iGame-v3.0.0", "Programs/iGame"),
                  ("/tmp/iGame", "Programs/iGame")]
         made = self._instances(self._config([("Games", True), ("Demos", True)]),
                                pairs)
@@ -4239,7 +4239,7 @@ class EachContentDriveGetsItsOwnLauncher(unittest.TestCase):
         #  Pointing a launcher at a WHDLoad drawer that does not exist is how
         #  a donor's own list behaved.
         made = self._instances(self._config([("Music", False)]))
-        text = next(Path(src).read_text().strip() for src, _d in made)
+        text = next(Path(src).read_text().split()[1] for src, _d in made)
         self.assertEqual(text, "Music:")
 
     def test_nothing_is_made_without_the_package(self):
@@ -5607,9 +5607,9 @@ class WhatTheRaspberryPiSideDecides(unittest.TestCase):
         """Whatever in the catalogue needs a USB socket, found not named."""
         found = [p for p in packages.CATALOGUE
                  if packages.USB_UNIT in " ".join(p.startup)]
-        self.assertEqual(len(found), 1,
-                         "one package attaches the USB stack; adjust this "
-                         "test if that stops being true")
+        self.assertTrue(found)
+        self.assertTrue(all(p.role == packages.ROLE_USB_STACK for p in found),
+                        "only a USB stack asks which socket it is on")
         return found[0]
 
     def fits(self, **hardware) -> bool:
@@ -5951,3 +5951,51 @@ class ASettingOnlyTheHardwareKnows(unittest.TestCase):
              builder._package_startup_lines(config, credit={})
              if "AddUSBHardware" not in line],
             "a line with a gap in it must never be written")
+
+
+class PackagesWithoutAnInstallerIconSayTheyAreRunByHand(unittest.TestCase):
+    def test_the_flagged_ones_are_staged_installers(self):
+        flagged = {p.key for p in packages.CATALOGUE if p.run_by_hand}
+        self.assertEqual(flagged, {"kingcon", "toolsdaemon", "picasso96"})
+        for key in flagged:
+            self.assertTrue(packages.installs_itself(
+                packages.CATALOGUE_BY_KEY[key]), key)
+
+    def test_the_first_boot_lines_make_no_hedge(self):
+        from pistorm_imager.core import firstboot
+        for line in (firstboot.SAYS[firstboot.NOW],
+                     firstboot.SAYS[firstboot.FIRST_BOOT]):
+            self.assertNotIn("otherwise", line)
+
+
+class Fat95FollowsItsReleaseLayout(unittest.TestCase):
+    """The pinned release, and the paths inside it, as read from its archive."""
+
+    def setUp(self):
+        self.package = packages.CATALOGUE_BY_KEY["fat95"]
+
+    def test_the_pin_and_the_note_name_the_same_release(self):
+        self.assertIn("v20261218", self.package.download.path)
+        self.assertIn("fat95 5.2", self.package.note)
+
+    def test_the_library_comes_from_the_small_build(self):
+        """The release keeps ptable.library under libs/small and libs/full;
+        small is the one its installer picks."""
+        inside = [i for i, _dest in self.package.download.items]
+        self.assertIn("fat95/libs/small/68020/ptable.library", inside)
+        self.assertNotIn("fat95/libs/68020/ptable.library", inside)
+
+
+class WarpPngNamesItsRelease(unittest.TestCase):
+    def test_the_note_names_the_current_release(self):
+        self.assertIn("45.28", packages.CATALOGUE_BY_KEY["warppng"].note)
+
+
+class IgameOpensOneCollection(unittest.TestCase):
+    """3.0.0 keeps its lists as collections; the card gets one, opened first."""
+
+    def test_the_default_collection_is_the_one_it_opens(self):
+        package = packages.CATALOGUE_BY_KEY["igame"]
+        prefs = {w.name: w.text for w in package.download.write}
+        self.assertIn("default_collection=Default\n", prefs["igame.prefs"])
+        self.assertEqual(package.content_section, "Default")

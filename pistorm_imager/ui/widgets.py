@@ -141,9 +141,18 @@ class FileRow(Adw.EntryRow):
 
 
 class SaveRow(FileRow):
-    """A file row whose chooser saves rather than opens."""
+    """A file row whose chooser saves rather than opens.
+
+    With ``must_exist`` set it opens instead, for the tasks that work on an
+    image that is already there.
+    """
+
+    must_exist = False
 
     def _on_clicked(self, _button) -> None:
+        if self.must_exist:
+            super()._on_clicked(_button)
+            return
         dialog = Gtk.FileDialog(title=self.get_title())
         if self.path:
             dialog.set_initial_name(Path(self.path).name)

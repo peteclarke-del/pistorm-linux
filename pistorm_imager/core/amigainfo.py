@@ -69,6 +69,29 @@ def _body_offset(data: bytes) -> tuple[int, int, int]:
     return offset, default_tool, tool_types
 
 
+def new_project_icon(tool: str, tool_types: list[str] | None = None,
+                     stack: int = 0) -> bytes:
+    """A small project icon that opens its file with ``tool``.
+
+    For a generated script that has no archive icon to borrow: a 16 by 16
+    one-bitplane picture of a page, so Workbench has something to draw.
+    """
+    width = height = 16
+    rows = [0xFFFE if y in (0, height - 1) else 0x8002 for y in range(height)]
+    image = struct.pack(">HHHHH", 0, 0, width, height, 1) \
+        + struct.pack(">IBBI", 1, 1, 0, 0) \
+        + b"".join(struct.pack(">H", row) for row in rows)
+    gadget = struct.pack(">IhhHHHHHIIIIIHI", 0, 0, 0, width, height, 5, 3, 1,
+                         1, 0, 0, 0, 0, 0, 0)
+    header = struct.pack(">HH", MAGIC, 1) + gadget
+    #  do_Type is WBPROJECT (4); the pointers only say "present".
+    header += struct.pack(">BxIIIIIII", 4, 0, 0, NO_ICON_POSITION,
+                          NO_ICON_POSITION, 0, 0, stack)
+    data = header + image
+    data = set_default_tool(data, tool)
+    return write_tooltypes(data, list(tool_types or []))
+
+
 def set_default_tool(data: bytes, tool: str) -> bytes:
     """Return a copy of an icon whose DefaultTool is ``tool``.
 

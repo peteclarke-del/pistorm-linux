@@ -50,7 +50,7 @@ AMINET = "https://aminet.net/"
 #  once so that the packages taking files out of it cannot end up on four
 #  different releases of it, each expecting a layout the others do not have.
 DRIVER_STACK = ("https://github.com/rondoval/emu68-driver-stack/releases/"
-                "download/v2.1.1/emu68-drivers-2.1.1.lha")
+                "download/v2.4.2/emu68-drivers-2.4.2.lha")
 DRIVER_STACK_SOURCE = "https://github.com/rondoval/emu68-driver-stack/releases"
 #  The same release, built against the unmerged JIT cache extensions that the
 #  experimental Emu68 kernel carries. Its drivers do the cache housekeeping
@@ -58,8 +58,8 @@ DRIVER_STACK_SOURCE = "https://github.com/rondoval/emu68-driver-stack/releases"
 #  their own installer refuses to run on a kernel without it, so this build is
 #  taken only when that kernel is the one going onto the card.
 DRIVER_STACK_RANGEOPS = ("https://github.com/rondoval/emu68-driver-stack/"
-                         "releases/download/v2.1.1/"
-                         "emu68-drivers-2.1.1-rangeops.lha")
+                         "releases/download/v2.4.2/"
+                         "emu68-drivers-2.4.2-rangeops.lha")
 #  Kernel flavour -> the build of the stack that belongs with it. The empty
 #  key is an official Emu68, which is nearly every card.
 DRIVER_STACK_BUILDS = {"": DRIVER_STACK, "rangeops": DRIVER_STACK_RANGEOPS}
@@ -110,6 +110,28 @@ SYSTEM_DRAWERS = ("C", "L", "S", "Libs", "Devs", "Prefs", "Locale", "Rexxc",
 #  The job of a TCP/IP stack: the bsdsocket.library every network program
 #  opens.  Two packages do it, and a card wants one of them.
 ROLE_TCP_IP_STACK = "TCP/IP stack"
+#  The job of the USB stack: the library and class drivers every USB device
+#  goes through. Two of them cannot share one controller.
+ROLE_USB_STACK = "USB stack"
+#  The job of the PNG datatype: the class that answers for PNG files. Two
+#  descriptors for one format are a coin toss at every file, so one is kept.
+ROLE_PNG_DATATYPE = "PNG datatype"
+#  Roles where only one package may be chosen at a time, as opposed to the
+#  usual two that merely fight over the same part of the system.
+EXCLUSIVE_ROLES = (ROLE_USB_STACK, ROLE_PNG_DATATYPE)
+#  Neptune and Harald are published as one archive per processor. The same
+#  archives are placed file by file, or staged whole for their own installers.
+NEPTUNE_ARCHIVES = tuple(
+    (cpu.value, "https://github.com/rondoval/neptune-usb-stack/releases/"
+                f"download/v6.5/Neptune-6.5-{cpu.value[-3:]}.lha")
+    for cpu in (Cpu.M68020, Cpu.M68040, Cpu.M68060))
+HARALD_ARCHIVES = tuple(
+    (cpu.value, "https://github.com/rondoval/harald/releases/download/v0.1/"
+                f"Harald-0.1-{cpu.value[-3:]}-20261216.lha")
+    for cpu in (Cpu.M68020, Cpu.M68040, Cpu.M68060))
+
+#  The catalogue entry that provides Commodore's Installer.
+INSTALLER_KEY = "installer"
 
 #  Where a network interface's description goes - one file per device a
 #  stack is to bring up.  A package that writes one is a network interface.
@@ -146,6 +168,8 @@ def top_drawers(package: "Package") -> set[str]:
     if download is None:
         return set()
     named = ([destination for _inside, destination in download.items]
+             + [entry[1] for entry in download.pi_items]
+             + [entry[1] for entry in download.with_items]
              + [download.stage]
              + [item.destination for item in download.write]
              + [item.destination for item in download.made]
@@ -160,15 +184,28 @@ def top_drawers(package: "Package") -> set[str]:
 def owns_drawer(key: str, top: str) -> bool:
     """Whether a top-level drawer is this package's alone, in the catalogue.
 
-    AmiSSL is the only package that puts anything in AmiSSL; Programs is
-    shared by a dozen.  A drawer only one package uses can go with it to
-    another drive whole, and a path naming the drawer itself goes too.
+    AmiSSL is the only package that puts anything in AmiSSL, with the AmiSSL 6
+    package added on top of it; Programs is shared by a dozen. A drawer only
+    one package uses can go with it to another drive whole, and a path naming
+    the drawer itself goes too. Packages joined by ``requires`` count as one
+    user of the drawer, so AmiSSL 6 moves with AmiSSL 5.
     """
     if top.lower() in WORKBENCH_DRAWERS:
         return False
-    users = {package.key for package in CATALOGUE
-             if top.lower() in top_drawers(package)}
-    return users == {key}
+    users = {p.key for p in CATALOGUE if top.lower() in top_drawers(p)}
+    if key not in users:
+        return False
+    linked = {key}
+    grew = True
+    while grew:
+        grew = False
+        for k in users - linked:
+            package = CATALOGUE_BY_KEY[k]
+            if linked & set(package.requires) \
+                    or any(k in CATALOGUE_BY_KEY[m].requires for m in linked):
+                linked.add(k)
+                grew = True
+    return users <= linked
 
 
 @dataclasses.dataclass(frozen=True)
@@ -313,6 +350,15 @@ class Download:
     #  self-extractors inside a zip - DOOM's split over two floppies' worth
     #  of parts - and the data a card needs is inside those.
     inner: tuple[str, ...] = ()
+    #  ``(path inside the archive, destination, Raspberry Pi models)``: files
+    #  that belong only on a card for one of those Pis. A driver for the Pi's
+    #  own wireless chip is no use, and no good to leave behind, on a Pi
+    #  without it.
+    pi_items: tuple[tuple[str, str, tuple[Pi, ...]], ...] = ()
+    #  ``(path inside the archive, destination, package key)``: files placed
+    #  only when that other package is on the card too, being inert without
+    #  it - and a drawer of the same name would otherwise be made for nothing.
+    with_items: tuple[tuple[str, str, str], ...] = ()
 
     @property
     def places_files(self) -> bool:
@@ -322,7 +368,8 @@ class Download:
         alone once sent a package that only renamed or wrote its files to
         ``stage`` whole.
         """
-        return bool(self.items or self.rename or self.write or self.retool
+        return bool(self.items or self.pi_items or self.with_items
+                    or self.rename or self.write or self.retool
                     or self.tooltypes or self.made)
 
     def for_kernel(self, flavour: str) -> "Download":
@@ -442,6 +489,9 @@ class Clash:
     other: str
     why: str
     source: str = ""
+    #  The two cannot be on one card at all, rather than being advised
+    #  against: the build refuses the pair.
+    refused: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -501,7 +551,18 @@ class Package:
     #  because muimaster.library is not there.  A dependency is pulled in
     #  whether or not the user thought to tick it.
     requires: tuple[str, ...] = ()
+    #  Packages that must come before this one when both are chosen: their
+    #  startup lines are written first and their installers run first. Unlike
+    #  ``requires`` it brings nothing in.
+    after: tuple[str, ...] = ()
+    #  How the archive is laid on the card when the package's own installer
+    #  is to do the work - on the first boot, or by hand - instead of this
+    #  tool copying the files and writing the startup lines itself.
+    staged: Download | None = None
     note: str = ""
+    #  Its archive is staged in Storage/Install but holds no Installer icon
+    #  for the first-boot runner to start, so whoever wants it runs it.
+    run_by_hand: bool = False
     #  What job this does, where two packages doing it are alternatives
     #  rather than companions. Ticking one while the other is on is worth a
     #  question - it is rarely what anybody means, and the two patch the same
@@ -535,6 +596,10 @@ class Package:
     #  scans, one ``Volume:drawer`` per line.  The name and the format belong
     #  to the launcher, so they are declared with it.
     content_list: str = ""
+    #  When the list is split into named sections, the name of the one the
+    #  drawers go in; it is written first, as ``[name]``, with a blank line
+    #  after.  Empty for a list that is one drawer per line and nothing else.
+    content_section: str = ""
     #  Words in a filled drive's name or folder that mean this package is
     #  about what is on it.  Nothing names a drive here: the words are what to
     #  look for in whatever drives the user set up.
@@ -911,6 +976,67 @@ BOOT_PARTITION_MOUNTLIST = (
 )
 
 
+#  Matthias Muench's Lumi picture datatypes: one Aminet archive each, all laid
+#  out alike. The base class is the 68020 build and DataTypes-680x0 carry the
+#  others, with the descriptor in Devs/DataTypes. Freeware, and the archives may
+#  be redistributed unmodified. Each wants picture.datatype V43 and a 68020, and
+#  none an FPU. ``(name, what it reads, version, note)``.
+LUMI_FORMATS: tuple[tuple[str, str, str, str], ...] = (
+    ("PNG", "PNG pictures, alpha channel included", "47.2",
+     "It answers for PNG, as WarpPNG does, so the two are alternatives."),
+    ("AVIF", "AVIF pictures, the AV1 still image format of the web", "47.1",
+     "It needs picture.datatype 47.9 or newer for transparency."),
+    ("WebP", "WebP pictures, lossy and lossless, with transparency", "47.2",
+     ""),
+    ("TIFF", "TIFF pictures", "47.1", ""),
+    ("HEIC", "HEIC pictures, the HEVC still image format of recent cameras",
+     "47.1", ""),
+    ("SVG", "SVG vector pictures, drawn at the size asked for", "47.2",
+     "LumiSVG-UTF8, its descriptor for UTF-8 names, is left out."),
+    ("BMP", "BMP pictures", "47.2", ""),
+    ("ICO", "Windows icon and cursor files", "47.1", ""),
+    ("PCX", "PCX pictures", "47.2", ""),
+    ("PSD", "Photoshop PSD pictures", "47.1", ""),
+    ("TGA", "TGA pictures", "47.2", ""),
+)
+
+
+def _lumi(name: str, reads: str, version: str, note: str,
+          requires: tuple[str, ...]) -> Package:
+    """The catalogue entry for one Lumi picture datatype."""
+    low = name.lower()
+    drawer = f"Lumi{name}"
+    return Package(
+        f"lumi{low}", f"{name} pictures (Lumi{name} datatype)",
+        f"{reads[0].upper()}{reads[1:]} through datatypes, so MultiView, "
+        "Workbench backdrops and every program that loads pictures that way "
+        "can open them.",
+        category=Category.MEDIA,
+        download=Download(
+            f"util/dtype/{drawer}.lha",
+            ((f"{drawer}/Devs/DataTypes/{drawer}", "Devs/DataTypes"),
+             (f"{drawer}/Devs/DataTypes/{drawer}.info", "Devs/DataTypes")),
+            cpu_items=tuple(
+                (cpu.value,
+                 f"{drawer}/Classes/DataTypes" + (
+                     "" if cpu is Cpu.M68020 else f"-{cpu.value}")
+                 + f"/lumi{low}.datatype", "Classes/DataTypes")
+                for cpu in (Cpu.M68020, Cpu.M68030, Cpu.M68040,
+                            Cpu.M68060))),
+        requires=requires,
+        needs_cpu=Cpu.M68020,
+        note=f"{drawer} {version}, built for the card's processor. {note}".rstrip(),
+        evidence=(f"Classes/DataTypes/lumi{low}.datatype",),
+        role=ROLE_PNG_DATATYPE if name == "PNG" else "",
+        os_advice=(
+            OsAdvice(below='3.5',
+                     why='It needs AmigaOS 3.5 or newer (picture.datatype '
+                         'V43).',
+                     source=f'https://aminet.net/util/dtype/{drawer}.readme'),
+        ),
+    )
+
+
 CATALOGUE: list[Package] = [
     # ----------------------------------------------------------- system
     Package(
@@ -1036,6 +1162,7 @@ CATALOGUE: list[Package] = [
              "Installation script, in Storage/Install, mounts it as the "
              "console and can make it the default - which changes how every "
              "Shell on the card behaves, so it is left for you to decide.",
+        run_by_hand=True,
     ),
     Package(
         "blazewcp", "BlazeWCP",
@@ -1281,11 +1408,11 @@ CATALOGUE: list[Package] = [
         #  package and starts empty, which is what a program that scans your
         #  own drives should do.
         download=Download(
-            "util/misc/iGame.lha",
-            items=(("iGame-v2.6.1", "Programs/iGame"),),
+            "util/misc/igame.lha",
+            items=(("iGame-v3.0.0", "Programs/iGame"),),
             #  One binary per processor is shipped; Emu68 gives a PiStorm a
             #  68040, and the icon launches whatever is called "iGame".
-            rename=(("iGame-v2.6.1/iGame.040", "Programs/iGame", "iGame"),),
+            rename=(("iGame-v3.0.0/iGame.040", "Programs/iGame", "iGame"),),
             #  guigfx.library and render.library draw its screenshots, and
             #  on a PiStorm they stop iGame launching anything: it lists the
             #  games and does nothing when one is clicked.  iGame's own site
@@ -1301,6 +1428,7 @@ CATALOGUE: list[Package] = [
             #  not service.  The fix stands on what was observed; the reason
             #  is unestablished.  See the README.
             write=(Written("igame.prefs", "Programs/iGame",
+                         "default_collection=Default\n"
                          "no_guigfx=1\n"
                          "filter_use_enter=0\n"
                          "hide_side_panel=0\n"
@@ -1319,11 +1447,12 @@ CATALOGUE: list[Package] = [
         per_content_drive=True,
         content_words=("game",),
         wants_content=True,
-        content_list="repos.prefs",
+        content_list="collections.prefs",
+        content_section="Default",
         os_advice=(
             OsAdvice(below='2.1',
                      why='It needs Kickstart 2.04 and Workbench 2.1 or newer.',
-                     source='https://aminet.net/util/misc/iGame.readme'),
+                     source='https://aminet.net/util/misc/igame.readme'),
         ),
     ),
     Package(
@@ -1363,7 +1492,8 @@ CATALOGUE: list[Package] = [
         "commodities. Patches the system, so it installs itself on the Amiga.",
         category=Category.SPEED,
         download=Download("util/cdity/MCP130.lha", stage=STAGING + "/MCP"),
-        note="Run its Installer from Storage/Install on the Amiga.",
+        note="Its Installer is staged in Storage/Install and run on the "
+             "first boot, unless you chose otherwise.",
         os_advice=(
             OsAdvice(on=('3.2',),
                      why='The AmigaOS 3.2 FAQ names MCP among the system hacks it warns may crash the machine.',
@@ -1388,7 +1518,8 @@ CATALOGUE: list[Package] = [
         category=Category.LOOK,
         download=Download("util/boot/ToolsDaemon22.lha",
                           stage=STAGING + "/ToolsDaemon"),
-        note="Run its patch script from Storage/Install on the Amiga.",
+        note="Its patch script is staged in Storage/Install, to run by hand.",
+        run_by_hand=True,
         os_advice=(
             OsAdvice(on=('3.5', '3.9'),
                      why='It does not work with the workbench.library of 3.5 BoingBag 2 and later.',
@@ -1461,7 +1592,8 @@ CATALOGUE: list[Package] = [
         category=Category.LOOK,
         download=Download("util/wb/VisualPrefs.lha",
                           stage=STAGING + "/VisualPrefs"),
-        note="Run its Installer from Storage/Install on the Amiga.",
+        note="Its Installer is staged in Storage/Install and run on the "
+             "first boot, unless you chose otherwise.",
         default=True,
         os_advice=(
             OsAdvice(on=('3.2',),
@@ -1520,7 +1652,8 @@ CATALOGUE: list[Package] = [
         "Patches the system, so it installs itself on the Amiga.",
         category=Category.LOOK,
         download=Download("util/wb/NewIcons46.lha", stage=STAGING + "/NewIcons"),
-        note="Run its Installer from Storage/Install on the Amiga.",
+        note="Its Installer is staged in Storage/Install and run on the "
+             "first boot, unless you chose otherwise.",
         role="default icons",
         os_advice=(
             OsAdvice(on=('3.5', '3.9'),
@@ -1895,8 +2028,9 @@ CATALOGUE: list[Package] = [
         #  its script picks between three builds of every module for the
         #  machine it finds, and replacing the desktop half-way is how a card
         #  stops booting.
-        note="Unpacked into Storage/Install/Scalos - staged, not installed. "
-             "Run its Install.Scalos on the Amiga: it chooses between three "
+        note="Unpacked into Storage/Install/Scalos, and its Install.Scalos "
+             "is run on the first boot unless you chose otherwise: it "
+             "chooses between three "
              "builds of each module for the machine it finds, which cannot "
              "be decided from here. Check the version first if your drive "
              "already carries Scalos - Aminet's is 1.2b from February 2000, "
@@ -2020,6 +2154,7 @@ CATALOGUE: list[Package] = [
              "and settings, with Emu68's VideoCore driver as the board. The "
              "full archive is still in Storage/Install if you want the "
              "datatypes and painting-program drivers as well.",
+        run_by_hand=True,
         default=True,
         evidence=("Libs/Picasso96",),
         os_advice=(
@@ -2122,7 +2257,7 @@ CATALOGUE: list[Package] = [
         ),
     ),
     Package(
-        "amissl", "AmiSSL",
+        "amissl", "AmiSSL 5",
         "TLS for the Amiga. Without it almost nothing on the modern web will "
         "answer.",
         category=Category.NETWORK,
@@ -2161,6 +2296,46 @@ CATALOGUE: list[Package] = [
             OsAdvice(below='3.0',
                      why='It needs AmigaOS 3.0 or newer.',
                      source='https://aminet.net/util/libs/AmiSSL-v5-OS3.readme'),
+        ),
+    ),
+    Package(
+        "amissl6", "AmiSSL 6",
+        "AmiSSL 6 on OpenSSL 4.1, added on top of AmiSSL 5: TLS 1.3, "
+        "encrypted client hello and the current security fixes, for programs "
+        "built for AmiSSL 6. Programs built for AmiSSL 5 keep working.",
+        category=Category.NETWORK,
+        #  Laid out as AmiSSL 5 is and found through the same assign, which
+        #  AmiSSL 5's startup lines already set up. The release carries
+        #  only the OpenSSL 4.1 library and says that earlier libraries in
+        #  the drawer are to be kept, so it needs AmiSSL 5 beside it. Where
+        #  both carry a file, the newer copy is the one installed.
+        download=Download(
+            "https://github.com/jens-maus/amissl/releases/download/6.2/"
+            "AmiSSL-6.2-OS3.lha",
+            (("Libs/AmigaOS3/amisslmaster.library", AMISSL + "/Libs"),
+             ("C/AmigaOS3/OpenSSL", AMISSL),
+             ("C/openssl.cnf", AMISSL),
+             ("C/CA.pl", AMISSL),
+             ("C/tsget.pl", AMISSL),
+             ("Certs", AMISSL + "/Certs"),
+             ("Doc/AmiSSL.doc", AMISSL),
+             ("Doc/OpenSSL.doc", AMISSL)),
+            cpu_items=tuple(
+                (cpu.value, f"Libs/AmigaOS3/AmiSSL/{build}",
+                 AMISSL + "/Libs/AmiSSL")
+                for cpu, build in ((Cpu.M68020, "68020-40"),
+                                   (Cpu.M68030, "68020-40"),
+                                   (Cpu.M68040, "68020-40"),
+                                   (Cpu.M68060, "68060")))),
+        requires=("amissl",),
+        evidence=(AMISSL + "/Libs/AmiSSL/amissl_v41x.library",),
+        note="Off by default. It is added on top of AmiSSL 5: choose it for "
+             "programs built for AmiSSL 6, such as recent browsers and "
+             "media players. Programs built for AmiSSL 5 keep working.",
+        os_advice=(
+            OsAdvice(below='3.0',
+                     why='It needs AmigaOS 3.0 or newer.',
+                     source='https://github.com/jens-maus/amissl/releases/tag/6.2'),
         ),
     ),
     Package(
@@ -2796,9 +2971,9 @@ CATALOGUE: list[Package] = [
         "source: listers, buttons, filetypes, FTP and archive browsing. It can "
         "replace the Workbench desktop, though it is not set to.",
         category=Category.FILES,
-        #  5.91, the last 68k build anybody has published.  Opus 4 is not here
-        #  because there is no 68k build of it to fetch: Aminet's 4.18.22 is
-        #  the AmigaOS 4 port, which is why it was dropped.  Opus 5 is one
+        #  5.91, the last 68k build anybody has published.  Opus 4 is the
+        #  separate "dopus4ng" package: Aminet's 4.18.22 is the AmigaOS 4
+        #  port, but the 4.2x line continues the 68k original.  Opus 5 is one
         #  drawer that assigns DOPUS5: to itself when it starts and opens its
         #  library from there, so nothing has to go into the system drawers.
         download=Download("util/dopus/Dopus5_91_os3.lha",
@@ -2807,6 +2982,48 @@ CATALOGUE: list[Package] = [
         note="Installed into Programs/Dopus5. It is not started at boot; drag "
              "DirectoryOpus into WBStartup to have it run every time.",
         evidence=("Programs/Dopus5/DirectoryOpus",),
+    ),
+    Package(
+        "dopus4ng", "Directory Opus 4",
+        "The classic two-pane Directory Opus 4, continued for AmigaOS 3: "
+        "listers, buttons, filetypes, a viewer, and Compare, Diff and CRC "
+        "commands. It is lighter than Opus 5, and the two keep separate "
+        "configurations.",
+        category=Category.FILES,
+        #  GPL, continued by the community from the released source. The
+        #  program opens its dopus.library from its own Libs drawer before
+        #  LIBS:, so the drawer goes whole and nothing joins the system
+        #  drawers; only the command line tools its readme names go to C:.
+        #  Combine is not C:Join, which stays as it is.
+        download=Download("util/dopus/DOpus4NG.lha",
+                          (("DOpus4NG", "Programs/DOpus4NG"),
+                           ("DOpus4NG/C/DOpusRT", "C"),
+                           ("DOpus4NG/C/Split", "C"),
+                           ("DOpus4NG/C/Combine", "C"),
+                           ("DOpus4NG/C/Checksum", "C"))),
+        needs_cpu=Cpu.M68020,
+        note="Version 4.22, installed into Programs/DOpus4NG. It is not "
+             "started at boot, and it does not take Opus 5's place: both can "
+             "be on a card. Keep a copy of any DirectoryOpus.CFG you bring.",
+        evidence=("Programs/DOpus4NG/DirectoryOpus",),
+        os_advice=(
+            OsAdvice(below='3.0',
+                     why='It needs AmigaOS 3.0 or newer.',
+                     source='https://aminet.net/util/dopus/DOpus4NG.readme'),
+        ),
+    ),
+    Package(
+        "parma", "parma",
+        "Shows an IDE drive's identity, geometry and power state, and sets its "
+        "power management, read look-ahead and transfer mode, through the "
+        "driver's ATA pass-through. For a card that carries an IDE drive.",
+        category=Category.EXTRAS,
+        #  GPL 2 only, 23 KB. One command line program, so it goes into C:.
+        download=Download("disk/misc/parma.lha", (("parma/parma", "C"),)),
+        note="Version 1.0, run from a Shell as parma -u <unit> -I. It needs a "
+             "device driver that supports ATA pass-through, such as "
+             "lide.device 40.12 or newer; it does nothing for the SD card.",
+        evidence=("C/parma",),
     ),
     Package(
         "scout", "Scout",
@@ -2979,14 +3196,16 @@ CATALOGUE: list[Package] = [
             #  release date and deleted when the next one is uploaded, so an
             #  Aminet path stops working at the next release. Byte for byte
             #  the same file.
-            "https://github.com/pulchart/fat95/releases/download/v20260930/"
-            "fat95.v20260930.lha",
+            "https://github.com/pulchart/fat95/releases/download/v20261218/"
+            "fat95.v20261218.lha",
             #  The handler in its 68020+ tier, under the name every mountlist
             #  - and Poseidon's mass storage class - asks for. ptable.library
             #  is how it finds a partition on a whole disk; without it only
-            #  a mountlist giving the exact geometry would work.
+            #  a mountlist giving the exact geometry would work. The small
+            #  build is the one its installer picks; the full one writes
+            #  debug messages to the serial port.
             (("fat95/l/68020/fat95", "L"),
-             ("fat95/libs/68020/ptable.library", "Libs"),
+             ("fat95/libs/small/68020/ptable.library", "Libs"),
              ("fat95/c/lsptres", "C")),
             #  In Storage, mounted by double clicking it, not at every boot:
             #  mounting the whole SD card through Emu68's driver with a file
@@ -2997,7 +3216,7 @@ CATALOGUE: list[Package] = [
             retool=(("fat95/DOSDrivers/CF0.info", "Storage/DOSDrivers",
                      "EMU68.info", "C:Mount"),),
             source="https://github.com/pulchart/fat95/releases"),
-        note="fat95 4.1. USB sticks need nothing more: Poseidon's mass "
+        note="fat95 5.2. USB sticks need nothing more: Poseidon's mass "
              "storage class already names L:fat95 for FAT. Double click "
              "Storage/DOSDrivers/EMU68 to mount the SD card's boot partition; "
              "it is read-only unless the card lets the Amiga write to the "
@@ -3170,7 +3389,8 @@ CATALOGUE: list[Package] = [
                      "Classes/DataTypes", "WarpPNG.datatype"),)),
         requires=("picturedt43",),
         default=True,
-        note="WarpPNG 45.27.",
+        role=ROLE_PNG_DATATYPE,
+        note="WarpPNG 45.28.",
         evidence=("Classes/DataTypes/WarpPNG.datatype",),
         os_advice=(
             OsAdvice(below='3.0',
@@ -3202,6 +3422,7 @@ CATALOGUE: list[Package] = [
                      source='https://aminet.net/util/dtype/akGIF-dt.readme'),
         ),
     ),
+    *[_lumi(*spec, requires=("picturedt43",)) for spec in LUMI_FORMATS],
     Package(
         "whdload_kickstarts", "Kickstart relocation tables for WHDLoad",
         "The .RTB files WHDLoad needs beside each Kickstart image before a "
@@ -3342,11 +3563,10 @@ CATALOGUE: list[Package] = [
         category=Category.HARDWARE,
         download=Download(
             DRIVER_STACK,
-            #  The archive carries two builds of xhci.device under the same
-            #  name: the one at DEVS/ speaks Poseidon 6.x's context interface
-            #  and the one under Storage/ speaks the older per-transfer one.
-            #  They cannot coexist - the file name is the same - and the stack
-            #  installed here is 6.x, so it is the DEVS/ one that goes on.
+            #  The archive carries xhci.device (6.x, Neptune's context
+            #  interface, which Poseidon 6.x backport speaks too) and
+            #  xhci-legacy.device beside it for the classic Poseidon 4.x. No
+            #  stack in this catalogue is 4.x, so only the first goes on.
             (("DEVS/USBHardware/xhci.device", "Devs/USBHardware"),
              #  gic400.library is the interrupt controller every driver in
              #  this stack needs, and bcmpcie.library is the PCIe bus - which
@@ -3379,6 +3599,7 @@ CATALOGUE: list[Package] = [
         "in. Twenty-nine class drivers, brought back to 68k from the version "
         "that has been developed in AROS since.",
         category=Category.HARDWARE,
+        role=ROLE_USB_STACK,
         download=Download(
             #  Filled in from ``per_cpu`` below; the publisher builds one
             #  archive per processor rather than one archive holding three.
@@ -3437,6 +3658,118 @@ CATALOGUE: list[Package] = [
         ),
     ),
     Package(
+        "neptune", "USB stack (Neptune)",
+        "USB on the Amiga: keyboards, mice, memory sticks, network adapters, "
+        "audio, printers, MIDI and Bluetooth adapters, with the Neptune USB "
+        "control panel to see them in. The maintained successor to the "
+        "Poseidon backport, by the same author.",
+        category=Category.HARDWARE,
+        role=ROLE_USB_STACK,
+        download=Download(
+            "",
+            (("LIBS/neptune.library", "Libs"),
+             ("LIBS/VHI", "Libs/VHI"),
+             ("DEVS/USBClasses", "Devs/USBClasses"),
+             #  Lets datatypes.library recognise a saved preferences file,
+             #  and gives it an icon where DefIcons is running.
+             ("DEVS/DataTypes", "Devs/DataTypes"),
+             ("Icons/def_Neptune.info", "Prefs/Env-Archive/Sys"),
+             ("C", "C"),
+             ("Prefs/NeptuneUSB", "Prefs"),
+             ("Prefs/NeptuneUSB.info", "Prefs"),
+             ("Prefs/Presets/Neptune", "Prefs/Presets/Neptune"),
+             #  The safe-eject menu. A USB drive pulled out with a write still
+             #  buffered loses the write, so this is not an ornament. In the
+             #  68060 archive this one member fails its checksum, so unpack()
+             #  leaves it out with a warning and that card has the icon only.
+             ("WBStartup/USBEject", "WBStartup"),
+             ("WBStartup/USBEject.info", "WBStartup")),
+            #  The translations are left out, for the reason Poseidon's are:
+            #  their drawers are named in the languages they are for. The
+            #  optional camera and radio tools in Tools are left out too.
+            per_cpu=NEPTUNE_ARCHIVES,
+            source="https://github.com/rondoval/neptune-usb-stack/releases"),
+        staged=Download(
+            "", stage=STAGING + "/Neptune", per_cpu=NEPTUNE_ARCHIVES,
+            source="https://github.com/rondoval/neptune-usb-stack/releases"),
+        #  One command attaches the stack to the host controller and loads
+        #  its classes. The unit is the socket the card was built for, filled
+        #  in by the build; with it missing no line is written.
+        startup=("C:USBStart >NIL: xhci.device {" + USB_UNIT + "}",),
+        #  The control panel is a MUI application; without MUI the stack
+        #  still runs and the panel does not open.
+        requires=("mui", "xhcidriver"),
+        pi_models=(Pi.PI4, Pi.CM4),
+        min_emu68=(1, 1),
+        needs_cpu=Cpu.M68020,
+        note="Off by default: the driver underneath it is experimental. Use "
+             "this rather than Poseidon; it is the one that carries "
+             "Bluetooth adapters.",
+        evidence=("Libs/neptune.library", "C/USBStart"),
+        os_advice=(
+            OsAdvice(below='3.1',
+                     why='It needs AmigaOS 3.1 or newer.',
+                     source='https://github.com/rondoval/neptune-usb-stack'),
+        ),
+    ),
+    Package(
+        "harald", "Bluetooth (Harald)",
+        "Bluetooth for the Amiga: keyboards, mice and game controllers, and "
+        "sound to Bluetooth headphones through AHI, with a preferences "
+        "program to pair them. It talks to the Pi's own wireless chip, or "
+        "to a USB Bluetooth adapter through the Neptune USB stack.",
+        category=Category.HARDWARE,
+        download=Download(
+            "",
+            #  What Install-Harald copies, less the SDK. The firmware goes
+            #  with its licences, which the vendors' terms ask to travel
+            #  with it, although the installer leaves them behind.
+            (("LIBS/harald.library", "Libs"),
+             ("C/Harald", "C"),
+             ("DEVS/Harald/Services", "Devs/Harald/Services"),
+             ("Firmware", "Devs/Firmware"),
+             ("Prefs/Harald", "Prefs"),
+             ("Prefs/Harald.info", "Prefs")),
+            #  The driver for the built-in chip is loaded from its drawer
+            #  whether or not there is a chip to find, so it goes only on
+            #  the Pis that have this one.
+            pi_items=(("DEVS/Harald/Transports/btuart.device",
+                       "Devs/Harald/Transports", (Pi.PI4, Pi.CM4)),),
+            #  Inert without AHI: the sound driver and its mode file.
+            with_items=(("DEVS/AHI/harald.audio", "Devs/AHI", "ahi"),
+                        ("DEVS/AudioModes/HARALD", "Devs/AudioModes", "ahi")),
+            per_cpu=HARALD_ARCHIVES,
+            source="https://github.com/rondoval/harald/releases"),
+        staged=Download(
+            "", stage=STAGING + "/Harald", per_cpu=HARALD_ARCHIVES,
+            source="https://github.com/rondoval/harald/releases"),
+        startup=("C:Harald >NIL: start",),
+        #  The adapter has to be attached before Harald looks for it.
+        after=("neptune",),
+        #  The preferences program is a MUI application.
+        requires=("mui",),
+        pi_models=(Pi.PI4, Pi.CM4),
+        min_emu68=(1, 1),
+        needs_cpu=Cpu.M68020,
+        clashes=(
+            Clash('poseidon',
+                  why='A USB Bluetooth adapter works only through '
+                      'Neptune\'s bthci class, which Poseidon does not have. '
+                      'Choose Neptune instead of Poseidon.',
+                  source='https://github.com/rondoval/harald',
+                  refused=True),
+        ),
+        note="Off by default. For a USB adapter, also tick Neptune. The "
+             "built-in chip has been tested on a Compute Module 4 only. "
+             "Sound needs AHI.",
+        evidence=("C/Harald", "Libs/harald.library"),
+        os_advice=(
+            OsAdvice(below='3.2',
+                     why='It is made for AmigaOS 3.2.',
+                     source='https://github.com/rondoval/harald'),
+        ),
+    ),
+    Package(
         "genet", "The Pi's Ethernet socket as an Amiga network card",
         "Gigabit Ethernet: the socket on the Raspberry Pi 4 or CM4, handed to "
         "the Amiga as an ordinary network device. A cable rather than the "
@@ -3445,19 +3778,19 @@ CATALOGUE: list[Package] = [
         category=Category.NETWORK,
         download=Download(
             DRIVER_STACK,
-            #  The classic SANA-II driver, which rides in the archive under
-            #  Storage/. The other build in the same archive is the zero-copy
-            #  netdev one, which only the bundled stack can open and which is
-            #  slower than this on an official Emu68 - its speed comes from
-            #  cache extensions that are not in Emu68 upstream.
-            (("Storage/DEVS/Networks/genet.device", "Devs/Networks"),
+            #  One driver serves every stack: lwip-amiga through its netdev
+            #  interface, Roadshow, AmiTCP and Miami through SANA-II.
+            (("DEVS/Networks/genet.device", "Devs/Networks"),
              #  The interrupt controller library every driver in this stack
              #  needs. An Emu68 carrying its own copy uses that one instead,
              #  and this file is simply never opened.
              ("LIBS/gic400.library", "Libs"),
              #  How anybody answers "is it seeing any packets?" without
              #  guessing.
-             ("Storage/C/genet-stats", "C")),
+             ("C/genet-stats", "C"),
+             #  The driver's own counters and link state, which work beside
+             #  either interface.
+             ("C/netdev-stats", "C")),
             #  The interface file the driver's own documentation gives, with
             #  its author's tuning left as it was written.
             write=(Written("genet", "Devs/NetInterfaces",
@@ -3509,6 +3842,8 @@ CATALOGUE: list[Package] = [
              ("C/traceroute", "C"),
              ("C/NetLogViewer", "C"),
              ("C/NetLogViewer.info", "C"),
+             ("C/NetSpeed", "C"),
+             ("C/NetSpeed.info", "C"),
              #  The commented template for describing some other Ethernet
              #  card. Storage is the inactive drawer, so it can never be
              #  picked up by the boot line that globs Devs/NetInterfaces.
@@ -3608,7 +3943,7 @@ def expand(keys: Iterable[str],
     release's own is the opposite of what was needed. One named in ``keys``
     is kept: that was asked for by name.
     """
-    keys = list(keys)
+    keys = settle_alternatives(keys)
     out: list[str] = []
     named = set(keys)
 
@@ -3627,6 +3962,116 @@ def expand(keys: Iterable[str],
 
     for key in keys:
         add(key)
+    #  A requirement that has a rival of its own among the named packages
+    #  wins: the package that needs it cannot work with the other one, and
+    #  the pair is reported by required_rivals.
+    needed = _required_by_others(out)
+    for key in list(out):
+        package = CATALOGUE_BY_KEY.get(key)
+        if package is None or package.role not in EXCLUSIVE_ROLES \
+                or key in needed:
+            continue
+        if any(CATALOGUE_BY_KEY[n].role == package.role for n in needed):
+            out.remove(key)
+    return _after_what_they_follow(out)
+
+
+def _required_by_others(keys: Iterable[str]) -> set[str]:
+    """What the packages in ``keys`` require, other than themselves."""
+    needed: set[str] = set()
+
+    def walk(key: str) -> None:
+        package = CATALOGUE_BY_KEY.get(key)
+        for need in package.requires if package else ():
+            if need not in needed:
+                needed.add(need)
+                walk(need)
+
+    for key in keys:
+        walk(key)
+    return {n for n in needed if n in CATALOGUE_BY_KEY}
+
+
+def required_rivals(keys: Iterable[str]) -> list[str]:
+    """Where a package needs one of two exclusive alternatives and the other
+    one is chosen, one sentence for each pair."""
+    keys = list(keys)
+    named = [k for k in keys if k in CATALOGUE_BY_KEY]
+    needed = _required_by_others(named)
+    out: list[str] = []
+    for need in sorted(needed):
+        role = CATALOGUE_BY_KEY[need].role
+        if role not in EXCLUSIVE_ROLES:
+            continue
+        for key in named:
+            rival = CATALOGUE_BY_KEY[key]
+            if key != need and rival.role == role and key not in needed:
+                needer = next(CATALOGUE_BY_KEY[k].label for k in named
+                              if need in _required_by_others([k]))
+                out.append(f"{needer} needs {CATALOGUE_BY_KEY[need].label}, "
+                           f"which cannot be on a card with "
+                           f"{rival.label}: only one {role} can be.")
+    return out
+
+
+def for_own_installer(package: Package) -> Package:
+    """``package`` as it is placed when its own installer is to run: the
+    archive staged whole, and no startup lines, which the installer writes."""
+    if package.staged is None:
+        return package
+    return dataclasses.replace(package, download=package.staged, startup=())
+
+
+def settle_alternatives(keys: Iterable[str]) -> list[str]:
+    """``keys`` with only the first of any set of exclusive alternatives.
+
+    Two USB stacks cannot both be on a card, whatever asked for them: a saved
+    setup, a command line or a page that was not told. The first named wins.
+    """
+    out: list[str] = []
+    taken: dict[str, str] = {}
+    for key in keys:
+        package = CATALOGUE_BY_KEY.get(key)
+        if package is not None and package.role in EXCLUSIVE_ROLES:
+            if taken.setdefault(package.role, key) != key:
+                continue
+        out.append(key)
+    return out
+
+
+def refused_pairs(keys: Iterable[str]) -> list[str]:
+    """Why ``keys`` cannot all be on one card, one sentence for each pair."""
+    keys = list(keys)
+    chosen = expand(keys)
+    out: list[str] = required_rivals(keys)
+    for key in chosen:
+        package = CATALOGUE_BY_KEY[key]
+        for clash in package.clashes:
+            if clash.refused and clash.other in chosen:
+                other = CATALOGUE_BY_KEY[clash.other]
+                out.append(f"{package.label} cannot be installed with "
+                           f"{other.label}: {clash.why}")
+    return out
+
+
+def _after_what_they_follow(keys: list[str]) -> list[str]:
+    """``keys`` reordered so each package comes after those it names in
+    ``after``, where they are present."""
+    present = set(keys)
+    out: list[str] = []
+
+    def emit(key: str, seen: tuple[str, ...] = ()) -> None:
+        if key in out or key in seen:
+            return
+        package = CATALOGUE_BY_KEY.get(key)
+        for earlier in (package.requires + package.after) if package else ():
+            if earlier in present:
+                emit(earlier, seen + (key,))
+        if key not in out:
+            out.append(key)
+
+    for key in keys:
+        emit(key)
     return out
 
 
@@ -4164,7 +4609,8 @@ def fetch(package: Package, progress: Progress,
           cpu: Cpu | None = None,
           chosen: Iterable[str] = (),
           kernel: str = "",
-          settings: dict[str, str] | None = None) -> list[tuple[str, str]]:
+          settings: dict[str, str] | None = None,
+          pi: Pi | None = None) -> list[tuple[str, str]]:
     """Download and unpack one package, as (host path, destination) pairs."""
     archive = download_archive(package, progress, cpu, kernel)
     if archive is None:
@@ -4232,11 +4678,25 @@ def fetch(package: Package, progress: Progress,
         out.append(_stage(package, "renamed", destination, newname, source))
         progress.log(f"  {package.label}: {Path(inside).name} installed as "
                      f"{destination}/{newname}")
-    for inside, destination in download.items:
+    chosen = set(chosen)
+    placed = (list(download.items)
+              + [(inside, destination)
+                 for inside, destination, models in download.pi_items
+                 if pi in models]
+              + [(inside, destination)
+                 for inside, destination, needs in download.with_items
+                 if needs in chosen])
+    absent: set[str] = set()
+    for inside, destination in placed:
         path = inside_archive(root, inside)
-        if path.exists():
+        if inside.lower().endswith(".info") and inside[:-5] in absent:
+            #  An icon for a file that was not unpacked would point at nothing.
+            progress.log(f"  {package.label}: {inside} left out with the "
+                         f"file it belongs to")
+        elif path.exists():
             out.append((str(path), destination))
         else:
+            absent.add(inside)
             progress.log(f"  {package.label}: {inside} is not in the archive")
     #  Same rule as for a merged archive: whatever is placed, its icon goes
     #  with it. KingCON listed its Installation script and not
@@ -4478,7 +4938,8 @@ def cpu_leftovers(package: Package,
 
 #  What an icon's DefaultTool says when the file beside it is an Installer
 #  script. Both spellings appear in the wild.
-RUNS_THE_INSTALLER = ("installer", "c:installer", "sys:c/installer")
+RUNS_THE_INSTALLER = ("installer", "c:installer", "sys:c/installer",
+                      "sys:system/installer")
 
 
 def redundant_installers(package: Package,
@@ -4522,6 +4983,141 @@ def redundant_installers(package: Package,
             why = f"{package.label} is installed already, not staged"
             for name in (script.name, icon.name):
                 out[f"{destination}/{name}" if destination else name] = why
+    return out
+
+
+def installs_itself(package: Package) -> bool:
+    """Whether the package leaves an installer of its own on the card.
+
+    A whole archive staged in ``Storage/Install`` is one; so is a staged file
+    named for installing. The documentation staged beside a package that is
+    installed outright does not count.
+    """
+    download = package.download
+    if download is None:
+        return False
+    staging = STAGING.lower()
+    if download.stage.lower().startswith(staging):
+        return True
+    return any(destination.lower().startswith(staging)
+               and "install" in source.rsplit("/", 1)[-1].lower()
+               for source, destination in
+               ((entry[0], entry[1]) for entry in download.items
+                if len(entry) > 1))
+
+
+#  The Installer options an icon may carry, passed on when it is run for the
+#  user rather than started from its icon.
+#  LANGUAGE is not among them: an icon made for one language would force it on
+#  every card, where Installer's own choice follows the system's.
+INSTALLER_TOOLTYPES = ("APPNAME", "MINUSER", "DEFUSER")
+
+#  Words in a script's name that say it is not the one that installs.
+NOT_AN_INSTALL = ("uninstall", "deinstall", "remove", "backup", "restore",
+                  "delete", "clean", "update", "upgrade")
+#  Languages an archive offers its installer in besides English.
+OTHER_LANGUAGES = ("deutsch", "german", "francais", "french", "italiano",
+                   "italian", "espanol", "spanish", "svenska", "swedish",
+                   "dansk", "danish", "norsk", "nederlands", "dutch",
+                   "polski", "polish", "suomi", "finnish", "cesky", "czech",
+                   "portugues", "russian", "magyar", "hungarian")
+
+
+def _installer_rank(installer: "StagedInstaller", language: str) -> tuple:
+    """Lower is better: which of a package's installers is the one to run."""
+    name = installer.script.lower()
+    words = f"{installer.drawer} {name}".lower()
+    return (any(word in name for word in NOT_AN_INSTALL),
+            "install" not in name,
+            language not in ("", "english") or any(
+                word in words for word in OTHER_LANGUAGES),
+            installer.drawer.count("/"), len(name))
+
+
+@dataclasses.dataclass(frozen=True)
+class StagedInstaller:
+    """An installer script left on the card, and how its icon would run it."""
+    package: str                     # catalogue key
+    drawer: str                      # on the card, below the drive's root
+    script: str                      # file name inside ``drawer``
+    options: tuple[tuple[str, str], ...] = ()
+
+
+def staged_installers(credit: dict[tuple[str, str], str]
+                      ) -> list[StagedInstaller]:
+    """The installers the build leaves in ``Storage/Install``, in order.
+
+    ``credit`` is the build's map from each (source, destination) pair to the
+    package that asked for it. An installer is what its archive says is one:
+    an icon whose default tool is Installer, naming its script either by its
+    own name or by a ``SCRIPT=`` tool type. Only one is taken from each
+    package, the one that installs; none if all of them remove or back up.
+    Nothing about a package is
+    written down here, so a new one with an installer is found as it is.
+    """
+    found: list[tuple[StagedInstaller, str]] = []
+    seen: set[tuple[str, str]] = set()
+    staging = STAGING.lower()
+    for (source, destination), key in credit.items():
+        here = destination.replace("\\", "/").strip("/")
+        if not here.lower().startswith(staging):
+            continue
+        root = Path(source)
+        try:
+            if root.is_dir():
+                icons = [(icon, f"{here}/{icon.parent.relative_to(root)}"
+                          .rstrip("/."), icon.parent)
+                         for icon in sorted(root.rglob("*.info"))
+                         if len(icon.relative_to(root).parent.parts)
+                         < ICON_SEARCH_DEPTH]
+            elif root.name.lower().endswith(".info") and root.is_file():
+                icons = [(root, here, root.parent)]
+            else:
+                continue
+        except OSError:
+            continue
+        for icon, drawer, beside in icons:
+            try:
+                data = icon.read_bytes()
+                tool = amigainfo.read_default_tool(data)
+                types = amigainfo.read_tooltypes(data)
+            except Exception:                    # noqa: BLE001 - not an icon
+                continue
+            if tool.strip().lower() not in RUNS_THE_INSTALLER:
+                continue
+            named = next((entry[len(SCRIPT_TOOLTYPE):].strip()
+                          for entry in types
+                          if entry.upper().startswith(SCRIPT_TOOLTYPE)), "")
+            script = named or icon.name[:-len(".info")]
+            #  A script is placed by its own pair when its icon is a file of
+            #  its own; one picked out for another script is looked for beside
+            #  the icon it was taken from.
+            if not (beside / script).is_file() \
+                    and (root.is_dir() or not named):
+                continue
+            if (drawer, script) in seen:
+                continue
+            seen.add((drawer, script))
+            options = tuple(
+                (name, entry.partition("=")[2].strip())
+                for entry in types for name in INSTALLER_TOOLTYPES
+                if entry.upper().startswith(name + "=")
+                and entry.partition("=")[2].strip())
+            language = next((entry.partition("=")[2].strip().lower()
+                             for entry in types
+                             if entry.upper().startswith("LANGUAGE=")), "")
+            found.append((StagedInstaller(key, drawer, script, options),
+                          language))
+    #  One installer to a package: its archive may carry an uninstaller, a
+    #  backup of its settings and a copy for each language as well.
+    best: dict[str, tuple[tuple, StagedInstaller]] = {}
+    for installer, language in found:
+        rank = _installer_rank(installer, language)
+        if installer.package not in best or rank < best[installer.package][0]:
+            best[installer.package] = (rank, installer)
+    out = [installer for installer, _language in found
+           if best[installer.package][1] is installer
+           and not best[installer.package][0][0]]
     return out
 
 
@@ -4615,7 +5211,8 @@ def overlays_by_package(keys: list[str],
                         machine: Machine | None = None,
                         insisted: Iterable[str] = (),
                         release: tuple[int, ...] | None = None,
-                        emu68: bool | None = None
+                        emu68: bool | None = None,
+                        own_installers: bool = False
                         ) -> list[tuple[str, list[tuple[str, str]]]]:
     """Turn chosen packages into (source, destination) pairs to copy.
 
@@ -4655,7 +5252,9 @@ def overlays_by_package(keys: list[str],
             continue
         if not allow_download or package.download is None:
             continue
-        fetched = fetch(package, progress, cpu, wanted, kernel, settings)
+        if own_installers:
+            package = for_own_installer(package)
+        fetched = fetch(package, progress, cpu, wanted, kernel, settings, pi)
         if not fetched:
             progress.log(f"  WARNING: {package.label} could not be fetched "
                          f"from {package.download.where}, so it is not on "
@@ -4763,11 +5362,29 @@ def suggested(machine: Machine, display: Display, *,
             #  Nor anything advised against on the AmigaOS being installed:
             #  a suggestion is not the place to overrule the advice.
             and not p.os_reasons(release)]
-    #  Nor two that clash: the first in the catalogue stays, and anything
+    #  A package that can only be downloaded by hand is no use in a set the
+    #  card is built from: where another one with the same job can be
+    #  fetched, that one is suggested, as it is for getting online.
+    online = to_get_online(machine, display, pi=pi, cpu=cpu,
+                           emu68_tag=emu68_tag, emu68=emu68) \
+        if networking else []
+    for key in list(picked):
+        package = CATALOGUE_BY_KEY[key]
+        if package.download is None or not package.download.manual \
+                or not package.role:
+            continue
+        instead = [k for k in online
+                   if CATALOGUE_BY_KEY[k].role == package.role]
+        if instead:
+            picked.remove(key)
+            picked += [k for k in instead if k not in picked]
+    picked += [k for k in online if k not in picked]
+    #  Nor two that clash: what the display holds on to (Picasso96 on an RTG
+    #  screen) stays, then the first in the catalogue, and anything
     #  clashing with what is already in the set - or with what it brings -
     #  is left for the user to choose, and be told about.
     out: list[str] = []
-    for key in picked:
+    for key in held_first(picked, machine.chipset, display):
         if not CATALOGUE_BY_KEY[key].clash_reasons(expand(out)):
             out.append(key)
     return out

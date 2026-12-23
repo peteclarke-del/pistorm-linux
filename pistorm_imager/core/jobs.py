@@ -27,6 +27,12 @@ def to_dict(config: builder.BuildConfig) -> dict:
     return {"version": FORMAT_VERSION, "config": data}
 
 
+def _known(cls, values: dict) -> dict:
+    """The entries of a saved dict that the dataclass still has a field for."""
+    names = {f.name for f in dataclasses.fields(cls)}
+    return {k: v for k, v in values.items() if k in names}
+
+
 def from_dict(payload: dict) -> builder.BuildConfig:
     version = payload.get("version")
     if version not in (1, FORMAT_VERSION):
@@ -39,12 +45,14 @@ def from_dict(payload: dict) -> builder.BuildConfig:
         data.pop("amiga_partitions", None)
         data.pop("extra_partitions", None)
     data["mode"] = builder.BuildMode(data["mode"])
-    data["boot_options"] = bootcfg.BootOptions(**data.get("boot_options", {}))
+    data["boot_options"] = bootcfg.BootOptions(
+        **_known(bootcfg.BootOptions, data.get("boot_options", {})))
     for field in ("amiga_partitions", "extra_partitions"):
         #  Only convert what is actually there: a field that was dropped above
         #  should fall back to the dataclass default, not to an empty list.
         if field in data:
-            data[field] = [builder.AmigaPartitionSpec(**spec)
+            data[field] = [builder.AmigaPartitionSpec(
+                **_known(builder.AmigaPartitionSpec, spec))
                            for spec in data[field]]
     known = {f.name for f in dataclasses.fields(builder.BuildConfig)}
     unknown = set(data) - known

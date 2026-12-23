@@ -38,9 +38,9 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import (amigafs, amigainfo, amigaos, bootaddon, bootcfg, compat,
-               content, devices, emu68, hdfcheck, imgsrc, kickstart, mbr,
-               packages, pfs3, postwrite, rdb)
+from . import (amigacd, amigafs, amigainfo, amigaos, bootaddon, bootcfg, compat,
+               content, devices, emu68, firstboot, hdfcheck, imgsrc,
+               kickstart, mbr, packages, pfs3, postwrite, rdb)
 from .fat32 import Fat32
 from .util import (MIB, Progress, align_up, copy_stream, human_size,
                    require_tool, run)
@@ -245,7 +245,7 @@ class BuildConfig:
     #  partition table - the RDB *is* the partition table.
     amiga_only: bool = False
     amiga_partitions: list[AmigaPartitionSpec] = dataclasses.field(
-        default_factory=lambda: [AmigaPartitionSpec("DH0", None, "PFS3", True, 0)])
+        default_factory=lambda: [AmigaPartitionSpec("DH0", None, "FFS-INTL", True, 0)])
     pfs3_binary: str = ""              # optional pfs3aio to embed in the RDB
     #  Optional software, fetched from its publisher while the card is built
     #  and cached between builds.
@@ -303,6 +303,22 @@ class BuildConfig:
     #  None is nobody having been asked, which leaves each at its default;
     #  an empty list is every one of them having been turned down.
     os_cd_options: list[str] | None = None
+    #  FamiOS's licence has to be accepted before it is fetched and installed,
+    #  as its own installer asks. famios_startup and famios_build are set by
+    #  the build once it has installed it: the S:User-Startup blocks that
+    #  go with it, and the build stamp and checksum it came from.
+    famios_licence_accepted: bool = False
+    famios_startup: list[str] = dataclasses.field(default_factory=list)
+    famios_build: str = ""
+    #  When installers run: ``firstboot.NOW`` installs everything the build
+    #  can reproduce while the card is made, and has the installers only the
+    #  publisher's own script can apply run on the first boot;
+    #  ``FIRST_BOOT`` has every package's own installer run then, FamiOS's
+    #  included; ``LEAVE`` stages them in Storage/Install for the owner.
+    installers: str = firstboot.DEFAULT
+    #  Set by the build when FamiOS's installer was staged rather than run:
+    #  its drawer on the card.
+    famios_staged: str = ""
     #  The BoingBag archives to apply on top, and which of the packs in them
     #  to use.  Empty means every pack the archives hold that is on by default.
     boingbag_archives: list[str] = dataclasses.field(default_factory=list)
@@ -402,6 +418,7 @@ class BuildConfig:
         for label, reasons in self.advised_against().items():
             if label not in left_out:
                 said.append(f"{label} is not advised: " + " ".join(reasons))
+        said.extend(self.unverified_emu68_concerns())
         said.extend(self.boot_option_concerns())
         #  Floppies chosen, and the drive they would go on filled from
         #  somewhere else: the drive wins and the install is skipped. That is
@@ -466,6 +483,15 @@ class BuildConfig:
                 by_role.setdefault(package.role, []).append(package.label)
         for role, rivals in sorted(by_role.items()):
             if len(rivals) < 2:
+                continue
+            if role in packages.EXCLUSIVE_ROLES:
+                kept = next(packages.CATALOGUE_BY_KEY[k].label
+                            for k in packages.settle_alternatives(
+                                self.package_keys or [])
+                            if k in packages.CATALOGUE_BY_KEY
+                            and packages.CATALOGUE_BY_KEY[k].role == role)
+                said.append(f"{', '.join(rivals)} are both a {role} and "
+                            f"cannot share a card; only {kept} is installed.")
                 continue
             named = ", ".join(rivals[:-1]) + " and " + rivals[-1]
             said.append(
@@ -612,6 +638,34 @@ class BuildConfig:
     def pi(self) -> "machines.Pi":
         """The Raspberry Pi on the board."""
         return self.machine().pi_fitted(self.pi_model)
+
+    def _cd_requirement_problems(self) -> list[str]:
+        """What the chosen CD, options, processor and ROM rule out.
+
+        The same check the build makes once the CD is read, made here so a
+        card that cannot work is refused before anything is written.
+        """
+        from . import amigacd, kickstart, machines            # noqa: PLC0415
+        release = amigacd.RELEASES_BY_KEY.get(self.os_cd_release)
+        if release is None and not self.os_cd_release \
+                and self.os_cd and Path(self.os_cd).is_file():
+            #  A job that names the disc and not its release: read it.
+            release = amigacd.identify(self.os_cd).release
+        if release is None:
+            return []
+        accelerator = machines.Accelerator(self.accelerator or "pistorm")
+        card_cpu = (machines.Cpu(self.accelerator_cpu)
+                    if self.accelerator_cpu else None)
+        rom_version = None
+        if accelerator is machines.Accelerator.PISTORM \
+                and not self.amiga_only and self.install_emu68 \
+                and self.kickstart_path \
+                and Path(self.kickstart_path).is_file():
+            rom_version = kickstart.identify(self.kickstart_path,
+                                             self.kickstart_key).version
+        return amigacd.requirements(
+            release, self.machine(), accelerator, card_cpu=card_cpu,
+            kickstart_version=rom_version, options=self.os_cd_options)
 
     def cpu(self) -> "machines.Cpu":
         """The processor that will actually run this card."""
@@ -897,6 +951,14 @@ class BuildConfig:
                 and not self.output_hdf:
             problems.append("This card would have a boot partition with no "
                             "Emu68 on it, and could not start.")
+        from . import machines                              # noqa: PLC0415
+        if self.machine_key and self.machine().chipset \
+                is machines.Chipset.NONE:
+            display = self.package_screen()[1]
+            if not display.uses_rtg or display.uses_native:
+                problems.append(
+                    "A Raspberry Pi on its own has no Amiga video, so the "
+                    "only display is the Pi's HDMI (RTG).")
         return problems
 
     def boot_option_concerns(self) -> list[str]:
@@ -924,6 +986,39 @@ class BuildConfig:
                         "demos that take over the machine put their own "
                         "vectors at address 0 and will crash.")
         return said
+
+    def emu68_needs(self) -> list[tuple[str, tuple[int, ...]]]:
+        """Chosen packages and boot add-ons that need a minimum Emu68."""
+        needing = []
+        for key in packages.expand(self.package_keys or [],
+                                   self.os_release()):
+            package = packages.CATALOGUE_BY_KEY.get(key)
+            if package is not None and package.min_emu68:
+                needing.append((package.label, package.min_emu68))
+        for addon in self.chosen_addons():
+            if addon.min_emu68:
+                needing.append((addon.label, addon.min_emu68))
+        return needing
+
+    def unverified_emu68_concerns(self) -> list[str]:
+        """Choices that need a newer Emu68 than the newest stable may be.
+
+        With no release chosen the newest stable is fetched when the card is
+        built, and nothing here can say which that is: every version gate
+        lets such a card through. It is said, rather than guessed at.
+        """
+        if self.release_tag or not self.install_emu68 \
+                or not self.runs_emu68():
+            return []
+        needing = self.emu68_needs()
+        if not needing:
+            return []
+        names = ", ".join(f"{label} (Emu68 "
+                          f"{'.'.join(str(part) for part in wanted)})"
+                          for label, wanted in needing)
+        return [f"No Emu68 release is chosen, so the newest stable one is "
+                f"used, which may be older than {names} needs. Choose a "
+                f"release to have that checked."]
 
     def runs_emu68(self) -> bool:
         """Whether the card runs under Emu68 - a PiStorm, not any other CPU."""
@@ -992,6 +1087,33 @@ class BuildConfig:
                 out.append(package.label)
         return out
 
+    def wants_famios(self) -> bool:
+        """Whether FamiOS is asked for, on a disc that offers it."""
+        from . import amigacd                                 # noqa: PLC0415
+        release = amigacd.RELEASES_BY_KEY.get(self.os_cd_release)
+        if release is None:
+            return amigacd.FAMIOS.key in (self.os_cd_options or [])
+        return amigacd.FAMIOS.key in release.chosen(self.os_cd_options)
+
+    def _hdf_pfs3_lacking(self) -> list[str] | None:
+        """Drives of the chosen .hdf that use PFS3 with no handler to mount
+        them, or None when the image cannot be read and the drive layout
+        is the config's own."""
+        if not self.hdf_image or not Path(self.hdf_image).is_file():
+            return None
+        try:
+            info = inspect_hdf(self.hdf_image)
+        except Exception:  # noqa: BLE001
+            return None
+        if info.table is None:
+            return ["the image"] if info.bare_dostype is not None \
+                and rdb.dostype_name(info.bare_dostype).startswith(
+                    ("PFS", "PDS")) else []
+        have = {f.dostype for f in info.table.filesystems}
+        return [p.drive_name for p in info.table.partitions
+                if rdb.dostype_name(p.dostype).startswith(("PFS", "PDS"))
+                and p.dostype not in have]
+
     def validate(self) -> list[str]:
         """Return a list of problems; an empty list means the config is usable."""
         if self.drives_target and not self.shape_problems():
@@ -1024,6 +1146,12 @@ class BuildConfig:
         if self.mode is BuildMode.IMAGE and self.source_image \
                 and not Path(self.source_image).is_file():
             problems.append(f"Source image not found: {self.source_image}")
+        if self.mode is BuildMode.CUSTOMISE and self.target \
+                and not self.target_is_device \
+                and not Path(self.target).is_file():
+            problems.append(
+                f"{self.target} does not exist: updating a card needs the "
+                f"card or image that already has the boot partition.")
         if self.mode is BuildMode.REWRITE:
             if not self.rewrite_drive:
                 problems.append("Choose which drive on the card to rebuild.")
@@ -1055,6 +1183,25 @@ class BuildConfig:
                             f"{self.whdload_kickstarts}")
         if self.pfs3_binary and not Path(self.pfs3_binary).is_file():
             problems.append(f"PFS3 handler not found: {self.pfs3_binary}")
+        #  PFS3 is not in the ROM: a partition formatted with it does not
+        #  mount unless the RDB carries the handler, and a boot drive without
+        #  one does not boot.
+        if self.mode in (BuildMode.FRESH, BuildMode.HDF) \
+                and not self.pfs3_binary:
+            wanted = list(self.amiga_partitions)
+            if self.mode is BuildMode.FRESH and self.expand_to_fill:
+                wanted += list(self.extra_partitions or [])
+            lacking = [p.name for p in wanted
+                       if p.dostype.upper().startswith(("PFS", "PDS"))]
+            if self.mode is BuildMode.HDF:
+                from_image = self._hdf_pfs3_lacking()
+                if from_image is not None:
+                    lacking = from_image
+            if lacking:
+                problems.append(
+                    f"{', '.join(lacking)} would use PFS3, and no PFS3 "
+                    f"handler (pfs3aio) was found to put on the card. Choose "
+                    f"FFS-INTL, or point to a pfs3aio file.")
         if self.emu68_archive and not Path(self.emu68_archive).is_file():
             problems.append(f"Emu68 archive not found: {self.emu68_archive}")
         if self.mode is BuildMode.FRESH:
@@ -1138,6 +1285,7 @@ class BuildConfig:
                     f"{spec.name} is set to {spec.dostype}; content can only be "
                     f"written to an FFS or PFS3 partition.")
         problems += self._software_problems()
+        problems += packages.refused_pairs(self.package_keys or [])
         installs = (self.os_cd or self.install_amigaos) \
             and self.mode in FILLS_DRIVES
         if (self.os_cd or self.install_amigaos) and not installs:
@@ -1146,6 +1294,14 @@ class BuildConfig:
                 "or rebuilding a drive.")
         if self.os_cd and installs and not Path(self.os_cd).is_file():
             problems.append(f"CD image not found: {self.os_cd}")
+        if self.os_cd and installs and self.wants_famios() \
+                and not self.famios_licence_accepted:
+            problems.append("FamiOS needs its licence accepted.")
+        if self.os_cd and installs:
+            problems += self._cd_requirement_problems()
+        if self.installers not in firstboot.CHOICES:
+            problems.append(f"Unknown choice for when installers run: "
+                            f"{self.installers}.")
         for archive in self.boingbag_archives:
             if not Path(archive).is_file():
                 problems.append(f"BoingBag archive not found: {archive}")
@@ -1172,6 +1328,20 @@ class BuildConfig:
             wanted = ".".join(str(part) for part in kernel.min_release)
             problems.append(f"The {kernel.label} kernel needs Emu68 {wanted} "
                             f"or newer, and {self.release_tag} was chosen.")
+        if self.kernel_key and kernel is None:
+            problems.append(f"No experimental kernel is called "
+                            f"{self.kernel_key!r}.")
+        elif kernel is not None and self.install_emu68 \
+                and self.variant not in kernel.assets:
+            problems.append(f"The {kernel.label} kernel has no build for "
+                            f"this board ({self.variant}).")
+        problems += [f"Unknown {what}: {key}." for what, known, keys in (
+            ("software", packages.CATALOGUE_BY_KEY, self.package_keys),
+            ("boot partition add-on", bootaddon.CATALOGUE_BY_KEY,
+             self.boot_addons),
+            ("AmigaOS release", amigacd.RELEASES_BY_KEY,
+             [self.os_cd_release] if self.os_cd_release else []))
+            for key in keys or [] if key not in known]
         return problems
 
 
@@ -1366,6 +1536,36 @@ def describe_target(config: BuildConfig) -> str:
 # ------------------------------------------------------------ build stages
 
 
+def _check_newest_stable(config: BuildConfig, releases):
+    """The newest stable Emu68, refused if a chosen package needs a newer one."""
+    match = next((r for r in releases
+                  if not r.prerelease and emu68.has_variant(r, config.variant)),
+                 None)
+    if match is None:
+        raise RuntimeError("no stable Emu68 release found for this board")
+    for label, wanted in config.emu68_needs():
+        if not emu68.at_least(match.tag, wanted):
+            raise RuntimeError(
+                f"{label} needs Emu68 "
+                f"{'.'.join(str(part) for part in wanted)} or newer, "
+                f"and the newest stable release is {match.tag}. "
+                f"Choose a newer release.")
+    return match
+
+
+def _check_emu68_before_writing(config: BuildConfig) -> None:
+    """Refuse an Emu68 that is too old before the card is touched.
+
+    Only the unpinned case needs the network: the newest stable release is
+    not known until it is asked for.
+    """
+    if (config.release_tag or config.emu68_prepared_dir
+            or config.emu68_archive or not config.install_emu68
+            or config.mode is BuildMode.REWRITE or not config.emu68_needs()):
+        return
+    _check_newest_stable(config, emu68.fetch_releases())
+
+
 def _prepare_emu68(config: BuildConfig, workdir: Path,
                    progress: Progress) -> tuple[list[Path], Path]:
     """Get the Emu68 files, adding Raspberry Pi firmware if the release omits it.
@@ -1394,10 +1594,7 @@ def _prepare_emu68(config: BuildConfig, workdir: Path,
             if match is None:
                 raise RuntimeError(f"release {config.release_tag} not found")
         else:
-            match = next((r for r in releases
-                          if not r.prerelease and emu68.has_variant(r, config.variant)), None)
-            if match is None:
-                raise RuntimeError("no stable Emu68 release found for this board")
+            match = _check_newest_stable(config, releases)
         progress.log(f"Emu68 {match.display()} for "
                      f"{emu68.VARIANTS_BY_KEY[config.variant].label}")
         #  So that whatever else ships with a release - the RTG driver, today -
@@ -1860,11 +2057,11 @@ def _install_amigaos(config: BuildConfig, handle, amiga: mbr.MbrPartition,
     #  reopening a finished volume would mean rebuilding its allocation state.
     fixer.stop_displacing()
     if spec is not None:
-        beaten = _settle_clashes(list(spec.overlays) + list(extra), credit,
-                                 fixer, progress)
+        ordered = _layered_first(list(spec.overlays) + list(extra), credit)
+        beaten = _settle_clashes(ordered, credit, fixer, progress)
         if spec.overlays or extra:
             spec = dataclasses.replace(
-                spec, overlays=[pair for pair in list(spec.overlays) + extra
+                spec, overlays=[pair for pair in ordered
                                 if pair not in beaten])
             _apply_overlays(volume, spec, fixer, progress, landings)
         _give_drawers_icons(volume, spec, config, progress)
@@ -1984,6 +2181,8 @@ def _package_startup_lines(config: "BuildConfig", boot: str = "",
     #  cannot be found however completely its files were copied.
     for key in packages.expand(config.package_keys):
         package = packages.CATALOGUE_BY_KEY.get(key)
+        if package is not None and config.installers != firstboot.NOW:
+            package = packages.for_own_installer(package)
         if package is None or not package.startup:
             continue
         commands = _commands_run(package.startup)
@@ -2011,7 +2210,9 @@ def _package_startup_lines(config: "BuildConfig", boot: str = "",
     if _homes(config):
         moves = _software(config, progress or Progress()).moves
         lines = [compat.repath(line, moves) for line in lines]
-    return lines
+    #  After the packages: FamiOS starts on top of what they set up. These
+    #  are the Installer's own ;BEGIN/;END blocks, so Remove FamiOS finds them.
+    return lines + list(config.famios_startup)
 
 
 def _commands_run(lines: tuple[str, ...] | list[str]) -> list[str]:
@@ -2256,7 +2457,7 @@ def _manifest_text(config: "BuildConfig", pairs: list[tuple[str, str]],
                         for label, landed in _manifest_entries(
                             software.kept_on(drive), software.credit)]
     startup = _package_startup_lines(config, credit=credit)
-    if not entries and not startup:
+    if not entries and not startup and not config.famios_build:
         return ""
     when = datetime.datetime.now().strftime("%d-%b-%Y %H:%M")
     out = [
@@ -2277,6 +2478,14 @@ def _manifest_text(config: "BuildConfig", pairs: list[tuple[str, str]],
         out.append("")
         out.append(f"; {label}")
         out += landed
+    if config.famios_build and config.famios_staged:
+        out.append("")
+        out.append(f"; {config.famios_build}: its installer is in")
+        out.append(f"; {config.famios_staged}, not yet run.")
+    elif config.famios_build:
+        out.append("")
+        out.append(f"; {config.famios_build}, installed the way its own")
+        out.append("; Installer does. Remove FamiOS takes it off again.")
     if startup:
         out.append("")
         out.append("; These lines were added to the end of S:User-Startup,")
@@ -2606,10 +2815,48 @@ def _software(config: "BuildConfig", progress: Progress) -> _Software:
                      + ", ".join(sorted({packages.CATALOGUE_BY_KEY[
                          credit[pair]].label for pair, drive in away.items()
                          if drive == home})))
+    resolved = resolved + _first_boot_runner(config, credit, away, progress)
     software = _Software(resolved, credit, away, moves)
     if held is not None:
         held["software"] = software
     return software
+
+
+def _first_boot_runner(config: "BuildConfig",
+                       credit: dict[tuple[str, str], str],
+                       away: dict[tuple[str, str], str],
+                       progress: Progress) -> list[tuple[str, str]]:
+    """The WBStartup project that runs the staged installers, if wanted.
+
+    Only installers on the boot drive are run: one kept on another drive
+    is left for its owner. FamiOS goes last, on top of what the rest set up.
+    """
+    if not firstboot.runs_installers(config.installers):
+        return []
+    found = packages.staged_installers(
+        {pair: key for pair, key in credit.items() if pair not in away})
+    by_hand = {p.key for p in packages.CATALOGUE if p.run_by_hand}
+    jobs = [firstboot.Job(packages.CATALOGUE_BY_KEY[i.package].label
+                          if i.package in packages.CATALOGUE_BY_KEY
+                          else i.package, i.drawer, i.script, i.options)
+            for i in found if i.package not in by_hand]
+    if config.famios_staged and config.installers == firstboot.FIRST_BOOT:
+        jobs.append(firstboot.Job("FamiOS", config.famios_staged, "Install"))
+    if not jobs:
+        return []
+    jobs = firstboot.ordered(jobs, last=(config.famios_staged,))
+    if packages.INSTALLER_KEY not in packages.expand(
+            config.package_keys or [], config.os_release()) \
+            and not packages.CATALOGUE_BY_KEY[packages.INSTALLER_KEY] \
+            .provided_by(config.os_release()):
+        progress.log("  Commodore's Installer is neither selected nor part of "
+                     "this AmigaOS, so the installers are left in "
+                     "Storage/Install to run by hand")
+        return []
+    pairs = firstboot.write(packages.cache_dir() / "firstboot", jobs)
+    progress.log("  First boot: " + ", ".join(job.label for job in jobs)
+                 + " will be installed by their own installers")
+    return pairs
 
 
 def _package_overlays(config: "BuildConfig", existing: list[tuple[str, str]],
@@ -2633,7 +2880,8 @@ def _package_overlays(config: "BuildConfig", existing: list[tuple[str, str]],
         progress=progress, pi=config.pi(), cpu=config.cpu(),
         emu68_tag=config.release_tag, kernel=config.driver_flavour(),
         machine=config.machine(), insisted=config.against_advice or (),
-        release=config.os_release(), emu68=config.runs_emu68())
+        release=config.os_release(), emu68=config.runs_emu68(),
+        own_installers=config.installers != firstboot.NOW)
     resolved = [pair for _key, pairs in by_package for pair in pairs]
 
     def credited(pairs: list[tuple[str, str]],
@@ -2811,10 +3059,10 @@ def _igame_instances(config: "BuildConfig", progress: Progress,
                      ) -> list[tuple[str, str]]:
     """One launcher per content drive, each scanning only its own.
 
-    iGame keeps the drawers it scans in ``repos.prefs``, and its Aminet
-    archive ships none: installed cleanly it comes up with nothing to scan
-    and no way to know where anything went. The build knows which drives it
-    filled, so it says so.
+    iGame keeps the drawers it scans in ``collections.prefs``, one section
+    for each list it holds, and its Aminet archive ships none: installed
+    cleanly it comes up with nothing to scan and no way to know where
+    anything went. The build knows which drives it filled, so it says so.
 
     One list covering every drive put games and demos in the same window,
     which is not what either is for - a demo is not a game, and scrolling
@@ -2861,7 +3109,10 @@ def _igame_instances(config: "BuildConfig", progress: Progress,
         line = f"{volume}:{inside}" if inside else f"{volume}:"
         written = (_scratch("pistorm-launcher-")
                    / launcher.content_list)
-        written.write_text(line + "\n")
+        head = f"[{launcher.content_section}]\n" \
+            if launcher.content_section else ""
+        tail = "\n" if launcher.content_section else ""
+        written.write_text(head + line + "\n" + tail)
         out.append((str(written), where))
         progress.log(f"  {where.rpartition('/')[2]} will scan {line}")
     return out
@@ -2892,6 +3143,27 @@ def _drawer_exists(volume, destination: str) -> bool:
         if not is_dir:
             return False
     return True
+
+
+def _layered_first(overlays: list[tuple[str, str]],
+                   credit: dict | None) -> list[tuple[str, str]]:
+    """``overlays`` with a package laid over another ahead of the one it sits on.
+
+    AmiSSL 6 carries the certificates and the same files as AmiSSL 5 in the
+    same drawer. A file that already exists is left as it is, so the first
+    package to write a merged tree wins; the one added on top goes first so
+    that its copies are the ones kept. Files with a version are settled
+    by ``_settle_clashes`` whatever the order.
+    """
+    def layered(key: str) -> bool:
+        package = packages.CATALOGUE_BY_KEY.get(key)
+        return package is not None and any(
+            packages.top_drawers(package) & packages.top_drawers(base)
+            for need in package.requires
+            if (base := packages.CATALOGUE_BY_KEY.get(need)) is not None)
+
+    return sorted(overlays,
+                  key=lambda pair: not layered((credit or {}).get(pair, "")))
 
 
 def _settle_clashes(overlays: list[tuple[str, str]], credit: dict | None,
@@ -3513,10 +3785,10 @@ def _install_content(config: BuildConfig, handle, amiga: mbr.MbrPartition,
         #  The drive and the disks have had their turn; what follows is the
         #  packages writing the very files those were refused for.
         fixer.stop_displacing()
-        beaten = _settle_clashes(list(spec.overlays), credit, fixer, progress)
-        if beaten:
-            spec = dataclasses.replace(
-                spec, overlays=[p for p in spec.overlays if p not in beaten])
+        ordered = _layered_first(list(spec.overlays), credit)
+        beaten = _settle_clashes(ordered, credit, fixer, progress)
+        spec = dataclasses.replace(
+            spec, overlays=[p for p in ordered if p not in beaten])
         landings: dict = {}
         _apply_overlays(volume, spec, fixer, progress, landings)
         if spec.bootable:
@@ -4161,6 +4433,13 @@ def _expand(handle, config: BuildConfig, target_size: int, progress: Progress) -
             progress.log(f"No room left for {spec.name}; skipped.")
             continue
         name = spec.name.upper() or "DH1"
+        if spec.dostype.upper().startswith(("PFS", "PDS")) \
+                and not config.pfs3_binary \
+                and rdb.parse_dostype(spec.dostype) not in {
+                    f.dostype for f in table.filesystems}:
+            progress.log(f"{name} would use PFS3 and the drive has no PFS3 "
+                         f"handler; skipped. Point to a pfs3aio file.")
+            continue
         if name in used_names:
             replacement = next((f"DH{n}" for n in range(10)
                                 if f"DH{n}" not in used_names), None)
@@ -4433,7 +4712,11 @@ def _prepare_os_cd(config: BuildConfig, workdir: Path,
         rom_version = info.version
     problems = amigacd.requirements(match.release, machine, accelerator,
                                     card_cpu=card_cpu,
-                                    kickstart_version=rom_version)
+                                    kickstart_version=rom_version,
+                                    options=config.os_cd_options)
+    if amigacd.FAMIOS.key in match.release.chosen(config.os_cd_options) \
+            and not config.famios_licence_accepted:
+        problems.append("FamiOS needs its licence accepted.")
     if problems:
         raise RuntimeError(" ".join(problems))
 
@@ -4453,6 +4736,9 @@ def _prepare_os_cd(config: BuildConfig, workdir: Path,
 
     _apply_boingbags(config, match.release, staged, machine, accelerator,
                      card_cpu, progress)
+    if amigacd.FAMIOS.key in match.release.chosen(config.os_cd_options):
+        config = _install_famios(config, staged, machine, accelerator,
+                                 card_cpu, workdir, progress)
 
     #  A drive for a PiStorm on the Amiga's own IDE port: the board's own
     #  Kickstart can start it before Emu68 has taken over, so it waits for
@@ -4533,6 +4819,49 @@ def wait_for_emu68(staged: Path, version: int,
         progress.log(f"S:Startup-Sequence waits for Emu68 if the Amiga's own "
                      f"Kickstart, older than V{version}, starts this drive")
     return True
+
+
+FAMIOS_DRAWER = "FamiOS"
+
+
+def _install_famios(config: BuildConfig, staged: Path,
+                    machine: machines.Machine,
+                    accelerator: machines.Accelerator, card_cpu,
+                    workdir: Path, progress: Progress) -> BuildConfig:
+    """Fetch FamiOS and lay it on the staged system, as its installer would.
+
+    When installers are not to run now, its complete installer is staged
+    instead. Its S:User-Startup blocks come back in the config, to be written with the
+    packages' lines.
+    """
+    from . import famios, packages                            # noqa: PLC0415
+
+    progress.step("Installing FamiOS")
+    installer = famios.prepare(progress, workdir / "famios")
+    if config.installers != firstboot.NOW:
+        drawer = f"{packages.STAGING}/{FAMIOS_DRAWER}"
+        famios.stage_installer(installer, staged, drawer, progress)
+        return dataclasses.replace(config, famios_build=installer.label,
+                                   famios_staged=drawer)
+    cpu = machine.cpu_fitted(accelerator, card_cpu)
+    #  The catalogue's AmiSSL lands in SYS:AmiSSL when the packages are laid
+    #  on, with its own assign; FamiOS's libraries go in the same drawer and
+    #  only where they are newer.
+    amissl = any(
+        line.lower().startswith("assign amissl:")
+        for key in packages.expand(config.package_keys)
+        if (package := packages.CATALOGUE_BY_KEY.get(key))
+        for line in package.startup)
+    result = famios.install(
+        installer, staged, cpu, amissl_present=amissl,
+        amissl_at=(staged / packages.AMISSL, f"SYS:{packages.AMISSL}")
+        if amissl else None,
+        progress=progress)
+    lines = [line for name, body in result.blocks
+             for line in famios.format_block(name, body)]
+    progress.log(f"  FamiOS: {result.files} files installed")
+    return dataclasses.replace(config, famios_startup=lines,
+                               famios_build=installer.label)
 
 
 def _apply_boingbags(config: BuildConfig, release, staged: Path,
@@ -4654,6 +4983,8 @@ def _run_build(config: BuildConfig, progress: Progress,
         if problems:
             raise RuntimeError("; ".join(problems))
 
+    _check_emu68_before_writing(config)
+
     if config.target_is_device:
         device = next((d for d in devices.list_devices(only_removable=False)
                        if d.path == config.target), None)
@@ -4766,12 +5097,17 @@ def _run_build(config: BuildConfig, progress: Progress,
                 progress.log(f"Boot partition: {boot_part}")
                 fs = Fat32(handle, boot_part.start_bytes)
                 _populate_boot(fs, config, emu68_files, emu68_root, progress)
+                #  Updating the boot partition (CUSTOMISE) leaves the Amiga
+                #  drives alone: no repair of the table, no display
+                #  adaptation, and no partition added in the space left over.
                 amiga_part = _find_amiga_partition(parts)
-                if amiga_part is not None:
+                if amiga_part is not None \
+                        and config.mode is not BuildMode.CUSTOMISE:
                     check_and_repair(handle, amiga_part.start_bytes,
                                      amiga_part.size_bytes, config, progress)
 
-            if config.expand_to_fill and config.mode is not BuildMode.REWRITE:
+            if config.expand_to_fill and config.mode not in (
+                    BuildMode.REWRITE, BuildMode.CUSTOMISE):
                 _expand(handle, config, target_size, progress)
 
             handle.flush()

@@ -33,6 +33,12 @@ def make_icon(tooltypes: list[str]) -> bytes:
 
 
 class _Scratch(unittest.TestCase):
+    def pfs3(self) -> str:
+        """A stand-in PFS3 handler, so partitions using it validate."""
+        path = self.scratch() / "pfs3aio"
+        path.write_bytes(b"\x00\x00\x03\xf3" + b"\x00" * 512)
+        return str(path)
+
     def scratch(self) -> Path:
         folder = Path(tempfile.mkdtemp(prefix="pistorm-compat-"))
         self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
@@ -453,7 +459,7 @@ class TestContentInstall(_Scratch):
 
         target = folder / "card.img"
         builder.run_build(builder.BuildConfig(
-            mode=builder.BuildMode.FRESH, target=str(target),
+            mode=builder.BuildMode.FRESH, pfs3_binary=self.pfs3(), target=str(target),
             image_size=400 * MIB, boot_size=96 * MIB, emu68_prepared_dir=EMU68,
             amiga_partitions=[builder.AmigaPartitionSpec(
                 "DH0", None, "PFS3", True, 0, content_folder=str(tree))],
@@ -487,7 +493,7 @@ class TestContentInstall(_Scratch):
         (tree / "S" / "Startup-Sequence").write_bytes(b"uae-configuration x\n")
         target = folder / "card.img"
         builder.run_build(builder.BuildConfig(
-            mode=builder.BuildMode.FRESH, target=str(target),
+            mode=builder.BuildMode.FRESH, pfs3_binary=self.pfs3(), target=str(target),
             image_size=400 * MIB, boot_size=96 * MIB, emu68_prepared_dir=EMU68,
             fix_compatibility=False,
             amiga_partitions=[builder.AmigaPartitionSpec(
@@ -518,7 +524,7 @@ class TestContentInstall(_Scratch):
         """A file that cannot be read must never be passed over silently."""
         folder, tree = self._tree_with_unreadable_file()
         config = builder.BuildConfig(
-            mode=builder.BuildMode.FRESH, target=str(folder / "card.img"),
+            mode=builder.BuildMode.FRESH, pfs3_binary=self.pfs3(), target=str(folder / "card.img"),
             image_size=400 * MIB, boot_size=96 * MIB, emu68_prepared_dir=EMU68,
             amiga_partitions=[builder.AmigaPartitionSpec(
                 "DH0", None, "PFS3", True, 0, content_folder=str(tree))])
@@ -536,7 +542,7 @@ class TestContentInstall(_Scratch):
 
         target = folder / "card.img"
         builder.run_build(builder.BuildConfig(
-            mode=builder.BuildMode.FRESH, target=str(target),
+            mode=builder.BuildMode.FRESH, pfs3_binary=self.pfs3(), target=str(target),
             image_size=400 * MIB, boot_size=96 * MIB, emu68_prepared_dir=EMU68,
             spare_files_folder=str(spares),
             amiga_partitions=[builder.AmigaPartitionSpec(
@@ -572,7 +578,7 @@ class TestContentInstall(_Scratch):
         tree.mkdir()
         (tree / "huge.bin").write_bytes(b"x" * (200 * MIB))
         config = builder.BuildConfig(
-            mode=builder.BuildMode.FRESH, target=str(folder / "small.img"),
+            mode=builder.BuildMode.FRESH, pfs3_binary=self.pfs3(), target=str(folder / "small.img"),
             image_size=300 * MIB, boot_size=96 * MIB, emu68_prepared_dir=EMU68,
             amiga_partitions=[builder.AmigaPartitionSpec(
                 "DH0", None, "PFS3", True, 0, content_folder=str(tree))])
@@ -664,6 +670,15 @@ class TestTheGamesListIsNotCarriedOver(unittest.TestCase):
         out = self.fixer("WHDLOAD/AGA").offer(
             "Programs/iGame/repos.prefs",
             b"Games:WHDLOAD/OCS/\nGames:WHDLOAD/AGA/\n").decode("latin-1")
+        self.assertIn("OCS", out)
+        self.assertNotIn("AGA", out)
+
+    def test_a_collections_list_is_corrected_the_same_way(self):
+        out = self.fixer("WHDLOAD/AGA").offer(
+            "Programs/iGame/collections.prefs",
+            b"[Default]\nGames:WHDLOAD/OCS/\nGames:WHDLOAD/AGA/\n\n"
+        ).decode("latin-1")
+        self.assertIn("[Default]", out)
         self.assertIn("OCS", out)
         self.assertNotIn("AGA", out)
 

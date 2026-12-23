@@ -46,6 +46,8 @@ build adds up to, what is still needed, and Write once nothing is.
 | **Update an existing card** | Target, Machine, Emu68, Review | Touches only the boot partition: another Emu68, another Kickstart, the HDMI mode, WiFi. |
 | **Export drives as .hdf** | Export | Reads the Amiga drives back out of a card or an image. |
 
+Update an existing card leaves the Amiga drives alone.
+
 **The build holds the same rules, whatever reached it.** A job carries its
 task, and the combinations no task makes are refused in every mode, not only a
 new card's: a drive image with "Emu68 only" left on used to be silently not
@@ -290,6 +292,39 @@ The PiStorm cards were booted as a 68020, because an emulated 68040 has no
 Emu68 to bring its library and stops at the check above. That a real PiStorm
 passes it rests on Emu68 answering to `68040.library`, which was read out of
 its kernel rather than seen on hardware.
+
+### FamiOS on top of 3.2
+
+[FamiOS](https://www.radicadesign.com/famios/) is a desktop layer for 3.2 whose
+author's licence allows installing and using it, and redistributing it only as
+the complete, unmodified official package, free of charge. So nothing of it is
+kept in this project. When the switch is on, the build downloads the author's
+offline installer into the same cache as the other downloads, logs its build
+stamp and sha256, and writes the stamp and the start of the sha256 into
+`S:PiStorm-Installed`, because the
+archive is replaced in place and a card should be traceable to the files it was
+built from. The switch is followed by a second one that accepts the licence and
+disclaimer, as the real installer asks, and a build that asks for FamiOS does not start
+without it.
+
+FamiOS's installer copies files, makes drawers, appends a few lines to its own
+lists and adds a block to `S:User-Startup`; it patches no system file. The build
+does the same on the staged tree, after the disc and its updates and before any
+software is laid on, so the first boot comes up with it installed: `SYS:FamiOS`
+with the preferences and `User-Startup` backups that Remove FamiOS goes back to,
+`SYS:Home`, the fonts, AmiMate and its start-up icons, and AmiSSL. The
+start-up blocks are written with the packages' lines, in the form the Installer
+writes them, `;BEGIN FamiOS` to `;END FamiOS`, which is what the remover looks
+for. AmiSSL follows the installer's rule of copying only what is newer, and uses
+the `AmiSSL:` location of the catalogue's AmiSSL when that is chosen too.
+
+It needs a 68030 or better, so it is offered on a PiStorm, where Emu68 counts as
+a 68040, and on a 68030 or 68060 accelerator, and is not shown on a stock 68000
+or 68020. 64 MB of fast RAM and an RTG screen are recommended.
+
+Under the [first-boot or leave choices](#when-installers-run) the build does not
+install it: the complete installer is staged in `Storage/Install/FamiOS`, and on
+the first boot its own `Install` script is run after every other installer.
 
 ### Neither 3.5 nor 3.9 is one tree, and the two discs differ
 
@@ -1050,18 +1085,16 @@ person:
   log, so the card's own record shows what is actually on it rather than what
   was asked for.
 
-The drivers follow the kernel. The emu68 driver stack is published twice, and
-the `-rangeops` build is compiled against these extensions; its own installer
-refuses to run on a kernel without them. So every package that comes out of
-that archive takes the `-rangeops` build **when and only when** this kernel is
-the one going onto the card, and nothing else in the catalogue is affected at
-all.
+The drivers follow the kernel. The emu68 driver stack (2.4.2) is published
+twice, and the `-rangeops` build is compiled against these extensions; its own
+installer refuses to run on a kernel without them. So every package that comes
+out of that archive takes the `-rangeops` build **when and only when** this
+kernel is the one going onto the card, and nothing else in the catalogue is
+affected at all.
 
-What is deliberately *not* done is switching `genet.device` to the zero-copy
-`netdev` build that goes with it. That build can only be opened by the bundled
-`lwip-amiga` stack, so choosing it would quietly decide somebody's TCP/IP stack
-for them. The SANA-II driver on this kernel is already far quicker than on an
-official Emu68, and it still works with Roadshow, AmiTCP and Miami.
+The stack's VideoCore parts (`vchiq.device` and `videocore.audio`) need an Emu68
+newer than 1.1.0-beta.1 and are not offered: nothing in the catalogue can yet
+tell whether the kernel on a card is new enough.
 
 ### The RTG driver comes from the release the card boots
 
@@ -1623,7 +1656,9 @@ Three different things, and the tool now keeps them apart.
 **Refused** - it cannot work, so nothing is written. A card whose system drive
 brings no Workbench and no floppies to fill it in stops at a Shell saying
 `C:Version: Unknown command`; the drives adding up to more than the card holds;
-a bootable drive told to be filled two ways at once.
+a bootable drive told to be filled two ways at once. A write with no Emu68
+release pinned is refused, before the card is touched, when the newest stable
+release is too old for the options chosen.
 
 **Warned about** - it will build, and probably is not what was meant. These are
 said in the summary where the setup is accepted, and again in the log before
@@ -1637,7 +1672,8 @@ anything is written, and then the build goes ahead:
 * nothing at all going onto the Amiga drives
 * software chosen whose archive nobody can fetch on your behalf
 
-**Allowed silently** - everything else.
+**Allowed silently** - everything else. An RTG display may be chosen without a
+PiStorm, for a machine with an RTG card of its own.
 
 ## A boot script is not an operating system
 
@@ -1968,7 +2004,7 @@ does - installs AmigaOS from the floppies or the CD, copies a folder into it,
 adds the software - against the table that is already there. The task has no
 Drives or Emu68 step, because there is no layout to choose and no boot
 partition to write, and only the drive the Amiga boots from is offered a
-system and software.
+system and software. It takes no PiMiga folder and no drive image.
 
 **Nothing outside the drive can change.** That rests on more than every writer
 underneath getting its arithmetic right: the card is handed to the build
@@ -2182,15 +2218,53 @@ are Commodore ROM images, nobody publishes them, and most slaves will not start
 without the one the game expects. The package says so where it is chosen rather
 than letting a game launch and take the machine down.
 
-Whatever can be installed outright is installed, and `Storage/Install` is a last
-resort rather than the default: a tick box that produces an installer you have to
-find and run has not delivered what it promised. What still needs running on the
-Amiga is the part that *replaces* files already on the card, because the file
-system here creates files and never overwrites them - so VisualPrefs, MCP,
+Whatever can be installed outright is installed. What still needs its own
+Installer is the part that *replaces* files already on the card, because the
+file system here creates files and never overwrites them - so VisualPrefs, MCP,
 NewIcons, Scalos and Picasso96, which patch the system or restyle what is
-already there, are unpacked into `Storage/Install` and say so in the log. Where a package needs a line to take effect - PeterK's
-`icon.library` has to be soft-kicked over the one in ROM, FBlit has to be
-started - the build writes `S:User-Startup` to do it.
+already there, are unpacked into `Storage/Install`, and by default are run for
+you on the first boot ([see below](#when-installers-run)). Where a package needs
+a line to take effect - PeterK's `icon.library` has to be soft-kicked over the
+one in ROM, FBlit has to be started - the build writes `S:User-Startup` to do it.
+
+### When installers run
+
+One question on the Software step covers every installer on the card,
+FamiOS's included, and the details line of each package says which way it goes.
+
+* **Now**, the default. Everything the build can reproduce is installed while
+  the card is made, FamiOS among it. What only the publisher's own Installer
+  script can apply is staged in `Storage/Install` and run on the first boot.
+* **On the first boot.** Every package with an Installer icon of its own is
+  installed by it then, in the order they were staged, with FamiOS last
+  because it sits on top of the rest. FamiOS's complete installer is staged
+  unmodified in `Storage/Install/FamiOS` and run like the others. A few
+  archives have no such icon (KingCON, ToolsDaemon, Picasso96's full
+  archive); they are staged and left for you to run by hand. Packages that
+  are only copied, with no installer, are still copied while the card is
+  built.
+* **Leave them.** Installers are staged in `Storage/Install` and nothing runs
+  them: the choice before this one existed.
+
+The first-boot runner is a project in `WBStartup`, `FirstBoot`, whose icon runs
+it with `C:IconX`. It changes into each installer's drawer, runs Commodore's
+`Installer` on the script, and records each finished one in
+`ENVARC:FirstBoot`, so a reboot half way through does not start it again. An
+installer that is cancelled or fails is offered again on the next boot. When
+every one has finished it removes itself, its icon and its record. The
+installers found are the ones the archives say they are: an icon whose default
+tool is Installer, naming its script by its own name or by a `SCRIPT=` tool
+type, so a package added to the catalogue is picked up without being listed.
+Each installer's result is tested after it runs (the script sets `FailAt 21`,
+so one that fails does not stop the ones after it). If `Installer` is not on
+the system the runner says so and stays, leaving the scripts where they were
+to be offered on a later boot; when the Installer package is not ticked and the
+AmigaOS has none of its own, the build leaves the installers staged and
+says so. Only one installer is run for each package: the one that
+installs, not an uninstaller, a settings backup or a copy in another language. Packages kept on another drive are not run by it and stay in
+`Storage/Install`. The choice is saved with the rest of the
+session and in saved jobs; a job saved without the choice runs its staged installers on the first boot
+instead of leaving them.
 
 ### The virus killer, and where the scanning actually happens
 
@@ -2278,9 +2352,39 @@ ppc-amigaos >= 4.0.0`** - the AmigaOS 4 port. Its `DirectoryOpus` begins
 `\x7fELF`. It went onto every card built with it and could never have run, and
 worse, the entry that replaced ClassicWB's own working 68k Opus 4.16 with it
 made those cards worse than leaving them alone. Nothing on Aminet carries a 68k
-build of Opus 4 - what is there is the MorphOS port, the GPL source, the
-catalogs and the manual - so the package is gone rather than pointed somewhere
-hopeful, and a card built on ClassicWB keeps the working 4.16 it came with.
+build of Opus 4 under that name - what is there is the MorphOS port, the GPL
+source, the catalogs and the manual - so the package was dropped rather than
+pointed somewhere hopeful, and a card built on ClassicWB keeps the working 4.16
+it came with.
+
+The 68k line continues as **DOpus4NG** (`util/dopus/DOpus4NG.lha`,
+GPL, 4.22, for a 68020 and AmigaOS 3.0 or newer). Its `DirectoryOpus` is a
+hunk executable, and it goes into `Programs/DOpus4NG` with its own `Libs`
+drawer, which the program searches before `LIBS:`. Split, Combine, Checksum and
+DOpusRT go into `C:`. It keeps its configuration apart from Opus 5's, so the
+two are independent choices and can share a card; neither is started at boot.
+
+**parma** (`disk/misc/parma.lha`, GPL 2, 1.0) is a command line tool that
+configures IDE drives through the driver's ATA pass-through: power state, APM,
+read look-ahead and the PIO mode. It goes into `C:`. It only helps a card that
+carries an IDE drive on a driver such as `lide.device` 40.12 or newer, and it
+refuses any unit that is not a plain ATA disk, so it cannot be pointed at an
+optical drive by mistake.
+
+The **Lumi** datatypes (Aminet `util/dtype/Lumi*.lha`, Matthias Muench) are one
+picture format each, laid out alike: a class per processor in
+`Classes/DataTypes`, `DataTypes-68030` and so on, and a descriptor in
+`Devs/DataTypes`. The card gets the class built for its processor and the 68020
+one otherwise, and the descriptor with its icon. They are freeware whose
+unmodified archives may be redistributed, need a 68020 and `picture.datatype`
+V43 (which the catalogue's own entry supplies below AmigaOS 3.5), and no FPU.
+PNG, AVIF, WebP, TIFF, HEIC, SVG, BMP, ICO, PCX, PSD and TGA are offered, all
+off by default. GIF, JPEG and ILBM are left out because the catalogue's
+akGIF and WarpJPEG, and AmigaOS itself, already read them, JPEG XL because it
+wants an FPU, and the sound datatypes and the preferences editor because each
+needs further libraries. LumiPNG and
+WarpPNG are two classes answering for one format, so they share a role and
+only one can be chosen; WarpPNG stays the default.
 
 Removing one package is not the fix, though, because the same thing arrives
 quietly in other archives: iGame ships `iGame.OS4` and `iGame.MOS` beside the
@@ -3124,7 +3228,7 @@ The new entries, and what was learned fitting them:
 | Group | Added |
 | --- | --- |
 | Games | ScummVM with four freeware adventures (Lure of the Temptress, Beneath a Steel Sky, Flight of the Amazon Queen, Drascula); ADoom and AmiQuake with id's shareware episodes; WHDLoad's Kickstart images |
-| Files and archives | XAD with its 7-Zip and RAR3 clients, XFD, MUIUnArc, LZX, UnZip 6.0, fat95, Directory Opus 5 |
+| Files and archives | XAD with its 7-Zip and RAR3 clients, XFD, MUIUnArc, LZX, UnZip 6.0, fat95, Directory Opus 4 and 5 |
 | Internet | YAM, smb2fs network drives, AmiTimeKeeper network time, OpenURL, and AmiSSL installed rather than staged |
 | Pictures, music and video | AmigaAMP, RiVA, Frogger NG, WarpJPEG, WarpPNG and akGIF datatypes |
 | Tools | Scout |
@@ -3140,6 +3244,17 @@ The new entries, and what was learned fitting them:
   per processor, and the card gets the 68060's on a 68060 and the 68020-40
   build otherwise. Booted in FS-UAE from a 3.2 build, `OpenSSL version` answers
   with AmiSSL 5.27 loaded.
+* AmiSSL 6.2 is offered on top of it, off by default, and ticking it ticks
+  AmiSSL 5. AmiSSL 6 is a new major release on OpenSSL 4.1 that carries only
+  `amissl_v41x.library`, and its documentation says to install it over any
+  earlier AmiSSL and keep the older libraries, so programs built for AmiSSL 5
+  and older keep working. It adds no startup lines: AmiSSL 5's assign and
+  `LIBS:` line serve both. Its master library, `OpenSSL` command and
+  certificates are laid in the same `SYS:AmiSSL` drawer and replace AmiSSL 5's
+  where they are newer. FamiOS's AmiSSL step copies only what is newer, so it
+  leaves AmiSSL 6's master library alone, and a drive chosen for the drawer
+  takes both packages. YAM opens AmiSSL 5 and is fine beside AmiSSL 6. Choose
+  6 for programs built for it.
 * The clock is the host's time zone. UnZip's readme says that without
   `TZ` it treats the UTC times in modern archives as local time, and
   AmiTimeKeeper takes only an offset from Locale unless it is given a rule. The
@@ -3591,20 +3706,18 @@ to as well.
 
 ### A launcher for each drive, not one for all of them
 
-iGame keeps the drawers it scans in `repos.prefs` and its archive ships none,
-so installed cleanly it comes up with nothing to scan on a card whose drives
-are full. The build knows which drives it filled, so it says so.
+iGame keeps the drawers it scans in `collections.prefs` and its archive ships
+none, so installed cleanly it comes up with nothing to scan on a card whose
+drives are full. The build knows which drives it filled, so it says so.
 
-It used to say so in **one** list covering every drive, which put four hundred
-games and a few hundred demos in the same window. A demo is not a game, and
-scrolling past one to reach the other is nobody's idea of a launcher.
-
-Each content drive gets its own installation now, the way PiMiga does it. The
-first keeps the familiar name; every drive after it gets a launcher named for
-the drive, so a card with Games and Demos arrives with **iGame** and **iDemos**
-side by side, each scanning only its own. A second installation is the whole
-program again, not just a preferences file - a `repos.prefs` on its own is a
-launcher with nothing to launch it.
+One list covering every drive would put four hundred games and a few hundred
+demos in the same window, and a demo is not a game. So each content drive gets
+its own installation, the way PiMiga does it. The first keeps the familiar
+name; every drive after it gets a launcher named for the drive, so a card with
+Games and Demos arrives with **iGame** and **iDemos** side by side, each
+scanning only its own. A second installation is the whole program again, not
+just a preferences file: a `collections.prefs` on its own is a launcher with
+nothing to launch it.
 
 Nothing here names a drive. `Games`, `Demos` and the rest come from the
 partitions the user set up, so a drive called `Cracktros` arrives as
@@ -3612,17 +3725,21 @@ partitions the user set up, so a drive called `Cracktros` arrives as
 
 ### iGame is told where the games are
 
-iGame keeps the drawers it scans in `repos.prefs`, and its Aminet archive
-ships none. Installed cleanly it came up with **nothing to scan**: "Scan
-Repositories" found nothing and the list stayed empty on a card whose drives
-were full of games. Found by booting a written card in an emulator and
-watching iGame open its repositories requester with nothing in it.
+iGame keeps the drawers it scans in `collections.prefs`, one `[section]` for
+each list it holds, and its Aminet archive ships none. Installed cleanly it
+has **nothing to scan**: "Scan Collection" finds nothing and the list stays
+empty on a card whose drives are full of games.
+
+iGame 3.0.0 holds several lists, which it calls collections, and its older
+`repos.prefs` is read only to migrate an existing `gameslist.csv`. The card
+gets one collection, `Default`, named in `igame.prefs` as the one to open, so
+the first scan fills it.
 
 The build knows exactly which drives it filled, so it says so - one line per
 drive it put content on, naming the `WHDLoad` drawer inside only when that
 drawer is really there. Nothing is guessed: a drive this build did not fill is
 not named, because pointing iGame at a drawer that does not exist is precisely
-what the donor's own list used to do.
+what the donor's own list does.
 
 ### What a program needs comes with it
 
@@ -4015,10 +4132,10 @@ options the card in front of you actually sets.
 of 3.8, published free for AmigaOS 3 by its developers on GitHub
 (`amiga-mui/muidev`) and built for the 68020 up. So the package picks the
 archive by processor (`per_cpu`), and both keep MUI in a `MUI` drawer, so the
-assigns are the same. 3.8 was not enough. iGame 2.6.1's readme says it needs
-"MUI 3.8 or higher", yet on an AmigaOS 3.2 card with 3.8 it stopped before
-opening its window: SnoopDos showed it load MUI and every class, read its
-settings and its repositories, then nothing. With MUI 5 on the same card it
+assigns are the same. 3.8 is not enough. iGame's readme asks for "MUI 3.8 or
+higher", yet on an AmigaOS 3.2 card with 3.8 it stopped before opening its
+window: SnoopDos showed it load MUI and every class, read its settings and its
+repositories, then nothing. With MUI 5 on the same card it
 opened. This was proven in FS-UAE on a 68040 with 256 MB, started as a
 Workbench double click (`WBRun`), on a System drive rebuilt by the app. MUI 5
 also bundles a newer `Urltext.mcc` (21.26) than the separate package (19.7),
@@ -4067,16 +4184,16 @@ Untricking works the other way, with one distinction that matters:
 A donor's copy of a program is whatever its author installed. PiMiga's iGame is
 v2.1 from June 2022, and it arrives with that person's `gameslist.csv` - an
 absolute path to every slave on *their* machine - their screenshots and their
-settings. Editing that list to match this card, which is what this tool used to
-do, is guessing at another program's database.
+settings. Editing that list to match this card would be guessing at another
+program's database.
 
 So iGame is installed standalone from its current Aminet release: nothing from a
 donor at all. The archive ships one binary per processor, and since Emu68 gives
 a PiStorm a 68040, the `.040` build is installed under the name the icon
 launches. The card gets an iGame with **no games list**, and the first thing to
-do on the Amiga is *Settings > Game Repositories*, then *Actions > Scan
-Repositories*: the paths are then ones iGame resolved from the drives in front
-of it, and cannot disagree with what is there.
+do on the Amiga is *Collections > Scan collection*: the paths are then ones
+iGame resolved from the drives in front of it, and cannot disagree with what
+is there.
 
 It still needs **MUI**, which no download here supplies - its window is built
 from MUI classes (`NList`, `NListview`, `Guigfx`, `TextEditor`) that come with a
@@ -4216,8 +4333,17 @@ in the group called **Emu68 and the Pi**.
   `gic400.library` and `bcmpcie.library` with it, and `lspci`, which is how
   anybody answers "is the controller even being seen?" without guessing.
 
-Ticking the stack brings the driver, and MUI, which Trident's window is built
-from. Both are off by default: the driver's own authors warn that data
+There are two stacks to choose from, and a card carries one of them.
+**[Neptune](https://github.com/rondoval/neptune-usb-stack)** is the same
+author's maintained successor to the Poseidon backport. It is an incompatible
+fork, with its own library, class drivers and control panel, and it starts with
+the one command `C:USBStart >NIL: xhci.device <unit>`. It is the one to choose,
+and the only one that carries Bluetooth adapters. Poseidon stays for cards
+already built with it: a saved setup that names Poseidon keeps Poseidon. Ticking
+one switches the other off, and a build given both keeps the first.
+
+Ticking the stack brings the driver, and MUI, which the control panel's window
+is built from. Both are off by default: the driver's own authors warn that data
 corruption is possible in edge cases, so this is not something to turn on and
 then put the only copy of something on a memory stick.
 
@@ -4325,6 +4451,29 @@ a Pi 3 refuses the stack, a Pi 4 offers it, changing the socket moves the unit
 number and the `config.txt` line together, and turning the stack off takes both
 away again.
 
+## Bluetooth
+
+**[Harald](https://github.com/rondoval/harald)** is a Bluetooth service for
+AmigaOS 3.2: keyboards, mice and game controllers, and sound to Bluetooth
+headphones through AHI. It is in the **Emu68 and the Pi** group, off by
+default, and needs MUI for its preferences program.
+
+It reaches a controller two ways. The Pi 4 and CM4's own wireless chip needs
+nothing more than Harald (`btuart.device` and the chip's firmware, which are
+placed only for those two Pis; it has been tested on a CM4 only). A USB adapter
+needs Neptune as well, for its `bthci` class, so Harald cannot be combined with
+Poseidon: ticking it with Poseidon on is refused with that reason, and a build
+given both is rejected. Where both Harald and Neptune are chosen, Neptune's
+`C:USBStart` line is written first and Harald's `C:Harald >NIL: start` after
+it, whichever was ticked first. The sound driver and its mode file are placed
+only when AHI is on the card. Harald's firmware comes with the vendors'
+licences, which are kept beside it.
+
+Both Neptune and Harald follow the choice of when installers run. Installed at build time,
+the build copies what their installers would. Run on the first boot or left in
+`Storage/Install`, their archives are staged whole and `Install` then
+`Install-Harald` run in that order, writing their own startup lines.
+
 ## Wired networking, a stack that can be fetched, and NVMe
 
 The archive the xHCI driver comes out of is not a USB archive. It is the
@@ -4341,13 +4490,10 @@ what maps the memory the controller is reached through. A Pi 3's socket is a
 different controller that nothing here drives, so the package is refused there
 exactly as the USB stack is.
 
-**The archive carries two builds of this driver under one name, and the choice
-is not obvious.** The zero-copy `netdev` build in `DEVS/` is the fast one, but
-only the stack bundled beside it can open it, and on an official Emu68 it is
-*slower* than the classic driver: its speed comes from cache extensions that
-are not in Emu68 upstream, and its own authors measure 104 Mbit/s in against
-698 with them. The classic SANA-II build under `Storage/` works with Roadshow,
-AmiTCP, Miami and the bundled stack alike, so that is the one installed.
+The driver is one file, `DEVS/Networks/genet.device`, and it serves every
+stack: lwip-amiga through its zero-copy netdev interface, and Roadshow, AmiTCP
+and Miami through SANA-II. `genet-stats` and `netdev-stats` come with it for
+watching the counters and the link.
 
 ### lwip-amiga: a TCP/IP stack that does not have to be fetched by hand
 
@@ -4362,7 +4508,7 @@ somewhere to put DNS servers of your own - which is the thing Roadshow on this
 card has never had.
 
 It is installed the way its own `Install` script installs it, read rather than
-guessed: the library, the eleven commands, `ENVARC:netstack.prefs` under the
+guessed: the library, the twelve commands, `ENVARC:netstack.prefs` under the
 name the stack looks for rather than the `.default` the archive ships, the
 commented interface template into `Storage/NetInterfaces` where the boot line
 can never pick it up, and `S:Network-Startup` carrying the one line that brings
