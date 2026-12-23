@@ -88,6 +88,10 @@ MODES = [
      "as its own .hdf, ready to mount in WinUAE or FS-UAE. Each file carries "
      "its own Rigid Disk Block and the file system handler the card embedded, "
      "so a PFS3 drive is readable with nothing else supplied."),
+    ("Back up a card", builder.BuildMode.BACKUP,
+     "Read a card or an image into a compressed file with a checksum."),
+    ("Restore a backup", builder.BuildMode.RESTORE,
+     "Write a backup to a card after checking its checksum."),
 ]
 
 FILESYSTEMS = ["PFS3", "PDS3", "FFS-INTL", "FFS", "SFS"]
@@ -109,6 +113,8 @@ STEPS = {
     "target": ("Target", "media-flash-symbolic"),
     "review": ("Review", "object-select-symbolic"),
     "export": ("Export", "document-save-symbolic"),
+    "backup": ("Backup", "media-floppy-symbolic"),
+    "restore": ("Restore", "document-revert-symbolic"),
 }
 
 #  What can be done, and the steps each takes, in the order their choices
@@ -180,6 +186,17 @@ TASKS = [
      "its own file, ready for WinUAE or FS-UAE.",
      "document-save-symbolic",
      ("export",)),
+    (builder.Task.BACKUP, "Back up a card",
+     "Read a card or a card image into a compressed .img.xz or .img.zst "
+     "with a checksum beside it - all of it, or only as far as its last "
+     "partition. The card is not changed.",
+     "media-floppy-symbolic",
+     ("backup",)),
+    (builder.Task.RESTORE, "Restore a backup",
+     "Write a backup made here back to a card, after its checksum is "
+     "checked and the card is known to be big enough.",
+     "document-revert-symbolic",
+     ("restore",)),
 ]
 TASK_STEPS = {task: steps for task, _t, _s, _i, steps in TASKS}
 
@@ -220,6 +237,7 @@ IMAGE_FILTERS = [
     ("Disk images", ["*.img", "*.IMG", "*.raw", "*.iso", "*.vhd", "*.bin", "*.dd"]),
     ("Compressed images", ["*.xz", "*.gz", "*.bz2", "*.zst", "*.zip", "*.7z", "*.rar"]),
 ]
+BACKUP_FILTERS = [("Compressed card images", ["*.xz", "*.zst"])]
 ROM_FILTERS = [("Kickstart ROMs", ["*.rom", "*.ROM", "*.bin", "*.a1200"])]
 HDF_FILTERS = [("Amiga hard disk images", ["*.hdf", "*.HDF", "*.hdz", "*.rdsk", "*.img"])]
 ZIP_FILTERS = [("Emu68 release", ["*.zip"])]
@@ -752,6 +770,8 @@ class ImagerWindow(Adw.ApplicationWindow):
             "target": self._page_target(),
             "review": self._page_review(),
             "export": self._page_export(),
+            "backup": self._page_backup(),
+            "restore": self._page_restore(),
         }
         for name in STEPS:
             title, icon = STEPS[name]
@@ -2117,6 +2137,16 @@ class ImagerWindow(Adw.ApplicationWindow):
             except Exception as error:           # noqa: BLE001
                 return [str(error).rstrip(".")]
         missing = [problem.rstrip(".") for problem in config.validate()]
+        if config.mode in builder.COPY_MODES:
+            #  Each problem is said on the page that settles it.
+            page = ("Backup" if config.mode is builder.BuildMode.BACKUP
+                    else "Restore")
+            missing = [f"{item[0].lower()}{item[1:]} on the {page} step"
+                       for item in missing]
+            small = self._restore_too_small(config)
+            if small:
+                missing.append(f"{small} on the Restore step")
+            return missing
         if not config.target and config.mode is not builder.BuildMode.EXPORT:
             missing.insert(0, "a card or an image file to write to, on the "
                               "Target step")
@@ -3552,6 +3582,189 @@ class ImagerWindow(Adw.ApplicationWindow):
         page.add(self.export_group)
         self.export_rows: dict[str, Adw.SwitchRow] = {}
         return page
+
+    def _page_backup(self) -> Adw.PreferencesPage:
+        """Read a card or an image into one compressed file."""
+        page = Adw.PreferencesPage()
+        group = Adw.PreferencesGroup(
+            title="What to back up",
+            description="The card is only read. The backup is a compressed "
+                        "image with a SHA-256 beside it, which is checked "
+                        "again before it is written back.")
+        self.backup_from_row = Adw.ComboRow(
+            title="Read from", model=combo(["SD card", "Card image file"]))
+        self.backup_from_row.connect(
+            "notify::selected", lambda *_a: self._copy_source_settled())
+        group.add(self.backup_from_row)
+        self.backup_device_row = Adw.ComboRow(
+            title="Card", model=combo(["No cards found"]))
+        self.backup_device_row.connect(
+            "notify::selected", lambda *_a: self._update_summary())
+        group.add(self.backup_device_row)
+        self.backup_image_row = FileRow(
+            "Card image", "A card image, compressed or not",
+            filters=IMAGE_FILTERS,
+            on_change=lambda _p: self._update_summary())
+        group.add(self.backup_image_row)
+        page.add(group)
+
+        out = Adw.PreferencesGroup(title="The backup")
+        self.backup_file_row = SaveRow(
+            "Save backup as", filters=BACKUP_FILTERS,
+            on_change=lambda _p: self._update_summary())
+        out.add(self.backup_file_row)
+        self.backup_format_row = Adw.ComboRow(
+            title="Format",
+            model=combo(["xz - smaller", "zstd - faster"]))
+        self.backup_format_row.connect(
+            "notify::selected", lambda *_a: self._update_summary())
+        out.add(self.backup_format_row)
+        self.backup_used_row = Adw.SwitchRow(
+            title="Only as far as the last partition",
+            subtitle="Leaves out the empty space after the partitions. A "
+                     "card whose layout cannot be read is copied whole.")
+        self.backup_used_row.connect(
+            "notify::active", lambda *_a: self._update_summary())
+        out.add(self.backup_used_row)
+        page.add(out)
+        self.backup_image_row.set_visible(False)
+        show_full_value(self.backup_from_row, self.backup_device_row,
+                        self.backup_format_row)
+        return page
+
+    def _page_restore(self) -> Adw.PreferencesPage:
+        """Write a backup back, checked before anything is erased."""
+        page = Adw.PreferencesPage()
+        group = Adw.PreferencesGroup(
+            title="The backup",
+            description="A .img.xz or .img.zst with its .sha256 beside it. "
+                        "The checksum is checked first, and nothing is "
+                        "written if it does not match.")
+        self.restore_file_row = FileRow(
+            "Backup", "A backup made here", filters=BACKUP_FILTERS,
+            on_change=lambda _p: self._on_backup_chosen())
+        group.add(self.restore_file_row)
+        self.restore_info_row = Adw.ActionRow(
+            title="What it holds", subtitle="No backup chosen")
+        self.restore_info_row.set_sensitive(False)
+        group.add(self.restore_info_row)
+        self.restore_skip_row = Adw.SwitchRow(
+            title="Restore without a checksum file",
+            subtitle="For a backup that has lost its .sha256. Its contents "
+                     "are then not checked before the card is erased.")
+        self.restore_skip_row.connect(
+            "notify::active", lambda *_a: self._update_summary())
+        group.add(self.restore_skip_row)
+        page.add(group)
+
+        where = Adw.PreferencesGroup(
+            title="Where to write it",
+            description="A card is erased. It must be at least as big as the "
+                        "part of the card the backup holds.")
+        self.restore_to_row = Adw.ComboRow(
+            title="Write to", model=combo(["SD card", "Image file"]))
+        self.restore_to_row.connect(
+            "notify::selected", lambda *_a: self._copy_source_settled())
+        where.add(self.restore_to_row)
+        self.restore_device_row = Adw.ComboRow(
+            title="Card", model=combo(["No cards found"]))
+        self.restore_device_row.connect(
+            "notify::selected", lambda *_a: self._update_summary())
+        where.add(self.restore_device_row)
+        self.restore_target_row = SaveRow(
+            "Image file", filters=IMAGE_FILTERS,
+            on_change=lambda _p: self._update_summary())
+        where.add(self.restore_target_row)
+        page.add(where)
+        self.restore_target_row.set_visible(False)
+        self._restore_needs: int | None = None
+        show_full_value(self.restore_to_row, self.restore_device_row)
+        return page
+
+    def _copy_source_settled(self) -> None:
+        """Show the chooser that matches card or file on the two copy pages."""
+        if not hasattr(self, "restore_target_row"):
+            return                    # still being built
+        self.backup_device_row.set_visible(
+            self.backup_from_row.get_selected() == 0)
+        self.backup_image_row.set_visible(
+            self.backup_from_row.get_selected() != 0)
+        self.restore_device_row.set_visible(
+            self.restore_to_row.get_selected() == 0)
+        self.restore_target_row.set_visible(
+            self.restore_to_row.get_selected() != 0)
+        self._update_summary()
+
+    def _on_backup_chosen(self) -> None:
+        """Say what the chosen backup holds and whether it can be checked."""
+        from ..core import backup                           # noqa: PLC0415
+        path = self.restore_file_row.path
+        self._restore_needs = None
+        if not path:
+            self.restore_info_row.set_subtitle("No backup chosen")
+        else:
+            try:
+                info = backup.inspect_backup(path)
+            except Exception as error:                      # noqa: BLE001
+                self.restore_info_row.set_subtitle(f"Could not read it: {error}")
+            else:
+                self._restore_needs = info.required
+                size = (f"{human_size(info.required)} of card"
+                        if info.required else "an unknown amount of card")
+                checked = ("checksum file found"
+                           if backup.read_sidecar(path)
+                           else "no checksum file beside it")
+                self.restore_info_row.set_subtitle(f"{size}; {checked}")
+        self._update_summary()
+
+    def _gather_copy(self, mode: builder.BuildMode,
+                     require_target: bool) -> builder.BuildConfig:
+        """The job of the Backup or Restore page."""
+        backing_up = mode is builder.BuildMode.BACKUP
+        if backing_up:
+            on_card = self.backup_from_row.get_selected() == 0
+            row, file = self.backup_device_row, self.backup_image_row
+        else:
+            on_card = self.restore_to_row.get_selected() == 0
+            row, file = self.restore_device_row, self.restore_target_row
+        card = self._card_chosen_in(row) if on_card else None
+        target = (card.path if card else "") if on_card else file.path
+        if not target and require_target:
+            raise ValueError("No SD card selected." if on_card
+                             else "No image file chosen.")
+        task = builder.Task.BACKUP if backing_up else builder.Task.RESTORE
+        return task.shape(builder.BuildConfig(
+            mode=mode, target=target, target_is_device=on_card,
+            source_image="" if backing_up else self.restore_file_row.path,
+            backup_file=self.backup_file_row.path if backing_up else "",
+            backup_format=("xz", "zst")[self.backup_format_row.get_selected()],
+            backup_used_only=backing_up and self.backup_used_row.get_active(),
+            restore_skip_checksum=(not backing_up
+                                   and self.restore_skip_row.get_active())))
+
+    def _apply_copy(self, config: builder.BuildConfig) -> None:
+        """Put a loaded backup or restore back on its pages."""
+        backing_up = config.mode is builder.BuildMode.BACKUP
+        card_row, file_row, from_row = (
+            (self.backup_device_row, self.backup_image_row,
+             self.backup_from_row) if backing_up else
+            (self.restore_device_row, self.restore_target_row,
+             self.restore_to_row))
+        from_row.set_selected(0 if config.target_is_device else 1)
+        if config.target_is_device:
+            index = next((i for i, d in enumerate(self.device_list or [])
+                          if d.path == config.target), -1)
+            card_row.set_selected(index + 1)
+        else:
+            file_row.set_path(config.target)
+        self.backup_file_row.set_path(config.backup_file)
+        self.backup_format_row.set_selected(
+            1 if config.backup_format == "zst" else 0)
+        self.backup_used_row.set_active(config.backup_used_only)
+        self.restore_file_row.set_path(
+            config.source_image if not backing_up else "")
+        self.restore_skip_row.set_active(config.restore_skip_checksum)
+        self._copy_source_settled()
 
     def _refresh_export_drives(self) -> None:
         """List what the chosen image actually holds."""
@@ -5199,6 +5412,11 @@ class ImagerWindow(Adw.ApplicationWindow):
             labels = ["No removable cards found - insert one and press refresh"]
         self.device_row.set_model(combo(labels))
         self.device_row.set_selected(0)
+        for row in (getattr(self, "backup_device_row", None),
+                    getattr(self, "restore_device_row", None)):
+            if row is not None:
+                row.set_model(combo(labels))
+                row.set_selected(0)
         if hasattr(self, "drives_device_row"):
             self.drives_device_row.set_model(combo(labels))
             self.drives_device_row.set_selected(0)
@@ -5535,6 +5753,17 @@ class ImagerWindow(Adw.ApplicationWindow):
         self._toast(said)
         self._update_summary()
 
+    def _restore_too_small(self, config: builder.BuildConfig) -> str:
+        """Say so when the chosen card cannot hold the chosen backup."""
+        card = self._card_chosen_in(self.restore_device_row) \
+            if config.mode is builder.BuildMode.RESTORE \
+            and config.target_is_device else None
+        needs = getattr(self, "_restore_needs", None)
+        if card is None or not needs or card.size >= needs:
+            return ""
+        return (f"a card of at least {human_size(needs)}: "
+                f"{card.path} is {human_size(card.size)}")
+
     def _update_summary(self) -> None:
         if not self._ready:
             return
@@ -5544,8 +5773,10 @@ class ImagerWindow(Adw.ApplicationWindow):
         #  the state of it, and an unfinished export was still offering to
         #  "Write card".
         self.write_button.set_label(
-            "Export" if self._mode() is builder.BuildMode.EXPORT
-            else "Write card")
+            {builder.BuildMode.EXPORT: "Export",
+             builder.BuildMode.BACKUP: "Back up",
+             builder.BuildMode.RESTORE: "Restore"}.get(self._mode(),
+                                                      "Write card"))
         #  Gathered once for the plan, the list of what is missing and the
         #  summary: it was gathered four times on every change.
         try:
@@ -5586,6 +5817,16 @@ class ImagerWindow(Adw.ApplicationWindow):
             self.summary.set_text(
                 f"Export {len(drives)} drive(s) - {names} - from "
                 f"{Path(config.source_image).name} \u2192 {config.export_dir}")
+            self.write_button.set_sensitive(True)
+            return
+        if config.mode in builder.COPY_MODES:
+            if config.mode is builder.BuildMode.BACKUP:
+                self.summary.set_text(
+                    f"Back up {config.target} \u2192 {config.backup_file}")
+            else:
+                self.summary.set_text(
+                    f"Write {Path(config.source_image).name} \u2192 "
+                    f"{config.target}")
             self.write_button.set_sensitive(True)
             return
         #  One line per task. This was two if-chains, and the second always
@@ -5814,6 +6055,8 @@ class ImagerWindow(Adw.ApplicationWindow):
         what is still missing, rather than only that no card is selected.
         """
         mode = self._mode()
+        if mode in builder.COPY_MODES:
+            return self._gather_copy(mode, require_target)
         if self._writing_to_device():
             card = self._selected_device()
             if card is None and require_target:
@@ -6147,6 +6390,11 @@ class ImagerWindow(Adw.ApplicationWindow):
             dialog.present(self)
             return
 
+        if config.mode is builder.BuildMode.BACKUP:
+            #  Reading destroys nothing, so there is nothing to confirm.
+            self._start(config)
+            return
+
         if config.target_is_device:
             device = next((d for d in self.device_list if d.path == config.target), None)
             body = (f"Everything on {config.target} will be destroyed.\n\n"
@@ -6169,6 +6417,10 @@ class ImagerWindow(Adw.ApplicationWindow):
 
     def _on_confirm(self, _dialog, response: str, config) -> None:
         if response == "write":
+            if config.mode is builder.BuildMode.RESTORE:
+                #  The question has been asked and answered; the helper
+                #  refuses to erase a card otherwise.
+                config = dataclasses.replace(config, restore_confirmed=True)
             self._start(config)
 
     def _on_progress_close(self, _window) -> bool:
@@ -6185,6 +6437,7 @@ class ImagerWindow(Adw.ApplicationWindow):
 
     def _start(self, config: builder.BuildConfig) -> None:
         self.cancel_flag.clear()
+        self._running = config
         self.log_buffer.set_text("")
         self.progress_bar.set_fraction(0.0)
         self.step_label.set_text("Preparing…")
@@ -6235,10 +6488,12 @@ class ImagerWindow(Adw.ApplicationWindow):
                        staging: Path) -> None:
         try:
             config = prepare.stage_user_only_inputs(config, staging, progress)
-            config = prepare.stage_pfs3(config, progress)
-            staged = prepare.stage_emu68(config, progress)
-            if staged is not None:
-                config = dataclasses.replace(config, emu68_prepared_dir=str(staged))
+            if config.mode not in builder.COPY_MODES:
+                config = prepare.stage_pfs3(config, progress)
+                staged = prepare.stage_emu68(config, progress)
+                if staged is not None:
+                    config = dataclasses.replace(
+                        config, emu68_prepared_dir=str(staged))
             #  The helper runs as root, whose cache holds none of this
             #  user's archives, so it is told where to look.
             config = dataclasses.replace(
@@ -6361,7 +6616,22 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.cancel_button.set_visible(False)
         self.progress_back_button.set_visible(True)
         self.save_log_button.set_visible(True)
-        if success:
+        running = getattr(self, "_running", None)
+        if success and running is not None \
+                and running.mode is builder.BuildMode.BACKUP:
+            self.step_label.set_text("Finished - the backup is saved")
+            self._set_fraction(1.0)
+            self._append_log(f"Done. The backup is {running.backup_file}, "
+                             f"with its checksum beside it.")
+            self._toast("Backup saved")
+        elif success and running is not None \
+                and running.mode is builder.BuildMode.RESTORE:
+            self.step_label.set_text("Finished - the backup is written")
+            self._set_fraction(1.0)
+            self._append_log(f"Done. {running.target} holds the backup. "
+                             f"Eject it before taking it out.")
+            self._toast("Backup restored")
+        elif success:
             self.step_label.set_text("Finished - the card is ready")
             self._set_fraction(1.0)
             #  Where the card goes depends on what was built.  An
@@ -6746,6 +7016,8 @@ class ImagerWindow(Adw.ApplicationWindow):
         for index, (_label, mode, _hint) in enumerate(MODES):
             if mode is config.mode:
                 self.mode_row.set_selected(index)
+        if config.mode in builder.COPY_MODES:
+            self._apply_copy(config)
         select_matching(self.variant_row, emu68.VARIANTS,
                         lambda variant: variant.key == config.variant)
         self.install_emu_row.set_active(config.install_emu68)
