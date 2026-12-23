@@ -3224,7 +3224,7 @@ CATALOGUE: list[Package] = [
                      "Classes/DataTypes", "WarpPNG.datatype"),)),
         requires=("picturedt43",),
         default=True,
-        note="WarpPNG 45.27.",
+        note="WarpPNG 45.28.",
         evidence=("Classes/DataTypes/WarpPNG.datatype",),
         os_advice=(
             OsAdvice(below='3.0',

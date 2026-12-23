@@ -5979,3 +5979,8 @@ class Fat95FollowsItsReleaseLayout(unittest.TestCase):
         self.assertIn("fat95/libs/small/68020/ptable.library", inside)
         self.assertNotIn("fat95/libs/68020/ptable.library", inside)
 
+
+
+class WarpPngNamesItsRelease(unittest.TestCase):
+    def test_the_note_names_the_current_release(self):
+        self.assertIn("45.28", packages.CATALOGUE_BY_KEY["warppng"].note)
