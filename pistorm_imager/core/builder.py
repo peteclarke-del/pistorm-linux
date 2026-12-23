@@ -2901,10 +2901,10 @@ def _igame_instances(config: "BuildConfig", progress: Progress,
                      ) -> list[tuple[str, str]]:
     """One launcher per content drive, each scanning only its own.
 
-    iGame keeps the drawers it scans in ``repos.prefs``, and its Aminet
-    archive ships none: installed cleanly it comes up with nothing to scan
-    and no way to know where anything went. The build knows which drives it
-    filled, so it says so.
+    iGame keeps the drawers it scans in ``collections.prefs``, one section
+    for each list it holds, and its Aminet archive ships none: installed
+    cleanly it comes up with nothing to scan and no way to know where
+    anything went. The build knows which drives it filled, so it says so.
 
     One list covering every drive put games and demos in the same window,
     which is not what either is for - a demo is not a game, and scrolling
@@ -2951,7 +2951,10 @@ def _igame_instances(config: "BuildConfig", progress: Progress,
         line = f"{volume}:{inside}" if inside else f"{volume}:"
         written = (_scratch("pistorm-launcher-")
                    / launcher.content_list)
-        written.write_text(line + "\n")
+        head = f"[{launcher.content_section}]\n" \
+            if launcher.content_section else ""
+        tail = "\n" if launcher.content_section else ""
+        written.write_text(head + line + "\n" + tail)
         out.append((str(written), where))
         progress.log(f"  {where.rpartition('/')[2]} will scan {line}")
     return out

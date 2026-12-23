@@ -3660,8 +3660,8 @@ to as well.
 
 ### A launcher for each drive, not one for all of them
 
-iGame keeps the drawers it scans in `repos.prefs` and its archive ships none,
-so installed cleanly it comes up with nothing to scan on a card whose drives
+iGame keeps the drawers it scans in `collections.prefs` and its archive ships
+none, so installed cleanly it comes up with nothing to scan on a card whose drives
 are full. The build knows which drives it filled, so it says so.
 
 It used to say so in **one** list covering every drive, which put four hundred
@@ -3672,7 +3672,7 @@ Each content drive gets its own installation now, the way PiMiga does it. The
 first keeps the familiar name; every drive after it gets a launcher named for
 the drive, so a card with Games and Demos arrives with **iGame** and **iDemos**
 side by side, each scanning only its own. A second installation is the whole
-program again, not just a preferences file - a `repos.prefs` on its own is a
+program again, not just a preferences file - a `collections.prefs` on its own is a
 launcher with nothing to launch it.
 
 Nothing here names a drive. `Games`, `Demos` and the rest come from the
@@ -3681,11 +3681,16 @@ partitions the user set up, so a drive called `Cracktros` arrives as
 
 ### iGame is told where the games are
 
-iGame keeps the drawers it scans in `repos.prefs`, and its Aminet archive
-ships none. Installed cleanly it came up with **nothing to scan**: "Scan
-Repositories" found nothing and the list stayed empty on a card whose drives
+iGame keeps the drawers it scans in `collections.prefs`, one `[section]` for
+each list it holds, and its Aminet archive ships none. Installed cleanly it
+came up with **nothing to scan**: "Scan Collection" found nothing and the list stayed empty on a card whose drives
 were full of games. Found by booting a written card in an emulator and
 watching iGame open its repositories requester with nothing in it.
+
+iGame 3.0.0 holds several lists, which it calls collections, and its older
+`repos.prefs` is read only to migrate an existing `gameslist.csv`. The card
+gets one collection, `Default`, named in `igame.prefs` as the one to open, so
+the first scan fills it.
 
 The build knows exactly which drives it filled, so it says so - one line per
 drive it put content on, naming the `WHDLoad` drawer inside only when that
@@ -4084,7 +4089,7 @@ options the card in front of you actually sets.
 of 3.8, published free for AmigaOS 3 by its developers on GitHub
 (`amiga-mui/muidev`) and built for the 68020 up. So the package picks the
 archive by processor (`per_cpu`), and both keep MUI in a `MUI` drawer, so the
-assigns are the same. 3.8 was not enough. iGame 2.6.1's readme says it needs
+assigns are the same. 3.8 was not enough. iGame's readme (2.6.1, and 3.0.0 still) says it needs
 "MUI 3.8 or higher", yet on an AmigaOS 3.2 card with 3.8 it stopped before
 opening its window: SnoopDos showed it load MUI and every class, read its
 settings and its repositories, then nothing. With MUI 5 on the same card it
@@ -4143,9 +4148,9 @@ So iGame is installed standalone from its current Aminet release: nothing from a
 donor at all. The archive ships one binary per processor, and since Emu68 gives
 a PiStorm a 68040, the `.040` build is installed under the name the icon
 launches. The card gets an iGame with **no games list**, and the first thing to
-do on the Amiga is *Settings > Game Repositories*, then *Actions > Scan
-Repositories*: the paths are then ones iGame resolved from the drives in front
-of it, and cannot disagree with what is there.
+do on the Amiga is *Collections > Scan collection*: the paths are then ones
+iGame resolved from the drives in front of it, and cannot disagree with what
+is there.
 
 It still needs **MUI**, which no download here supplies - its window is built
 from MUI classes (`NList`, `NListview`, `Guigfx`, `TextEditor`) that come with a

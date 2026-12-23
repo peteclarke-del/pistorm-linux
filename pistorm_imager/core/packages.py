@@ -580,6 +580,10 @@ class Package:
     #  scans, one ``Volume:drawer`` per line.  The name and the format belong
     #  to the launcher, so they are declared with it.
     content_list: str = ""
+    #  When the list is split into named sections, the name of the one the
+    #  drawers go in; it is written first, as ``[name]``, with a blank line
+    #  after.  Empty for a list that is one drawer per line and nothing else.
+    content_section: str = ""
     #  Words in a filled drive's name or folder that mean this package is
     #  about what is on it.  Nothing names a drive here: the words are what to
     #  look for in whatever drives the user set up.
@@ -1327,11 +1331,11 @@ CATALOGUE: list[Package] = [
         #  package and starts empty, which is what a program that scans your
         #  own drives should do.
         download=Download(
-            "util/misc/iGame.lha",
-            items=(("iGame-v2.6.1", "Programs/iGame"),),
+            "util/misc/igame.lha",
+            items=(("iGame-v3.0.0", "Programs/iGame"),),
             #  One binary per processor is shipped; Emu68 gives a PiStorm a
             #  68040, and the icon launches whatever is called "iGame".
-            rename=(("iGame-v2.6.1/iGame.040", "Programs/iGame", "iGame"),),
+            rename=(("iGame-v3.0.0/iGame.040", "Programs/iGame", "iGame"),),
             #  guigfx.library and render.library draw its screenshots, and
             #  on a PiStorm they stop iGame launching anything: it lists the
             #  games and does nothing when one is clicked.  iGame's own site
@@ -1347,6 +1351,7 @@ CATALOGUE: list[Package] = [
             #  not service.  The fix stands on what was observed; the reason
             #  is unestablished.  See the README.
             write=(Written("igame.prefs", "Programs/iGame",
+                         "default_collection=Default\n"
                          "no_guigfx=1\n"
                          "filter_use_enter=0\n"
                          "hide_side_panel=0\n"
@@ -1365,11 +1370,12 @@ CATALOGUE: list[Package] = [
         per_content_drive=True,
         content_words=("game",),
         wants_content=True,
-        content_list="repos.prefs",
+        content_list="collections.prefs",
+        content_section="Default",
         os_advice=(
             OsAdvice(below='2.1',
                      why='It needs Kickstart 2.04 and Workbench 2.1 or newer.',
-                     source='https://aminet.net/util/misc/iGame.readme'),
+                     source='https://aminet.net/util/misc/igame.readme'),
         ),
     ),
     Package(

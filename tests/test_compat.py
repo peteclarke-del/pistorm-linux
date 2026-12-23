@@ -667,6 +667,15 @@ class TestTheGamesListIsNotCarriedOver(unittest.TestCase):
         self.assertIn("OCS", out)
         self.assertNotIn("AGA", out)
 
+    def test_a_collections_list_is_corrected_the_same_way(self):
+        out = self.fixer("WHDLOAD/AGA").offer(
+            "Programs/iGame/collections.prefs",
+            b"[Default]\nGames:WHDLOAD/OCS/\nGames:WHDLOAD/AGA/\n\n"
+        ).decode("latin-1")
+        self.assertIn("[Default]", out)
+        self.assertIn("OCS", out)
+        self.assertNotIn("AGA", out)
+
 
 class OneBoardGetsOneMonitor(unittest.TestCase):
     """A card must not end up with two monitors driving the same board.
