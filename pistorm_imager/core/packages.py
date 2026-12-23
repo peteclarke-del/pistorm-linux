@@ -217,20 +217,27 @@ class Written:
     every interface it is given and wrong on one that carries a single
     interface: there the stack picks one of them and skips the other without
     saying so, and which one it picked is decided by the order of the drawer.
+
+    ``only_with`` names packages that must all be chosen for the file to be
+    written: the same description in another stack's own format is written
+    beside the first, each wanted by the stack it is for.
     """
 
     name: str
     destination: str
     text: str
     unless: tuple[str, ...] = ()
+    only_with: tuple[str, ...] = ()
     #  Said in the log when the file is left out, because a file that is
     #  silently not written is the thing this project keeps finding.
     because: str = ""
 
     def wanted(self, chosen: Iterable[str]) -> bool:
+        installed = set(chosen)
+        if not all(key in installed for key in self.only_with):
+            return False
         if not self.unless:
             return True
-        installed = set(chosen)
         return not all(key in installed for key in self.unless)
 
 
@@ -3791,8 +3798,11 @@ CATALOGUE: list[Package] = [
              #  The driver's own counters and link state, which work beside
              #  either interface.
              ("C/netdev-stats", "C")),
-            #  The interface file the driver's own documentation gives, with
-            #  its author's tuning left as it was written.
+            #  The interface file in the format of the stack on the card:
+            #  Roadshow's keys as the driver's documentation gives them, or
+            #  lwip-amiga's own, which names the device and takes DHCP as
+            #  the default.  lwip-amiga accepts the first form too, but only
+            #  by ignoring the keys that tune Roadshow's buffers.
             write=(Written("genet", "Devs/NetInterfaces",
                            "# Written by the PiStorm imager.\n"
                            "# The Pi's own Ethernet socket, as installed by "
@@ -3805,7 +3815,18 @@ CATALOGUE: list[Package] = [
                            "writerequests=64\n"
                            "arprequests=8\n"
                            "requiresinitdelay=no\n"
-                           "copymode=fast\n"),),
+                           "copymode=fast\n",
+                           unless=("lwip",),
+                           because="lwip-amiga reads its own format, "
+                                   "written instead"),
+                   Written("genet", "Devs/NetInterfaces",
+                           "; Written by the PiStorm imager.\n"
+                           "; The Pi's own Ethernet socket, as installed by "
+                           "the network card package.\n"
+                           "DEVICE=genet.device\n"
+                           "UNIT=0\n"
+                           "ADDRESS=DHCP\n",
+                           only_with=("lwip",))),
             source=DRIVER_STACK_SOURCE),
         #  The socket is on the Pi: a Pi 3 has a 100 Mbit port on a different
         #  controller that this driver does not drive.
