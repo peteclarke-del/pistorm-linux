@@ -1,6 +1,7 @@
 """Running installers on the first boot: finding them, and the runner."""
 from __future__ import annotations
 
+import dataclasses
 import sys
 import tempfile
 import unittest
@@ -8,7 +9,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from pistorm_imager.core import amigainfo, firstboot, packages  # noqa: E402
+from pistorm_imager.core import (amigainfo, builder, firstboot,  # noqa: E402
+                                 packages)
+from pistorm_imager.core.util import Progress                     # noqa: E402
 
 
 def _installer_icon(script: str = "", extra: tuple[str, ...] = ()) -> bytes:
@@ -101,6 +104,48 @@ class Runner(unittest.TestCase):
         self.assertTrue(firstboot.runs_installers(firstboot.FIRST_BOOT))
         self.assertFalse(firstboot.runs_installers(firstboot.LEAVE))
         self.assertEqual(firstboot.valid("nonsense"), firstboot.NOW)
+
+
+class Build(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        drawer = Path(self.tmp.name) / "Pkg"
+        drawer.mkdir()
+        (drawer / "Install_Pkg").write_text("(set x 1)\n")
+        (drawer / "Install_Pkg.info").write_bytes(_installer_icon())
+        self.credit = {(str(drawer), packages.STAGING + "/Pkg"): "mcp"}
+
+    def runner(self, **fields):
+        config = dataclasses.replace(builder.BuildConfig(), **fields)
+        return builder._first_boot_runner(config, self.credit, {}, Progress())
+
+    def test_default_runs_staged_installers_on_first_boot(self):
+        self.assertEqual(builder.BuildConfig().installers, firstboot.NOW)
+        self.assertTrue(self.runner())
+
+    def test_leave_adds_nothing(self):
+        self.assertEqual(self.runner(installers=firstboot.LEAVE), [])
+
+    def test_famios_runs_only_when_asked_for_the_first_boot(self):
+        staged = "Storage/Install/FamiOS"
+        for choice, expected in ((firstboot.NOW, False),
+                                 (firstboot.FIRST_BOOT, True)):
+            pairs = self.runner(installers=choice, famios_staged=staged)
+            text = Path(pairs[0][0]).read_text()
+            self.assertEqual("Storage/Install/FamiOS" in text, expected)
+            if expected:
+                self.assertGreater(text.index("FamiOS"), text.index("Pkg"))
+
+    def test_nothing_staged_adds_nothing(self):
+        config = builder.BuildConfig()
+        self.assertEqual(
+            builder._first_boot_runner(config, {}, {}, Progress()), [])
+
+    def test_bad_choice_is_a_problem(self):
+        config = dataclasses.replace(builder.BuildConfig(), installers="x")
+        self.assertTrue(any("when installers run" in p
+                            for p in config.validate()))
 
 
 if __name__ == "__main__":

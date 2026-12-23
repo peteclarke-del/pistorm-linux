@@ -39,8 +39,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from . import (amigafs, amigainfo, amigaos, bootaddon, bootcfg, compat,
-               content, devices, emu68, hdfcheck, imgsrc, kickstart, mbr,
-               packages, pfs3, postwrite, rdb)
+               content, devices, emu68, firstboot, hdfcheck, imgsrc,
+               kickstart, mbr, packages, pfs3, postwrite, rdb)
 from .fat32 import Fat32
 from .util import (MIB, Progress, align_up, copy_stream, human_size,
                    require_tool, run)
@@ -310,6 +310,15 @@ class BuildConfig:
     famios_licence_accepted: bool = False
     famios_startup: list[str] = dataclasses.field(default_factory=list)
     famios_build: str = ""
+    #  When installers run: ``firstboot.NOW`` installs everything the build
+    #  can reproduce while the card is made, and has the installers only the
+    #  publisher's own script can apply run on the first boot;
+    #  ``FIRST_BOOT`` has every package's own installer run then, FamiOS's
+    #  included; ``LEAVE`` stages them in Storage/Install for the owner.
+    installers: str = firstboot.DEFAULT
+    #  Set by the build when FamiOS's installer was staged rather than run:
+    #  its drawer on the card.
+    famios_staged: str = ""
     #  The BoingBag archives to apply on top, and which of the packs in them
     #  to use.  Empty means every pack the archives hold that is on by default.
     boingbag_archives: list[str] = dataclasses.field(default_factory=list)
@@ -1164,6 +1173,9 @@ class BuildConfig:
         if self.os_cd and installs and self.wants_famios() \
                 and not self.famios_licence_accepted:
             problems.append("FamiOS needs its licence accepted.")
+        if self.installers not in firstboot.CHOICES:
+            problems.append(f"Unknown choice for when installers run: "
+                            f"{self.installers}.")
         for archive in self.boingbag_archives:
             if not Path(archive).is_file():
                 problems.append(f"BoingBag archive not found: {archive}")
@@ -2297,7 +2309,11 @@ def _manifest_text(config: "BuildConfig", pairs: list[tuple[str, str]],
         out.append("")
         out.append(f"; {label}")
         out += landed
-    if config.famios_build:
+    if config.famios_build and config.famios_staged:
+        out.append("")
+        out.append(f"; {config.famios_build}: its installer is in")
+        out.append(f"; {config.famios_staged}, not yet run.")
+    elif config.famios_build:
         out.append("")
         out.append(f"; {config.famios_build}, installed the way its own")
         out.append("; Installer does. Remove FamiOS takes it off again.")
@@ -2630,10 +2646,39 @@ def _software(config: "BuildConfig", progress: Progress) -> _Software:
                      + ", ".join(sorted({packages.CATALOGUE_BY_KEY[
                          credit[pair]].label for pair, drive in away.items()
                          if drive == home})))
+    resolved = resolved + _first_boot_runner(config, credit, away, progress)
     software = _Software(resolved, credit, away, moves)
     if held is not None:
         held["software"] = software
     return software
+
+
+def _first_boot_runner(config: "BuildConfig",
+                       credit: dict[tuple[str, str], str],
+                       away: dict[tuple[str, str], str],
+                       progress: Progress) -> list[tuple[str, str]]:
+    """The WBStartup project that runs the staged installers, if wanted.
+
+    Only installers on the boot drive are run: one kept on another drive
+    is left for its owner. FamiOS goes last, on top of what the rest set up.
+    """
+    if not firstboot.runs_installers(config.installers):
+        return []
+    found = packages.staged_installers(
+        {pair: key for pair, key in credit.items() if pair not in away})
+    jobs = [firstboot.Job(packages.CATALOGUE_BY_KEY[i.package].label
+                          if i.package in packages.CATALOGUE_BY_KEY
+                          else i.package, i.drawer, i.script, i.options)
+            for i in found]
+    if config.famios_staged and config.installers == firstboot.FIRST_BOOT:
+        jobs.append(firstboot.Job("FamiOS", config.famios_staged, "Install"))
+    if not jobs:
+        return []
+    jobs = firstboot.ordered(jobs, last=(config.famios_staged,))
+    pairs = firstboot.write(packages.cache_dir() / "firstboot", jobs)
+    progress.log("  First boot: " + ", ".join(job.label for job in jobs)
+                 + " will be installed by their own installers")
+    return pairs
 
 
 def _package_overlays(config: "BuildConfig", existing: list[tuple[str, str]],
@@ -4566,19 +4611,28 @@ def wait_for_emu68(staged: Path, version: int,
     return True
 
 
+FAMIOS_DRAWER = "FamiOS"
+
+
 def _install_famios(config: BuildConfig, staged: Path,
                     machine: machines.Machine,
                     accelerator: machines.Accelerator, card_cpu,
                     workdir: Path, progress: Progress) -> BuildConfig:
     """Fetch FamiOS and lay it on the staged system, as its installer would.
 
-    Its S:User-Startup blocks come back in the config, to be written with the
+    When installers are not to run now, its complete installer is staged
+    instead. Its S:User-Startup blocks come back in the config, to be written with the
     packages' lines.
     """
     from . import famios, packages                            # noqa: PLC0415
 
     progress.step("Installing FamiOS")
     installer = famios.prepare(progress, workdir / "famios")
+    if config.installers != firstboot.NOW:
+        drawer = f"{packages.STAGING}/{FAMIOS_DRAWER}"
+        famios.stage_installer(installer, staged, drawer, progress)
+        return dataclasses.replace(config, famios_build=installer.label,
+                                   famios_staged=drawer)
     cpu = machine.cpu_fitted(accelerator, card_cpu)
     #  The catalogue's AmiSSL lands in SYS:AmiSSL when the packages are laid
     #  on, with its own assign; FamiOS's libraries go in the same drawer and
