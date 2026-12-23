@@ -3973,7 +3973,56 @@ def expand(keys: Iterable[str],
 
     for key in keys:
         add(key)
+    #  A requirement that has a rival of its own among the named packages
+    #  wins: the package that needs it cannot work with the other one, and
+    #  the pair is reported by required_rivals.
+    needed = _required_by_others(out)
+    for key in list(out):
+        package = CATALOGUE_BY_KEY.get(key)
+        if package is None or package.role not in EXCLUSIVE_ROLES \
+                or key in needed:
+            continue
+        if any(CATALOGUE_BY_KEY[n].role == package.role for n in needed):
+            out.remove(key)
     return _after_what_they_follow(out)
+
+
+def _required_by_others(keys: Iterable[str]) -> set[str]:
+    """What the packages in ``keys`` require, other than themselves."""
+    needed: set[str] = set()
+
+    def walk(key: str) -> None:
+        package = CATALOGUE_BY_KEY.get(key)
+        for need in package.requires if package else ():
+            if need not in needed:
+                needed.add(need)
+                walk(need)
+
+    for key in keys:
+        walk(key)
+    return {n for n in needed if n in CATALOGUE_BY_KEY}
+
+
+def required_rivals(keys: Iterable[str]) -> list[str]:
+    """Where a package needs one of two exclusive alternatives and the other
+    one is chosen, one sentence for each pair."""
+    keys = list(keys)
+    named = [k for k in keys if k in CATALOGUE_BY_KEY]
+    needed = _required_by_others(named)
+    out: list[str] = []
+    for need in sorted(needed):
+        role = CATALOGUE_BY_KEY[need].role
+        if role not in EXCLUSIVE_ROLES:
+            continue
+        for key in named:
+            rival = CATALOGUE_BY_KEY[key]
+            if key != need and rival.role == role and key not in needed:
+                needer = next(CATALOGUE_BY_KEY[k].label for k in named
+                              if need in _required_by_others([k]))
+                out.append(f"{needer} needs {CATALOGUE_BY_KEY[need].label}, "
+                           f"which cannot be on a card with "
+                           f"{rival.label}: only one {role} can be.")
+    return out
 
 
 def for_own_installer(package: Package) -> Package:
@@ -4003,8 +4052,9 @@ def settle_alternatives(keys: Iterable[str]) -> list[str]:
 
 def refused_pairs(keys: Iterable[str]) -> list[str]:
     """Why ``keys`` cannot all be on one card, one sentence for each pair."""
-    chosen = expand(list(keys))
-    out: list[str] = []
+    keys = list(keys)
+    chosen = expand(keys)
+    out: list[str] = required_rivals(keys)
     for key in chosen:
         package = CATALOGUE_BY_KEY[key]
         for clash in package.clashes:

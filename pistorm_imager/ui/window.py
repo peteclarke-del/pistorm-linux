@@ -4605,6 +4605,13 @@ class ImagerWindow(Adw.ApplicationWindow):
         self._settling_packages = True
         try:
             if row is not None and row.get_active():
+                #  What it needs may be the rival of something already
+                #  ticked: refuse before anything is switched on for it.
+                clash = packages.required_rivals(self._chosen_packages())
+                if clash:
+                    row.set_active(False)
+                    self._toast(clash[0])
+                    return
                 for needed in self._expand([key]):
                     other = self.package_rows.get(needed)
                     if other is not None and needed != key:
@@ -6570,7 +6577,8 @@ class ImagerWindow(Adw.ApplicationWindow):
         #  about all over again.
         self._against_advice = set(config.against_advice or ())
         self._refresh_packages()
-        wanted = set(packages.settle_alternatives(config.package_keys))
+        wanted = set(self._expand(
+            packages.settle_alternatives(config.package_keys)))
         was = getattr(self, "_settling_packages", False)
         self._settling_packages = True
         try:

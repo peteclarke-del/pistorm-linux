@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from pistorm_imager.core import builder                              # noqa: E402
+from pistorm_imager.core import builder, packages                  # noqa: E402
 
 
 class CdRequirements(unittest.TestCase):
@@ -159,3 +159,21 @@ class UpdateNeedsTheImageToExist(unittest.TestCase):
         cfg = builder.Task.UPDATE.shape(
             builder.BuildConfig(target="/nonexistent/card.img"))
         self.assertTrue(any("does not exist" in p for p in cfg.validate()))
+
+
+class ARequiredLibraryAndItsRival(unittest.TestCase):
+    def test_a_package_needing_one_library_refuses_the_other(self):
+        for keys in (["amissl6", "yam"], ["amissl", "amissl6", "yam"],
+                     ["amissl6", "amissl", "yam"]):
+            self.assertTrue(packages.refused_pairs(keys), keys)
+            cfg = builder.BuildConfig(target="/tmp/x.img", package_keys=keys)
+            self.assertTrue(any("cannot be on a card" in p
+                                for p in cfg.validate()), keys)
+
+    def test_expand_keeps_what_is_needed(self):
+        out = packages.expand(["amissl6", "yam"])
+        self.assertIn("amissl", out)
+        self.assertNotIn("amissl6", out)
+
+    def test_two_chosen_by_hand_are_still_settled_quietly(self):
+        self.assertEqual(packages.refused_pairs(["amissl", "amissl6"]), [])

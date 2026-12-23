@@ -3235,6 +3235,7 @@ def _task_rules_checks(window) -> None:
               f"Update starts with Emu68 on after {first.name}")
     window.install_emu_row.set_active(False)
     window.target_row.set_selected(1)
+    (SCRATCH / "update.img").write_bytes(b"x")
     window.file_row.set_path(str(SCRATCH / "update.img"))
     window._update_summary()
     check("keeping the Emu68" in window.summary.get_text(),
@@ -3243,6 +3244,18 @@ def _task_rules_checks(window) -> None:
     window.adf_row.set_path("")
     check(any("floppy" in m for m in window._missing_choices()),
           "a new card still asks for Workbench disks")
+    #  A package that needs one library is refused beside its rival.
+    window._leave_task()
+    window._start_task(_b.Task.NEW_CARD)
+    rows = window.package_rows
+    if all(k in rows for k in ("amissl", "amissl6", "yam")):
+        for key in ("amissl", "amissl6", "yam"):
+            rows[key].set_active(False)
+        rows["amissl6"].set_active(True)
+        rows["yam"].set_active(True)
+        check(not rows["yam"].get_active() and not rows["amissl"].get_active(),
+              "YAM is refused beside AmiSSL 6 and pulls in nothing")
+        rows["amissl6"].set_active(False)
     window._leave_task()
 
 
