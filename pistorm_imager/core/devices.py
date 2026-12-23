@@ -192,6 +192,23 @@ def check_responds(device: Device, log=lambda text: None) -> None:
 PROBE = 4096                    # one page, aligned, at each of three spots
 
 
+def claim_for_writing(path: str, log=lambda text: None) -> Device:
+    """The checks and the unmounting that come before a card is overwritten.
+
+    Used by every path that writes a whole device, so a backup restored onto
+    a card is held to what a build is.
+    """
+    device = next((d for d in list_devices(only_removable=False)
+                   if d.path == path), None)
+    if device is None:
+        raise RuntimeError(f"{path} is not a block device we can see")
+    check_writable(device)
+    unmount_all(device, log)
+    #  Asked before the hour is spent, not discovered at the end of it.
+    check_responds(device, log)
+    return device
+
+
 def unmount_all(device: Device, log=lambda text: None) -> None:
     """Unmount every mounted partition of the device before we overwrite it."""
     for part in device.partitions:

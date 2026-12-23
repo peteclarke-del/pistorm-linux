@@ -5203,14 +5203,7 @@ def _run_build(config: BuildConfig, progress: Progress,
     ensure_pfs3_handler(config, progress)
 
     if config.target_is_device:
-        device = next((d for d in devices.list_devices(only_removable=False)
-                       if d.path == config.target), None)
-        if device is None:
-            raise RuntimeError(f"{config.target} is not a block device we can see")
-        devices.check_writable(device)
-        devices.unmount_all(device, progress.log)
-        #  Asked before the hour is spent, not discovered at the end of it.
-        devices.check_responds(device, progress.log)
+        devices.claim_for_writing(config.target, progress.log)
 
     target_size = _target_size(config)
     progress.log(f"Target {config.target} - {human_size(target_size)}")
