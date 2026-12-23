@@ -564,7 +564,8 @@ class NiceToHaves(unittest.TestCase):
                                     {"amplifier", "hippoplayer",
                                      "digibooster", "ahi", "amigaamp",
                                      "riva", "frogger", "warpjpeg",
-                                     "warppng", "akgif"}),
+                                     "warppng", "akgif", "lumipng",
+                                     "lumiavif"}),
                                    (packages.Category.EXTRAS,
                                     {"dockit", "visage", "snoopdos",
                                      "kingcon", "sysinfo", "virusz",
@@ -2280,7 +2281,7 @@ class ChoicesThatBuildAndMislead(unittest.TestCase):
             if package.role:
                 by_role.setdefault(package.role, []).append(package)
         for role, rivals in sorted(by_role.items()):
-            if len(rivals) > 1:
+            if len(rivals) > 1 and role not in pk.EXCLUSIVE_ROLES:
                 return role, rivals
         self.skipTest("no two packages share a role")
         raise AssertionError                        # unreachable

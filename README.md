@@ -2366,6 +2366,17 @@ carries an IDE drive on a driver such as `lide.device` 40.12 or newer, and it
 refuses any unit that is not a plain ATA disk, so it cannot be pointed at an
 optical drive by mistake.
 
+The **Lumi** datatypes (Aminet `util/dtype/Lumi*.lha`, Matthias Muench) are one
+picture format each, laid out alike: a class per processor in
+`Classes/DataTypes`, `DataTypes-68030` and so on, and a descriptor in
+`Devs/DataTypes`. The card gets the class built for its processor and the 68020
+one otherwise, and the descriptor with its icon. They are freeware whose
+unmodified archives may be redistributed, need a 68020 and `picture.datatype`
+V43 (which the catalogue's own entry supplies below AmigaOS 3.5), and no FPU.
+LumiPNG 47.2 and LumiAVIF 47.1 are offered, both off by default. LumiPNG and
+WarpPNG are two classes answering for one format, so they share a role and
+only one can be chosen; WarpPNG stays the default.
+
 Removing one package is not the fix, though, because the same thing arrives
 quietly in other archives: iGame ships `iGame.OS4` and `iGame.MOS` beside the
 68k builds. So the compatibility pass refuses **any** file whose first four

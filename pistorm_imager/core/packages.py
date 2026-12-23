@@ -116,9 +116,12 @@ ROLE_USB_STACK = "USB stack"
 #  The job of AmiSSL: the TLS library programs open through the AmiSSL:
 #  assign. The two major lines share one drawer and one assign.
 ROLE_TLS_LIBRARY = "TLS library"
+#  The job of the PNG datatype: the class that answers for PNG files. Two
+#  descriptors for one format are a coin toss at every file, so one is kept.
+ROLE_PNG_DATATYPE = "PNG datatype"
 #  Roles where only one package may be chosen at a time, as opposed to the
 #  usual two that merely fight over the same part of the system.
-EXCLUSIVE_ROLES = (ROLE_USB_STACK, ROLE_TLS_LIBRARY)
+EXCLUSIVE_ROLES = (ROLE_USB_STACK, ROLE_TLS_LIBRARY, ROLE_PNG_DATATYPE)
 #  Neptune and Harald are published as one archive per processor. The same
 #  archives are placed file by file, or staged whole for their own installers.
 NEPTUNE_ARCHIVES = tuple(
@@ -967,6 +970,54 @@ BOOT_PARTITION_MOUNTLIST = (
     "DosType        = 0x46415401\n"
     "Activate       = 1\n"
 )
+
+
+#  Matthias Muench's Lumi picture datatypes: one Aminet archive each, all laid
+#  out alike. The base class is the 68020 build and DataTypes-680x0 carry the
+#  others, with the descriptor in Devs/DataTypes. Freeware, and the archives may
+#  be redistributed unmodified. Each wants picture.datatype V43 and a 68020, and
+#  none an FPU. ``(name, what it reads, version, note)``.
+LUMI_FORMATS: tuple[tuple[str, str, str, str], ...] = (
+    ("PNG", "PNG pictures, alpha channel included", "47.2",
+     "It answers for PNG, as WarpPNG does, so the two are alternatives."),
+    ("AVIF", "AVIF pictures, the AV1 still image format of the web", "47.1",
+     "It needs picture.datatype 47.9 or newer for transparency."),
+)
+
+
+def _lumi(name: str, reads: str, version: str, note: str,
+          requires: tuple[str, ...]) -> Package:
+    """The catalogue entry for one Lumi picture datatype."""
+    low = name.lower()
+    drawer = f"Lumi{name}"
+    return Package(
+        f"lumi{low}", f"{name} pictures (Lumi{name} datatype)",
+        f"{reads[0].upper()}{reads[1:]} through datatypes, so MultiView, "
+        "Workbench backdrops and every program that loads pictures that way "
+        "can open them.",
+        category=Category.MEDIA,
+        download=Download(
+            f"util/dtype/{drawer}.lha",
+            ((f"{drawer}/Devs/DataTypes/{drawer}", "Devs/DataTypes"),
+             (f"{drawer}/Devs/DataTypes/{drawer}.info", "Devs/DataTypes")),
+            cpu_items=tuple(
+                (cpu.value,
+                 f"{drawer}/Classes/DataTypes" + (
+                     "" if cpu is Cpu.M68020 else f"-{cpu.value}")
+                 + f"/lumi{low}.datatype", "Classes/DataTypes")
+                for cpu in (Cpu.M68020, Cpu.M68030, Cpu.M68040,
+                            Cpu.M68060))),
+        requires=requires,
+        needs_cpu=Cpu.M68020,
+        note=f"{drawer} {version}, built for the card's processor. {note}",
+        evidence=(f"Classes/DataTypes/lumi{low}.datatype",),
+        role=ROLE_PNG_DATATYPE if name == "PNG" else "",
+        os_advice=(
+            OsAdvice(below='3.0',
+                     why='It needs AmigaOS 3.0 or newer.',
+                     source=f'https://aminet.net/util/dtype/{drawer}.readme'),
+        ),
+    )
 
 
 CATALOGUE: list[Package] = [
@@ -3337,6 +3388,7 @@ CATALOGUE: list[Package] = [
                      "Classes/DataTypes", "WarpPNG.datatype"),)),
         requires=("picturedt43",),
         default=True,
+        role=ROLE_PNG_DATATYPE,
         note="WarpPNG 45.28.",
         evidence=("Classes/DataTypes/WarpPNG.datatype",),
         os_advice=(
@@ -3369,6 +3421,7 @@ CATALOGUE: list[Package] = [
                      source='https://aminet.net/util/dtype/akGIF-dt.readme'),
         ),
     ),
+    *[_lumi(*spec, requires=("picturedt43",)) for spec in LUMI_FORMATS],
     Package(
         "whdload_kickstarts", "Kickstart relocation tables for WHDLoad",
         "The .RTB files WHDLoad needs beside each Kickstart image before a "
