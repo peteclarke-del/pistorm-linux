@@ -1702,6 +1702,25 @@ def on_activate(app: ImagerApplication) -> None:
         check(not window.concerns_group.get_visible()
               or window.gather().concerns(),
               "and the Review page lets them go when they are settled")
+        #  The plan of what will be written is on Review, worked out when it
+        #  is opened, and writes and fetches nothing to do it.
+        def refused(*_a, **_k):
+            raise AssertionError("the plan touched a card or the network")
+        window.written_expander.set_expanded(False)
+        window._update_summary()
+        with _mock.patch.object(builder, "run_build", refused), \
+                _mock.patch.object(builder, "_open_target", refused), \
+                _mock.patch.object(packages_mod, "download_archive", refused), \
+                _mock.patch.object(emu68, "fetch_releases", refused):
+            window.written_expander.set_expanded(True)
+            shown = window.written_label.get_text()
+            window._update_summary()
+            window.written_expander.set_expanded(False)
+        check("Partitions" in shown and "Boot partition" in shown,
+              f"Review shows what will be written ({shown[:60]!r})")
+        check(window.written_label.get_text() == shown
+              or "Partitions" in window.written_label.get_text(),
+              "and keeps it up to date while it is open")
         window.drives_device_row.set_selected(0)
         window._start_task(was_task or builder.Task.NEW_CARD)
 

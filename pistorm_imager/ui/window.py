@@ -27,6 +27,7 @@ from ..core import (amigacd, amigaos, boingbag, bootaddon, bootcfg,  # noqa: E40
                     emu68, famios, firstboot, hdfcheck, jobs, jobshare, kickstart,
                     machines, packages,
                     netconf, pimiga, prepare, presets, suggest)
+from ..core import plan as write_plan  # noqa: E402
 from ..core.util import (GIB, Progress, describe_size,  # noqa: E402
                          exact_size_text, human_size,  # noqa: E402
                          parse_size)
@@ -1321,7 +1322,56 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.concerns_group.set_visible(False)
         page.add(self.concerns_group)
         page.add(self.group_plan)
+        page.add(self._written_group())
         return page
+
+    def _written_group(self) -> Adw.PreferencesGroup:
+        """The plan of what a build would write, shown when it is asked for.
+
+        Worked out on opening, not on every change: it reads the images
+        chosen, which is more than the rest of the page does.
+        """
+        group = Adw.PreferencesGroup(
+            title="What will be written",
+            description="The partitions, the boot files, the software and "
+                        "where each file lands. Nothing is written or "
+                        "downloaded to show this.")
+        self.written_label = Gtk.Label(
+            xalign=0.0, yalign=0.0, wrap=True, selectable=True,
+            margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
+        self.written_label.add_css_class("monospace")
+        self.written_label.set_focusable(False)
+        scroller = Gtk.ScrolledWindow(
+            min_content_height=200, max_content_height=480,
+            propagate_natural_height=True,
+            hscrollbar_policy=Gtk.PolicyType.AUTOMATIC)
+        scroller.set_child(self.written_label)
+        self.written_expander = Gtk.Expander(label="Show the plan",
+                                             margin_top=6, margin_bottom=6,
+                                             margin_start=12, margin_end=12)
+        self.written_expander.set_child(scroller)
+        self.written_expander.connect(
+            "notify::expanded", lambda *_a: self._show_written_plan())
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.add_css_class("card")
+        box.append(self.written_expander)
+        group.add(box)
+        self._written_config = None
+        return group
+
+    def _show_written_plan(self) -> None:
+        """Fill the plan in, when it is open and there is a setup to describe."""
+        if not self.written_expander.get_expanded():
+            return
+        config = self._written_config
+        if config is None:
+            self.written_label.set_text("Nothing has been chosen yet.")
+            return
+        try:
+            self.written_label.set_text(write_plan.build_plan(config).text())
+        except Exception as error:  # noqa: BLE001 - a half-made setup
+            self.written_label.set_text(f"The plan cannot be worked out "
+                                        f"yet: {error}")
 
     def _imported_drives(self) -> list[str]:
         """Every hard disk image whose files land on the bootable drive.
@@ -5390,6 +5440,8 @@ class ImagerWindow(Adw.ApplicationWindow):
             self.write_button.set_sensitive(False)
             return
         self._describe_plan(config=config)
+        self._written_config = config
+        self._show_written_plan()
         missing = self._missing_choices(config)
         if hasattr(self, "concerns_group"):
             self.concerns_group.set_visible(False)

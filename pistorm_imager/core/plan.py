@@ -137,6 +137,8 @@ def render(plan: Plan) -> str:
 def _target_size(config: builder.BuildConfig) -> int | None:
     """The size of the target, or None where it cannot be had without
     opening something that is not there."""
+    if not config.target:
+        return None
     try:
         return builder._target_size(config)
     except OSError:
