@@ -4007,35 +4007,21 @@ def _install_content(config: BuildConfig, handle, amiga: mbr.MbrPartition,
         progress.log(fixer.summary())
 
 
-def _write_partition_table(handle, config: BuildConfig, total_size: int,
-                           progress: Progress
-                           ) -> tuple[mbr.MbrPartition, mbr.MbrPartition | None]:
-    """The MBR, and where the two partitions sit in it.
+def partition_layout(config: BuildConfig, total_size: int
+                     ) -> tuple[mbr.MbrPartition | None,
+                                mbr.MbrPartition | None]:
+    """Where the boot partition and the Amiga partition sit on a card.
 
-    The Amiga partition is *absent*, not empty, when the card is boot-only.
-    Writing a 0x76 entry over the rest of the card and leaving it unformatted
-    would be worse than useless: the space is claimed, AmigaDOS offers to
-    initialise a drive nobody asked for, and another machine cannot have it
-    either. With no entry the space is simply free, and the card is what it
-    says it is - Emu68 and a Kickstart, with the storage left to whatever the
-    Amiga already has.
+    The boot partition is absent on a card for an Amiga controller, which
+    reads a Rigid Disk Block at block 0 and has no use for an MBR. The Amiga
+    partition is absent when the card is boot-only: claiming the rest of the
+    card and leaving it unformatted would be worse than useless, because the
+    space is spoken for and AmigaDOS offers to initialise a drive nobody
+    asked for.
     """
     total_sectors = total_size // SECTOR
     if config.amiga_only:
-        #  No MBR at all.  An Amiga IDE controller reads a Rigid Disk Block at
-        #  block 0; a DOS partition table there is not something it looks for,
-        #  and the RDB has to start where it expects it.  So the whole device
-        #  is the Amiga partition and nothing precedes it.
-        progress.step("Laying the card out for an Amiga controller")
-        progress.log("No MBR: the Rigid Disk Block starts at block 0, which is "
-                     "where an Amiga IDE or SCSI controller looks for it.")
-        progress.log(f"Amiga drives: {human_size(total_size)}, the whole card")
-        #  Wipe anything at the head that a controller might read instead.
-        handle.seek(0)
-        handle.write(b"\0" * (DEFAULT_BOOT_START * SECTOR))
         return None, mbr.MbrPartition(0, 0x00, mbr.TYPE_AMIGA, 0, total_sectors)
-
-    progress.step("Creating the partition table")
     boot_start = DEFAULT_BOOT_START
     boot_sectors = align_up(config.boot_size, MIB) // SECTOR
     amiga_start = align_up(boot_start + boot_sectors, MIB // SECTOR)
@@ -4043,22 +4029,44 @@ def _write_partition_table(handle, config: BuildConfig, total_size: int,
         raise RuntimeError("the boot partition does not leave room for an Amiga partition")
     if boot_start + boot_sectors > total_sectors:
         raise RuntimeError("the boot partition does not fit on this card")
-
     boot = mbr.MbrPartition(0, 0x80, mbr.TYPE_FAT32_LBA, boot_start, boot_sectors)
     amiga = None if config.boot_only else mbr.MbrPartition(
         1, 0x00, mbr.TYPE_AMIGA, amiga_start, total_sectors - amiga_start)
+    return boot, amiga
+
+
+def _write_partition_table(handle, config: BuildConfig, total_size: int,
+                           progress: Progress
+                           ) -> tuple[mbr.MbrPartition, mbr.MbrPartition | None]:
+    """The MBR, and where the two partitions sit in it."""
+    boot, amiga = partition_layout(config, total_size)
+    if config.amiga_only:
+        #  No MBR at all: the whole device is the Amiga partition and nothing
+        #  precedes it.
+        progress.step("Laying the card out for an Amiga controller")
+        progress.log("No MBR: the Rigid Disk Block starts at block 0, which is "
+                     "where an Amiga IDE or SCSI controller looks for it.")
+        progress.log(f"Amiga drives: {human_size(total_size)}, the whole card")
+        #  Wipe anything at the head that a controller might read instead.
+        handle.seek(0)
+        handle.write(b"\0" * (DEFAULT_BOOT_START * SECTOR))
+        return None, amiga
+
+    progress.step("Creating the partition table")
     #  Wipe any stale table and filesystem signatures at the head of the card.
     handle.seek(0)
     handle.write(b"\0" * (DEFAULT_BOOT_START * SECTOR))
     mbr.write_table(handle, [p for p in (boot, amiga) if p is not None],
                     disk_id=0x50495354)  # 'PIST'
-    progress.log(f"1: FAT32 boot  {human_size(boot.size_bytes)} at sector {boot_start}")
+    progress.log(f"1: FAT32 boot  {human_size(boot.size_bytes)} at sector "
+                 f"{boot.start_lba}")
     if amiga is None:
-        free = (total_sectors - boot_start - boot_sectors) * SECTOR
+        free = (total_size // SECTOR - boot.end_lba) * SECTOR
         progress.log(f"   no Amiga partition: {human_size(free)} left "
                      f"unclaimed for another storage device")
     else:
-        progress.log(f"2: Amiga 0x76  {human_size(amiga.size_bytes)} at sector {amiga_start}")
+        progress.log(f"2: Amiga 0x76  {human_size(amiga.size_bytes)} at sector "
+                     f"{amiga.start_lba}")
     return boot, amiga
 
 
