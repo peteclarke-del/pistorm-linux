@@ -2251,8 +2251,8 @@ unticks what depends on it, and anything that was only there to support them.
 A `role` names a job a package does. For the USB stack, the PNG datatype and
 the TCP/IP stack only one can be on a card, because each installs its own copy
 of the same library or commands: choosing a second replaces the first on the
-Software page, and a job or command line that names two keeps the first and
-says so. A `Clash` marked `refused` is a pair that cannot be installed
+Software page, and a job or command line that names two is refused by the
+check before a build. A `Clash` marked `refused` is a pair that cannot be installed
 together, such as MMULib and WHDLoad, and the pair is refused on the page and
 by the check before a build, whether it was ticked or arrived from a job.
 Any other clash, and two packages that share a job without being exclusive, is

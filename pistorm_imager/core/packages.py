@@ -4176,6 +4176,15 @@ def refused_pairs(keys: Iterable[str]) -> list[str]:
     keys = list(keys)
     chosen = expand(keys)
     out: list[str] = required_rivals(keys)
+    taken: dict[str, Package] = {}
+    for key in keys:
+        named = CATALOGUE_BY_KEY.get(key)
+        if named is None or named.role not in EXCLUSIVE_ROLES:
+            continue
+        first = taken.setdefault(named.role, named)
+        if first.key != key:
+            out.append(f"{first.label} cannot be on a card with "
+                       f"{named.label}: only one {named.role} can be.")
     for key in chosen:
         package = CATALOGUE_BY_KEY[key]
         for clash in package.clashes:

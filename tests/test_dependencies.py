@@ -328,6 +328,8 @@ class EveryPairIsHeldToItsRules(unittest.TestCase):
                         [keys[0]])
                     said = " ".join(config(keys).concerns())
                     self.assertIn("cannot share a card", said)
+                    self.assertTrue(packages.refused_pairs(keys))
+                    self.assertTrue(config(keys).validate())
 
     def test_an_advised_clash_is_always_said(self):
         for package in CATALOGUE:
