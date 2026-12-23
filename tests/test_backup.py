@@ -1,8 +1,12 @@
 """Backing a card up and writing it back, on image files."""
 import dataclasses
+import contextlib
 import hashlib
+import io
+import json
 import lzma
 import shutil
+import signal
 import sys
 import tempfile
 import unittest
@@ -13,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from pistorm_imager.core import (backup, builder, devices, imgsrc,   # noqa: E402
                                  jobs, jobshare, mbr, plan, rdb)
+from pistorm_imager import cli                                     # noqa: E402
 from pistorm_imager.core.util import Cancelled, Progress           # noqa: E402
 
 MIB = 1 << 20
@@ -447,6 +452,133 @@ class AsBuildJobs(WorkingInAFolder):
             made, target="/dev/sdz", target_is_device=True)).text()
         self.assertIn("Everything on /dev/sdz is erased", text)
         self.assertIn("checksum is checked first", text)
+
+
+class OnTheCommandLine(WorkingInAFolder):
+    def run_cli(self, *argv, stdin_tty=False, typed=""):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                unittest.mock.patch.object(sys.stdin, "isatty",
+                                           return_value=stdin_tty), \
+                unittest.mock.patch("builtins.input", return_value=typed):
+            code = cli.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def backup_args(self, *more):
+        return ["backup", str(self.card), "-o", str(self.folder / "c"),
+                "--format", FORMATS[0], *more]
+
+    def test_backup_makes_the_file_and_the_checksum(self):
+        code, _out, _err = self.run_cli(*self.backup_args("--used-only"))
+        self.assertEqual(code, 0)
+        made = self.folder / ("c.img." + FORMATS[0])
+        self.assertEqual(len(contents(made)), EXTENT)
+        self.assertTrue(backup.sidecar(made).is_file())
+
+    def test_progress_is_reported_as_json_lines(self):
+        code, out, _err = self.run_cli(*self.backup_args("--progress-json"))
+        self.assertEqual(code, 0)
+        events = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual(events[-1], {"type": "done", "value": True})
+        self.assertTrue(any(e["type"] == "fraction" for e in events))
+
+    def test_a_failure_is_reported_as_json_too(self):
+        code, out, _err = self.run_cli(
+            "restore", str(self.folder / "none.img.xz"), str(self.folder / "t"),
+            "--progress-json", "--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("not found", out)
+
+    def test_restore_writes_an_image_file_without_asking(self):
+        self.run_cli(*self.backup_args())
+        made = self.folder / ("c.img." + FORMATS[0])
+        target = self.folder / "back.img"
+        code, _out, _err = self.run_cli("restore", str(made), str(target))
+        self.assertEqual(code, 0)
+        self.assertEqual(target.read_bytes(), self.card.read_bytes())
+
+    def test_restore_reports_a_damaged_backup_and_writes_nothing(self):
+        self.run_cli(*self.backup_args())
+        made = self.folder / ("c.img." + FORMATS[0])
+        made.write_bytes(made.read_bytes()[:-3] + b"xyz")
+        target = self.folder / "back.img"
+        code, _out, err = self.run_cli("restore", str(made), str(target))
+        self.assertEqual(code, 1)
+        self.assertIn("does not match its checksum", err)
+        self.assertFalse(target.exists())
+
+    def test_restore_to_a_device_asks_first(self):
+        self.run_cli(*self.backup_args())
+        made = self.folder / ("c.img." + FORMATS[0])
+        stand_in = self.folder / "sdz"
+        stand_in.write_bytes(bytes(CARD))
+        argv = ["restore", str(made), str(stand_in)]
+        with unittest.mock.patch.object(devices, "is_block_device",
+                                        return_value=True), \
+                unittest.mock.patch.object(devices, "claim_for_writing") as claim:
+            code, _o, err = self.run_cli(*argv)            # no terminal
+            self.assertEqual((code, claim.called), (1, False))
+            self.assertIn("--yes", err)
+            code, *_ = self.run_cli(*argv, stdin_tty=True, typed="no")
+            self.assertEqual((code, claim.called), (1, False))
+            self.assertEqual(stand_in.read_bytes(), bytes(CARD))
+            code, *_ = self.run_cli(*argv, stdin_tty=True, typed=str(stand_in))
+            self.assertEqual((code, claim.called), (0, True))
+        self.assertEqual(stand_in.read_bytes(), self.card.read_bytes())
+
+    def test_yes_skips_the_question(self):
+        self.run_cli(*self.backup_args())
+        made = self.folder / ("c.img." + FORMATS[0])
+        stand_in = self.folder / "sdz"
+        stand_in.write_bytes(bytes(CARD))
+        with unittest.mock.patch.object(devices, "is_block_device",
+                                        return_value=True), \
+                unittest.mock.patch.object(devices, "claim_for_writing"):
+            code, *_ = self.run_cli("restore", str(made), str(stand_in),
+                                    "--yes")
+        self.assertEqual(code, 0)
+
+    def test_a_target_too_small_is_refused_on_the_command_line(self):
+        self.run_cli(*self.backup_args("--used-only"))
+        made = self.folder / ("c.img." + FORMATS[0])
+        small = self.folder / "small.img"
+        small.write_bytes(bytes(MIB))
+        code, _out, err = self.run_cli("restore", str(made), str(small))
+        self.assertEqual(code, 1)
+        self.assertIn("smaller than", err)
+        self.assertEqual(small.stat().st_size, MIB)
+
+    def test_a_missing_checksum_file_needs_to_be_waived_by_name(self):
+        self.run_cli(*self.backup_args())
+        made = self.folder / ("c.img." + FORMATS[0])
+        backup.sidecar(made).unlink()
+        target = self.folder / "back.img"
+        code, _out, err = self.run_cli("restore", str(made), str(target))
+        self.assertEqual(code, 1)
+        self.assertIn("no checksum file", err)
+        code, *_ = self.run_cli("restore", str(made), str(target),
+                                "--skip-checksum")
+        self.assertEqual(code, 0)
+
+    def test_dry_runs_write_nothing(self):
+        code, out, _err = self.run_cli(*self.backup_args("--dry-run"))
+        self.assertEqual(code, 0)
+        self.assertIn("is read", out)
+        self.assertEqual(self.folder_files(), ["card.img"])
+
+    def test_terminate_cancels_a_backup_and_tidies_up(self):
+        before = signal.getsignal(signal.SIGTERM)
+        self.addCleanup(signal.signal, signal.SIGTERM, before)
+
+        def terminate_when_writing(*_args, **_kw):
+            signal.raise_signal(signal.SIGTERM)
+
+        with unittest.mock.patch.object(backup._Compressor, "write",
+                                        side_effect=terminate_when_writing):
+            code, _out, err = self.run_cli(*self.backup_args())
+        self.assertEqual(code, 130)
+        self.assertIn("Cancelled", err)
+        self.assertEqual(self.folder_files(), ["card.img"])
 
 
 if __name__ == "__main__":
