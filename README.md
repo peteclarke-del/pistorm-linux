@@ -599,7 +599,7 @@ it. A new card takes all seven steps:
 | **Software** | The optional software, a group at a time, with a search across all of them - and, at the foot, what some of it needs answered: whether to include the pictures and extras some software can bring, the folder of [Kickstarts for WHDLoad](#software-to-add) while WHDLoad is ticked, and [which USB socket](#which-socket-and-the-two-files-that-have-to-agree) the Amiga is given. |
 | **Emu68** | The PiStorm board, the Emu68 release and kernel, HDMI output, the Raspberry Pi's own settings, the [boot partition add-ons](#add-ons-that-go-onto-the-boot-partition), and the Emu68 switches, which end up in `cmdline.txt` or, on Emu68 1.1 and later, as [device tree overlays](#emu68-11-moved-four-settings-out-of-cmdlinetxt) in `config.txt`. |
 | **Target** | Where the result goes - a card or an image file, and for a split build where the drives go - and how big the boot partition is. |
-| **Review** | What this will build, what is still needed before Write is offered, and what is *worth checking*: choices that will build but probably do not do what was meant. |
+| **Review** | What this will build, what is still needed before Write is offered, what is *worth checking*: choices that will build but probably do not do what was meant, and [what will be written](#what-will-be-written), on request. |
 
 ![The Machine step: the Amiga, the Pi, the display, and the Kickstart](docs/images/05-amiga.png)
 
@@ -697,6 +697,7 @@ python3 -m pistorm_imager.cli identify ~/Kickstarts/*.rom
 python3 -m pistorm_imager.cli inspect /dev/mmcblk0        # partitions + RDB
 python3 -m pistorm_imager.cli check disk.hdf --fix        # compatibility repair
 python3 -m pistorm_imager.cli build --job saved-settings.json
+python3 -m pistorm_imager.cli build --job saved-settings.json --dry-run
 ```
 
 `Save settings...` in the GUI menu writes the job file that `build`
@@ -715,6 +716,33 @@ python3 -m pistorm_imager.cli job-template > blank.json
 `export-job` copies a job without its password and local paths and prints what
 the importer must supply. `job-template` prints a job with every setting at its
 default, as a starting point for a job written by hand.
+
+### What will be written
+
+`build --dry-run` prints the plan for a job and exits without writing,
+unmounting or downloading anything, and exits non-zero when the job has
+problems that would stop the build. The Review step shows the same plan under
+**What will be written**, worked out when it is opened. It lists:
+
+- the target and the task, and the partitions with their sizes and file
+  systems: the MBR entries and the Amiga drives in the Rigid Disk Block;
+- the boot partition: Emu68, the Kickstart, the WiFi file and any add-ons, the
+  `config.txt` lines this build sets and the `cmdline.txt` it writes;
+- the packages after what they need is added, with the archive each comes
+  from, why each is there, and the drive that keeps it;
+- the files the system and the packages put on each drive, and the installers
+  queued for the first boot;
+- the problems and the concerns the build itself would report.
+
+A plan is made from the job and the catalogue alone, so what only a download
+can say is listed under **Known only after downloading** instead of fetched:
+the files inside an archive that is unpacked whole or laid out by drawer, the
+overlays and `config.txt` of an Emu68 release that is not on this computer,
+and the partitions of a compressed image. A prepared Emu68 folder or a local
+Emu68 zip is read so that the overlay settings are shown for it. A package's
+version is the name of the archive it is fetched as, or the pattern for the
+newest build where the publisher is asked for it. The WiFi password is not
+printed.
 
 A WiFi network that is set while nothing on the card drives the Pi's WiFi is
 said at Review as a concern, not refused: the build goes ahead, and the network
