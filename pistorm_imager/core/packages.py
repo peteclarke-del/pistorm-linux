@@ -2571,6 +2571,27 @@ CATALOGUE: list[Package] = [
         ),
     ),
     Package(
+        "bebboget", "bebboget",
+        "Fetches a file from an https address on the Shell's command line, "
+        "with its own TLS 1.3, so it needs no SSL library. A small, quick "
+        "downloader for scripts.",
+        category=Category.NETWORK,
+        requires_role=(ROLE_TCP_IP_STACK,),
+        #  GPL 3 or later. One build per processor; its installer picks the
+        #  040 build for a 68040, which is what Emu68 provides, and installs
+        #  it as bebboget with the two helpers beside it in C:.
+        download=Download(
+            "comm/net/bebboget.lha",
+            (("bebboget/installcerts", "C"),
+             ("bebboget/bebborand", "C")),
+            rename=(("bebboget/bebboget040", "C", "bebboget"),)),
+        note="It ships no root certificates. To add them, run: bebboget "
+             "--sloppy -o RAM:cacert.pem https://curl.se/ca/cacert.pem and "
+             "then installcerts RAM:cacert.pem. Run bebborand now and then "
+             "to refresh its random seed.",
+        evidence=("C/bebboget",),
+    ),
+    Package(
         "yam", "YAM (email)",
         "An email client: POP3 and SMTP over secure connections, with "
         "folders, filters, an address book and spam filtering. The one Amiga "
