@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from pistorm_imager.core import (amigainfo, amigaos, compat, content,  # noqa: E402
-                                 machines, packages, rdb)
+                                 machines, netconf, packages, rdb)
 from pistorm_imager.core.util import Progress  # noqa: E402
 
 
@@ -782,7 +782,7 @@ class TheRaspberryPisOwnEthernetSocket(unittest.TestCase):
     def test_it_describes_itself_to_whatever_stack_is_installed(self):
         written = self.package.download.write
         self.assertEqual([item.name for item in written], ["genet"] * 3)
-        text = written[0].text
+        text = written[0].text.format_map(netconf.settings())
         #  The keys the driver's own documentation gives for Roadshow.
         self.assertIn("device=genet.device", text)
         self.assertIn("configure=dhcp", text)

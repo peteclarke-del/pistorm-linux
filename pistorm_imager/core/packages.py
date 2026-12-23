@@ -38,7 +38,7 @@ import urllib.request
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from . import ahi, amigainfo
+from . import ahi, amigainfo, netconf
 from .compat import EMU68_BOARD
 from .machines import Chipset, Cpu, Display, Machine, Pi
 from .util import HUNK_HEADER, Progress, human_size
@@ -257,6 +257,10 @@ class Written:
     unless: tuple[str, ...] = ()
     only_with: tuple[str, ...] = ()
     not_with: tuple[str, ...] = ()
+    #  A setting that has to be non-empty for the file to be written: a file
+    #  that only carries what the person entered has nothing to say until
+    #  they enter something.
+    when: str = ""
     #  Said in the log when the file is left out, because a file that is
     #  silently not written is the thing this project keeps finding.
     because: str = ""
@@ -962,6 +966,8 @@ def hardware_settings(pi: Pi | None,
     if zone:
         out[TIME_ZONE] = zone
     out[TIME_ZONE_LINE] = f"TZ={zone}\n" if zone else ""
+    #  The network is DHCP and nothing else until somebody sets it.
+    out.update(netconf.settings())
     return out
 
 
@@ -2294,13 +2300,16 @@ CATALOGUE: list[Package] = [
             #  stack because it is a description of the device: whichever
             #  stack is on the card reads the same drawer, and a card with two
             #  network cards needs a file for each of them.
+            #  Which interface carries a static address is decided here: the
+            #  wired socket when the card has one, and this one when not.
+            #  Beside the socket this file always asks for a lease.
             write=(Written("wifipi", "Devs/NetInterfaces",
                            "# Written by the PiStorm imager.\n"
                            "# The Pi's own WiFi, as installed by the"
                            " network card package.\n"
                            "device=wifipi.device\n"
                            "unit=0\n"
-                           "configure=dhcp\n"
+                           "{net_if_sana}"
                            "requiresinitdelay=no\n",
                            #  A stack that carries one interface at a time,
                            #  with a wired socket on the same card: it would
@@ -2308,11 +2317,31 @@ CATALOGUE: list[Package] = [
                            #  to read first and skip the other in silence.
                            #  The template for writing this one by hand is on
                            #  the card, in Storage/NetInterfaces.
-                           unless=("lwip", "genet"),
-                           not_with=("aminetxduo",),
+                           not_with=("aminetxduo", "genet", "lwip"),
                            because="the stack installed here carries one "
                                    "interface at a time and the wired socket "
                                    "is the faster of the two"),
+                   Written("wifipi", "Devs/NetInterfaces",
+                           "# Written by the PiStorm imager.\n"
+                           "# The Pi's own WiFi, as installed by the"
+                           " network card package.\n"
+                           "device=wifipi.device\n"
+                           "unit=0\n"
+                           "configure=dhcp\n"
+                           "requiresinitdelay=no\n",
+                           only_with=("genet",),
+                           not_with=("aminetxduo", "lwip")),
+                   #  lwip-amiga's own keys, with the socket absent: this is
+                   #  the one interface the stack carries.
+                   Written("wifipi", "Devs/NetInterfaces",
+                           "; Written by the PiStorm imager.\n"
+                           "; The Pi's own WiFi, as installed by the"
+                           " network card package.\n"
+                           "DEVICE=wifipi.device\n"
+                           "UNIT=0\n"
+                           "{net_if_lwip}",
+                           only_with=("lwip",),
+                           not_with=("genet", "aminetxduo")),
                    #  AmiNetXDuo looks a bare driver name up in Devs: and
                    #  the driver is in Devs/Networks, so the file names the
                    #  path. It brings up every interface in the drawer, the
@@ -2323,8 +2352,17 @@ CATALOGUE: list[Package] = [
                            " network card package.\n"
                            "DEVICE=DEVS:Networks/wifipi.device\n"
                            "UNIT=0\n"
+                           "{net_if_netx}",
+                           only_with=("aminetxduo",),
+                           not_with=("genet",)),
+                   Written("wifipi", "Devs/NetInterfaces",
+                           "; Written by the PiStorm imager.\n"
+                           "; The Pi's own WiFi, as installed by the"
+                           " network card package.\n"
+                           "DEVICE=DEVS:Networks/wifipi.device\n"
+                           "UNIT=0\n"
                            "CONFIGURE=DHCP\n",
-                           only_with=("aminetxduo",))),
+                           only_with=("aminetxduo", "genet"))),
             source="the Emu68-tools release"),
         #  No wait for the link at boot. Emu68's WaitUntilConnected was run
         #  here before the stack, and booted where the WiFi cannot come up -
@@ -4276,7 +4314,7 @@ CATALOGUE: list[Package] = [
                            "the network card package.\n"
                            "device=genet.device\n"
                            "unit=0\n"
-                           "configure=dhcp\n"
+                           "{net_if_sana}"
                            "debug=no\n"
                            "iprequests=512\n"
                            "writerequests=64\n"
@@ -4293,7 +4331,7 @@ CATALOGUE: list[Package] = [
                            "the network card package.\n"
                            "DEVICE=genet.device\n"
                            "UNIT=0\n"
-                           "ADDRESS=DHCP\n",
+                           "{net_if_lwip}",
                            only_with=("lwip",)),
                    #  The same keys Roadshow reads, the driver named by its
                    #  path because AmiNetXDuo looks a bare name up in Devs:
@@ -4305,7 +4343,7 @@ CATALOGUE: list[Package] = [
                            "the network card package.\n"
                            "DEVICE=DEVS:Networks/genet.device\n"
                            "UNIT=0\n"
-                           "CONFIGURE=DHCP\n"
+                           "{net_if_netx}"
                            "PRIORITY=10\n",
                            only_with=("aminetxduo",))),
             source=DRIVER_STACK_SOURCE),
@@ -4426,7 +4464,14 @@ CATALOGUE: list[Package] = [
                            "DEVS:NetInterfaces/.\n"
                            "FailAt 30\n"
                            "C:AddNetInterface DEVS:NetInterfaces/~(#?.info) "
-                           "QUIET\n"),),
+                           "QUIET\n"),
+                   #  The archive has no resolver file: with DHCP the lease
+                   #  names the servers, so one is written only where the
+                   #  person gave a server or a host name.
+                   Written("name_resolution", "Devs/Internet",
+                           "# Written by the PiStorm imager.\n"
+                           "{net_resolver_netx}",
+                           when="net_resolver_netx")),
             source="https://aminet.net/comm/net/AmiNetXDuo.readme"),
         startup=("IF EXISTS S:Network-Startup",
                  "   Execute S:Network-Startup",
@@ -5163,12 +5208,17 @@ def _written(package: Package, progress: Progress,
     the log says why.
     """
     out: list[tuple[str, str]] = []
-    values = dict(settings or {})
+    #  A card nobody set a network for is on DHCP.
+    values = {**netconf.settings(), **(settings or {})}
     for item in package.download.write:
         if not item.wanted(chosen):
             progress.log(f"  {package.label}: {item.destination}/{item.name} "
                          f"left out" + (f" - {item.because}" if item.because
                                         else ""))
+            continue
+        if item.when and not values.get(item.when):
+            progress.log(f"  {package.label}: {item.destination}/{item.name} "
+                         f"not needed - no {item.when} was set")
             continue
         text = PLACEHOLDER.sub(
             lambda found: values.get(found.group(1), found.group(0)),

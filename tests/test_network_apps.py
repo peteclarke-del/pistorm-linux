@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from pistorm_imager.core import machines, packages      # noqa: E402
+from pistorm_imager.core import machines, netconf, packages      # noqa: E402
 from pistorm_imager.core.util import Progress           # noqa: E402
 
 
@@ -234,7 +234,8 @@ class PiNetworkFilesForAStackThatNeedsThePath(unittest.TestCase):
         for key in ("genet", "wifipi"):
             for item in packages.CATALOGUE_BY_KEY[key].download.write:
                 if item.wanted(chosen):
-                    out.setdefault(key, []).append(item.text)
+                    out.setdefault(key, []).append(
+                        item.text.format_map(netconf.settings()))
         return out
 
     def test_a_driver_is_named_by_its_path(self):

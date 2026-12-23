@@ -1,11 +1,14 @@
 """The Amiga's network settings: what is accepted, and what each stack gets."""
 import sys
+import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from pistorm_imager.core import netconf                            # noqa: E402
+from pistorm_imager.core import netconf, packages                  # noqa: E402
+from pistorm_imager.core.util import Progress                      # noqa: E402
 
 STATIC = dict(mode=netconf.STATIC, address="192.168.1.50",
               netmask="255.255.255.0", gateway="192.168.1.1",
@@ -125,6 +128,85 @@ class WhatEachStackIsTold(unittest.TestCase):
         self.assertEqual(netconf.appended(b"# a\n", ""), b"# a\n")
         self.assertEqual(netconf.appended(b"# a", "x\n"),
                          b"# a\n\n# Written by the PiStorm imager.\nx\n")
+
+
+class _Cache(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cache = Path(self.tmp.name) / "cache"
+        self.cache.mkdir()
+        patch = unittest.mock.patch.object(packages, "cache_dir",
+                                           lambda: self.cache)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def written(self, key, chosen, **given):
+        """The files package ``key`` writes, by destination and name."""
+        values = netconf.settings(**given)
+        pairs = packages._written(packages.CATALOGUE_BY_KEY[key], Progress(),
+                                  chosen, values)
+        return {f"{dest}/{Path(src).name}": Path(src).read_text("latin-1")
+                for src, dest in pairs}
+
+
+class EachStacksInterfaceFiles(_Cache):
+    def test_roadshow_gets_its_keys_on_the_cable(self):
+        chosen = ["roadshow", "genet"]
+        files = self.written("genet", chosen, **STATIC)
+        text = files["Devs/NetInterfaces/genet"]
+        self.assertIn("address=192.168.1.50\nnetmask=255.255.255.0\n", text)
+        self.assertNotIn("configure=dhcp", text)
+        self.assertNotIn("GATEWAY", text.upper().replace("DEFAULT", ""))
+
+    def test_lwip_gets_its_own_keys_with_the_gateway(self):
+        files = self.written("genet", ["lwip", "genet"], **STATIC)
+        text = files["Devs/NetInterfaces/genet"]
+        self.assertIn("ADDRESS=192.168.1.50\nNETMASK=255.255.255.0\n"
+                      "GATEWAY=192.168.1.1\n", text)
+        self.assertNotIn("ADDRESS=DHCP", text)
+
+    def test_aminetxduo_gets_a_static_configuration_and_the_path(self):
+        files = self.written("genet", ["aminetxduo", "genet"], **STATIC)
+        text = files["Devs/NetInterfaces/genet"]
+        self.assertIn("CONFIGURE=STATIC\nADDRESS=192.168.1.50\n", text)
+        self.assertIn("GATEWAY=192.168.1.1\n", text)
+        self.assertIn("DEVICE=DEVS:Networks/genet.device\n", text)
+
+    def test_the_cable_takes_the_address_and_the_wifi_keeps_dhcp(self):
+        for stack, dhcp in (("roadshow", "configure=dhcp\n"),
+                            ("aminetxduo", "CONFIGURE=DHCP\n")):
+            chosen = [stack, "genet", "wifipi"]
+            with self.subTest(stack):
+                wired = self.written("genet", chosen, **STATIC)
+                wifi = self.written("wifipi", chosen, **STATIC)
+                self.assertIn("192.168.1.50",
+                              wired["Devs/NetInterfaces/genet"])
+                text = wifi["Devs/NetInterfaces/wifipi"]
+                self.assertIn(dhcp, text)
+                self.assertNotIn("192.168.1.50", text)
+
+    def test_the_wifi_takes_it_when_there_is_no_cable(self):
+        for stack, expect in (("roadshow", "address=192.168.1.50\n"),
+                              ("lwip", "ADDRESS=192.168.1.50\n"),
+                              ("aminetxduo", "ADDRESS=192.168.1.50\n")):
+            with self.subTest(stack):
+                files = self.written("wifipi", [stack, "wifipi"], **STATIC)
+                self.assertEqual(list(files), ["Devs/NetInterfaces/wifipi"])
+                self.assertIn(expect, files["Devs/NetInterfaces/wifipi"])
+
+    def test_one_interface_stack_with_both_cards_writes_only_the_cable(self):
+        files = self.written("wifipi", ["lwip", "genet", "wifipi"], **STATIC)
+        self.assertEqual(files, {})
+
+    def test_nothing_set_means_dhcp_everywhere(self):
+        for stack, dhcp in (("roadshow", "configure=dhcp"),
+                            ("lwip", "ADDRESS=DHCP"),
+                            ("aminetxduo", "CONFIGURE=DHCP")):
+            with self.subTest(stack):
+                text = self.written("genet", [stack, "genet"])[
+                    "Devs/NetInterfaces/genet"]
+                self.assertIn(dhcp, text)
 
 
 if __name__ == "__main__":
