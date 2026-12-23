@@ -18,7 +18,7 @@ if __package__ in (None, ""):  # allow "python3 cli.py", which pkexec needs
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from pistorm_imager.core import (builder, devices, emu68, hdfcheck, jobs,  # noqa: E402
-                                 jobshare, kickstart)
+                                 jobshare, kickstart, plan)
 from pistorm_imager.core.util import Cancelled, Progress, console_progress, human_size  # noqa: E402
 
 
@@ -163,8 +163,17 @@ def _give_the_cache_back(config) -> None:
             continue
 
 
+def cmd_dry_run(config) -> int:
+    """Print what the build would write; write, unmount and fetch nothing."""
+    made = plan.build_plan(config)
+    print(made.text())
+    return 0 if made.ok else 1
+
+
 def cmd_build(args) -> int:
     config = jobs.load(args.job)
+    if args.dry_run:
+        return cmd_dry_run(config)
     progress = json_progress() if args.progress_json else console_progress()
     try:
         try:
@@ -278,6 +287,10 @@ def main(argv: list[str] | None = None) -> int:
     build_parser.add_argument("--job", required=True, help="job JSON written by the GUI")
     build_parser.add_argument("--progress-json", action="store_true",
                               help="emit machine readable progress on stdout")
+    build_parser.add_argument(
+        "--dry-run", action="store_true",
+        help="print what would be written and exit; the exit status is "
+             "non-zero when the job has problems that would stop the build")
     build_parser.set_defaults(func=cmd_build)
 
     export_parser = sub.add_parser(

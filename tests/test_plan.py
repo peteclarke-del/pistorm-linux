@@ -1,5 +1,6 @@
 """The build plan: what a build would write, without writing or fetching it."""
 import contextlib
+import io
 import shutil
 import socket
 import sys
@@ -10,8 +11,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from pistorm_imager import cli  # noqa: E402
 from pistorm_imager.core import (bootcfg, builder, devices, emu68, firstboot,  # noqa: E402
-                                 mbr, packages, plan, rdb)
+                                 jobs, mbr, packages, plan, rdb)
 from pistorm_imager.core.util import MIB  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -341,6 +343,43 @@ class AnHdfAndAnImage(Scratch):
             made = plan.build_plan(config)
         self.assertEqual((made.boot_files, made.config_txt), ([], []))
         self.assertTrue(any("DH1 is formatted" in n for n in made.notes))
+
+
+class DryRunOnTheCommandLine(Scratch):
+    def run_cli(self, config):
+        job = jobs.save(config, self.dir / "job.json")
+        out, err = io.StringIO(), io.StringIO()
+        with nothing_happens(), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            code = cli.main(["build", "--job", str(job), "--dry-run"])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_it_prints_the_plan_and_exits_cleanly(self):
+        target = self.dir / "card.img"
+        code, out, _err = self.run_cli(fresh(target=str(target)))
+        self.assertEqual(code, 0)
+        self.assertIn("Partitions", out)
+        self.assertIn("1: boot", out)
+        self.assertFalse(target.exists())
+
+    def test_a_job_that_would_be_refused_exits_non_zero(self):
+        code, out, _err = self.run_cli(
+            fresh(install_amigaos=True, adf_folder="/nowhere/adf"))
+        self.assertEqual(code, 1)
+        self.assertIn("Problems, which stop the build", out)
+        self.assertIn("ADF folder not found", out)
+
+    def test_the_password_is_not_printed(self):
+        _code, out, err = self.run_cli(fresh(wifi_ssid="Home",
+                                             wifi_password="hunter2"))
+        self.assertNotIn("hunter2", out + err)
+
+    def test_a_split_build_prints_both_halves(self):
+        code, out, _err = self.run_cli(fresh(
+            drives_target=str(self.dir / "drives.img")))
+        self.assertEqual(code, 0)
+        self.assertIn("Boot card of a split build", out)
+        self.assertIn("Amiga drives of a split build", out)
 
 
 if __name__ == "__main__":
