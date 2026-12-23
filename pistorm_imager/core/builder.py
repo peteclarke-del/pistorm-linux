@@ -38,7 +38,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import (amigafs, amigainfo, amigaos, bootaddon, bootcfg, compat,
+from . import (amigacd, amigafs, amigainfo, amigaos, bootaddon, bootcfg, compat,
                content, devices, emu68, firstboot, hdfcheck, imgsrc,
                kickstart, mbr, packages, pfs3, postwrite, rdb)
 from .fat32 import Fat32
@@ -488,7 +488,8 @@ class BuildConfig:
                 kept = next(packages.CATALOGUE_BY_KEY[k].label
                             for k in packages.settle_alternatives(
                                 self.package_keys or [])
-                            if packages.CATALOGUE_BY_KEY[k].role == role)
+                            if k in packages.CATALOGUE_BY_KEY
+                            and packages.CATALOGUE_BY_KEY[k].role == role)
                 said.append(f"{', '.join(rivals)} are both a {role} and "
                             f"cannot share a card; only {kept} is installed.")
                 continue
@@ -1275,6 +1276,20 @@ class BuildConfig:
             wanted = ".".join(str(part) for part in kernel.min_release)
             problems.append(f"The {kernel.label} kernel needs Emu68 {wanted} "
                             f"or newer, and {self.release_tag} was chosen.")
+        if self.kernel_key and kernel is None:
+            problems.append(f"No experimental kernel is called "
+                            f"{self.kernel_key!r}.")
+        elif kernel is not None and self.install_emu68 \
+                and self.variant not in kernel.assets:
+            problems.append(f"The {kernel.label} kernel has no build for "
+                            f"this board ({self.variant}).")
+        problems += [f"Unknown {what}: {key}." for what, known, keys in (
+            ("software", packages.CATALOGUE_BY_KEY, self.package_keys),
+            ("boot partition add-on", bootaddon.CATALOGUE_BY_KEY,
+             self.boot_addons),
+            ("AmigaOS release", amigacd.RELEASES_BY_KEY,
+             [self.os_cd_release] if self.os_cd_release else []))
+            for key in keys or [] if key not in known]
         return problems
 
 

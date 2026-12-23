@@ -107,3 +107,33 @@ class CheckedBeforeTheCardIsTouched(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "needs Emu68 1.1"):
                 builder.run_build(cfg, builder.Progress())
         unmount.assert_not_called()
+
+
+class SavedJobsAndUnknownKeys(unittest.TestCase):
+    def test_a_job_with_a_later_field_still_loads(self):
+        from pistorm_imager.core import jobs
+        payload = jobs.to_dict(builder.BuildConfig(
+            target="/tmp/x.img", amiga_partitions=[
+                builder.AmigaPartitionSpec(name="DH0")]))
+        payload["config"]["boot_options"]["future_field"] = 1
+        payload["config"]["amiga_partitions"][0]["future_field"] = 2
+        jobs.from_dict(payload)
+
+    def test_concerns_survive_an_unknown_package(self):
+        cfg = builder.BuildConfig(
+            target="/tmp/x.img",
+            package_keys=["bogus", "neptune", "poseidon"])
+        cfg.concerns()
+
+    def test_validate_names_unknown_keys_and_a_kernel_for_the_wrong_board(self):
+        cfg = builder.BuildConfig(
+            target="/tmp/x.img", package_keys=["bogus"],
+            boot_addons=["nope"], os_cd_release="9.9")
+        text = " ".join(cfg.validate())
+        for word in ("software: bogus", "add-on: nope", "release: 9.9"):
+            self.assertIn(word, text)
+        cfg = builder.BuildConfig(target="/tmp/x.img", variant="raspi",
+                                  kernel_key="rangeops", release_tag="v1.1")
+        self.assertTrue(any("no build for" in p for p in cfg.validate()))
+        cfg = builder.BuildConfig(target="/tmp/x.img", kernel_key="zzz")
+        self.assertTrue(any("zzz" in p for p in cfg.validate()))
