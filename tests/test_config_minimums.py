@@ -6,7 +6,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from pistorm_imager.core import bootcfg, builder, packages      # noqa: E402
+from pistorm_imager.core import (bootcfg, builder, machines,        # noqa: E402
+                                 packages)
 
 
 class Quiet:
@@ -91,6 +92,15 @@ class Minimums(unittest.TestCase):
         key = with_minimum()
         setting, _ = NEEDY.config_minimums[0]
         self.assertNotIn(setting, self.written("", []))
+
+    def test_a_package_that_does_not_suit_the_processor_raises_nothing(self):
+        config = builder.BuildConfig(package_keys=["mintvid"])
+        for cpu, raised in ((machines.Cpu.M68020, False),
+                            (machines.Cpu.M68040, True)):
+            with mock.patch.object(builder.BuildConfig, "cpu",
+                                   return_value=cpu):
+                self.assertEqual("gpu_mem" in config.config_minimums(),
+                                 raised, cpu)
 
 
 if __name__ == "__main__":

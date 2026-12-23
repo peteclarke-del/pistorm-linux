@@ -8,7 +8,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from pistorm_imager.core import compat, machines, packages     # noqa: E402
+from pistorm_imager.core import (builder, compat, machines,   # noqa: E402
+                                 packages)
 from pistorm_imager.core.util import Progress                # noqa: E402
 
 QUIET = Progress()
@@ -71,6 +72,28 @@ class TheDriverAsAPackage(unittest.TestCase):
                 fixer._finish_rtg(target, QUIET)
             cards = [w for w in target.written if w[1] == compat.EMU68_CARD]
             self.assertEqual(len(cards), writes, supplied)
+
+
+class TheCardIsExpectedOnlyWhenItWasFetched(unittest.TestCase):
+    def _expects(self, resolved):
+        config = builder.BuildConfig(package_keys=["videocore15"])
+        software = unittest.mock.Mock(resolved=resolved, moves={})
+        with unittest.mock.patch.object(
+                builder.BuildConfig, "installed_package_keys",
+                return_value=["videocore15"]), \
+                unittest.mock.patch.object(
+                    builder, "_software", lambda *a: software), \
+                unittest.mock.patch.object(builder, "_homes",
+                                           lambda *a: {}):
+            fixer = builder._make_fixer(config, QUIET)
+        return fixer._card_supplied
+
+    def test_a_failed_download_leaves_the_releases_own_card_in_place(self):
+        self.assertFalse(self._expects([]))
+
+    def test_a_fetched_card_is_the_one_that_stays(self):
+        self.assertTrue(self._expects(
+            [("/cache/VideoCore.card", "Libs/Picasso96")]))
 
 
 if __name__ == "__main__":

@@ -983,10 +983,28 @@ class BuildConfig:
                         "vectors at address 0 and will crash.")
         return said
 
+    def installed_package_keys(self) -> list[str]:
+        """The chosen packages, and what they need, that reach the card.
+
+        The same test the build applies when it places them: a package that
+        does not suit the machine is skipped unless the user insisted on it.
+        """
+        chipset, display = self.package_screen()
+        overruled = set(packages.expand(list(self.against_advice or ())))
+        out = []
+        for key in packages.expand(self.package_keys or [],
+                                   self.os_release()):
+            package = packages.CATALOGUE_BY_KEY.get(key)
+            if package is not None and (key in overruled or package.suits(
+                    chipset, display, pi=self.pi(), cpu=self.cpu(),
+                    emu68_tag=self.release_tag, machine=self.machine(),
+                    emu68=self.runs_emu68())):
+                out.append(key)
+        return out
+
     def config_minimums(self) -> dict[str, int]:
         """config.txt settings the chosen packages need at least this high."""
-        return packages.config_minimums(
-            packages.expand(self.package_keys or [], self.os_release()))
+        return packages.config_minimums(self.installed_package_keys())
 
     def emu68_needs(self) -> list[tuple[str, tuple[int, ...]]]:
         """Chosen packages and boot add-ons that need a minimum Emu68."""
@@ -3483,9 +3501,15 @@ def _make_fixer(config: BuildConfig, progress: Progress) -> "compat.Compatibilit
     if any(p.rtg_only and p.essential and p.key in (config.package_keys or ())
            for p in packages.CATALOGUE):
         fixer.expect_picasso()
-    if any(p.supplies_rtg_card and p.key in (config.package_keys or ())
+    #  Only once its file is known to be going onto the card: when the
+    #  download fails the release's own driver is written instead.
+    chosen = config.installed_package_keys()
+    if any(p.supplies_rtg_card and p.key in chosen
            for p in packages.CATALOGUE):
-        fixer.expect_card()
+        placed = _software(config, progress).resolved
+        if any(Path(source).name == compat.EMU68_CARD
+               for source, _destination in placed):
+            fixer.expect_card()
     #  What each volume will be filled from, so a games list can be checked
     #  against what is actually going onto the card.
     for spec in config.amiga_partitions:
