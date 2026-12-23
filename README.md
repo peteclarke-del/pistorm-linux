@@ -320,6 +320,10 @@ It needs a 68030 or better, so it is offered on a PiStorm, where Emu68 counts as
 a 68040, and on a 68030 or 68060 accelerator, and is not shown on a stock 68000
 or 68020. 64 MB of fast RAM and an RTG screen are recommended.
 
+Under the [first-boot or leave choices](#when-installers-run) the build does not
+install it: the complete installer is staged in `Storage/Install/FamiOS`, and on
+the first boot its own `Install` script is run after every other installer.
+
 ### Neither 3.5 nor 3.9 is one tree, and the two discs differ
 
 | | 3.5 disc | 3.9 disc |
@@ -2211,15 +2215,44 @@ are Commodore ROM images, nobody publishes them, and most slaves will not start
 without the one the game expects. The package says so where it is chosen rather
 than letting a game launch and take the machine down.
 
-Whatever can be installed outright is installed, and `Storage/Install` is a last
-resort rather than the default: a tick box that produces an installer you have to
-find and run has not delivered what it promised. What still needs running on the
-Amiga is the part that *replaces* files already on the card, because the file
-system here creates files and never overwrites them - so VisualPrefs, MCP,
+Whatever can be installed outright is installed. What still needs its own
+Installer is the part that *replaces* files already on the card, because the
+file system here creates files and never overwrites them - so VisualPrefs, MCP,
 NewIcons, Scalos and Picasso96, which patch the system or restyle what is
-already there, are unpacked into `Storage/Install` and say so in the log. Where a package needs a line to take effect - PeterK's
-`icon.library` has to be soft-kicked over the one in ROM, FBlit has to be
-started - the build writes `S:User-Startup` to do it.
+already there, are unpacked into `Storage/Install`, and by default are run for
+you on the first boot ([see below](#when-installers-run)). Where a package needs
+a line to take effect - PeterK's `icon.library` has to be soft-kicked over the
+one in ROM, FBlit has to be started - the build writes `S:User-Startup` to do it.
+
+### When installers run
+
+One question on the Software step covers every installer on the card,
+FamiOS's included, and the details line of each package says which way it goes.
+
+* **Now**, the default. Everything the build can reproduce is installed while
+  the card is made, FamiOS among it. What only the publisher's own Installer
+  script can apply is staged in `Storage/Install` and run on the first boot.
+* **On the first boot.** Every package that has an installer of its own is
+  installed by it then, in the order the catalogue lists them, with FamiOS
+  last because it sits on top of the rest. FamiOS's complete installer is
+  staged unmodified in `Storage/Install/FamiOS` and run like the others.
+  Packages that are only copied, with no installer, are still copied while the
+  card is built.
+* **Leave them.** Installers are staged in `Storage/Install` and nothing runs
+  them: the choice before this one existed.
+
+The first-boot runner is a project in `WBStartup`, `FirstBoot`, whose icon runs
+it with `C:IconX`. It changes into each installer's drawer, runs Commodore's
+`Installer` on the script, and records each finished one in
+`ENVARC:FirstBoot`, so a reboot half way through does not start it again. An
+installer that is cancelled or fails is offered again on the next boot. When
+every one has finished it removes itself, its icon and its record. The
+installers found are the ones the archives say they are: an icon whose default
+tool is Installer, naming its script by its own name or by a `SCRIPT=` tool
+type, so a package added to the catalogue is picked up without being listed.
+If `Installer` is not on the system the runner says so and removes itself,
+leaving the scripts where they were. The choice is saved with the rest of the
+session and in saved jobs.
 
 ### The virus killer, and where the scanning actually happens
 
