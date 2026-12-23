@@ -1414,6 +1414,9 @@ class ImagerWindow(Adw.ApplicationWindow):
         folder still filling the card after a hard disk image was chosen to
         replace it - so whichever source is no longer primary is cleared.
         """
+        if self._ready:
+            #  A source picked by hand is the user's, not the tile's.
+            self._primary_from_tile = False
         primary = self._primary()
         if primary != "pimiga":
             self.quick_pimiga.set_path("")
