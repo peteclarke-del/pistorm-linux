@@ -3174,6 +3174,18 @@ def _task_rules_checks(window) -> None:
     check(window._primary() == "default"
           and not window.quick_primary.get_visible(),
           "Rebuild does not offer a PiMiga or image to build around")
+    window.quick_pimiga.set_path(str(SCRATCH / "pimiga-left-over"))
+    window.quick_hdf.set_path(str(SCRATCH / "left-over.hdf"))
+    from unittest import mock
+    from pistorm_imager.core import presets
+    with mock.patch.object(presets, "machine_setup",
+                           wraps=presets.machine_setup) as setup:
+        window._quick_config()
+    kw = setup.call_args.kwargs
+    check(not kw["hdf_source"] and not kw["pimiga_folder"],
+          "Rebuild ignores a PiMiga folder or image left in the rows")
+    window.quick_pimiga.set_path("")
+    window.quick_hdf.set_path("")
     window._start_task(_b.Task.NEW_CARD)
     check(window.quick_primary.get_visible(),
           "a new card still offers what to build around")
@@ -3191,9 +3203,20 @@ def _task_rules_checks(window) -> None:
         check(rows[first].get_active() is False
               and rows[second].get_active(),
               f"{second} takes {first} off")
-        window._answer_advice(leave=[second])
-        check(rows[first].get_active() and not rows[second].get_active(),
-              f"leaving {second} off puts {first} back")
+        if second in window._advice_pending:
+            window._answer_advice(leave=[second])
+            check(rows[first].get_active() and not rows[second].get_active(),
+                  f"leaving {second} off puts {first} back")
+        else:
+            check(second not in window._displaced,
+                  f"{second} needs no advice, so {first} is not held back")
+            rows[first].set_active(True)
+        rows[first].set_active(False)
+        #  Unticked by hand, the newcomer's displaced entry is dropped.
+        rows[second].set_active(True)
+        rows[second].set_active(False)
+        check(second not in window._displaced,
+              f"unticking {second} forgets what it displaced")
         rows[first].set_active(False)
     #  Emu68 is on when Update starts, whatever the task before left.
     for first in (_b.Task.REBUILD, _b.Task.AMIGA_DRIVE):

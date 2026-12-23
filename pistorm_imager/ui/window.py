@@ -1768,15 +1768,19 @@ class ImagerWindow(Adw.ApplicationWindow):
         if self._task is builder.Task.SPLIT:
             size = self._drives_target()[2]
         hdmi_choice = bootcfg.HDMI_MODES[self.hdmi_row.get_selected()]
+        #  A rebuilt drive takes nothing from a PiMiga or an image, whatever
+        #  a saved setup left in those rows.
+        rebuilding = self._task is builder.Task.REBUILD
         return self._keep_other_pages(presets.machine_setup(
             self._machine(), self._display(), base.target,
             base.target_is_device, size, detected,
-            pimiga_folder=str(self._pimiga_disks() or ""),
+            pimiga_folder="" if rebuilding
+            else str(self._pimiga_disks() or ""),
             hdmi=(hdmi_choice[1], hdmi_choice[2]),
             system_size=system, boot_size=self._boot_size(),
             trapdoor_to_chip=self.quick_trapdoor.get_active(),
             system_source=self._system_source(),
-            hdf_source=self.quick_hdf.path,
+            hdf_source="" if rebuilding else self.quick_hdf.path,
             work_partition=self.quick_work.get_active(),
             package_keys=self._chosen_packages(),
             prefer_rtg_screen=self._prefer_rtg_screen()), base)
@@ -4590,6 +4594,8 @@ class ImagerWindow(Adw.ApplicationWindow):
             self._against_advice.discard(key)
             self._forced_on.discard(key)
             self._advice_pending.discard(key)
+            #  Nothing it displaced is wanted back by a later answer.
+            self._displaced.pop(key, None)
         self._settling_packages = True
         try:
             if row is not None and row.get_active():
@@ -4638,6 +4644,9 @@ class ImagerWindow(Adw.ApplicationWindow):
                                     and self.package_rows[k].get_active()],
                                    beside=[k for k in self._chosen_packages()
                                            if k not in came])
+            #  No question to come: what it displaced stays displaced.
+            if key not in self._advice_pending:
+                self._displaced.pop(key, None)
 
     def _settle_exclusive(self, key: str, row) -> None:
         """Alternatives that cannot share a card, and pairs that are refused.
@@ -4803,13 +4812,14 @@ class ImagerWindow(Adw.ApplicationWindow):
         for key in install:
             self._displaced.pop(key, None)
         for key in leave:
+            displaced = self._displaced.pop(key, [])
             self.package_rows[key].set_active(False)
             #  An alternative that was taken off to make room for this one
             #  goes back: leaving the newcomer off must not leave neither.
             was = getattr(self, "_settling_packages", False)
             self._settling_packages = True
             try:
-                for old_key in self._displaced.pop(key, []):
+                for old_key in displaced:
                     row = self.package_rows.get(old_key)
                     if row is not None and not row.get_active():
                         row.set_active(True)
