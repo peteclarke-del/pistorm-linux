@@ -425,9 +425,8 @@ def describe(config: builder.BuildConfig, detected: Detected) -> str:
         #  The RDB is the image's, but the handler still has to be in it or
         #  nothing mounts, and the repair pass puts one there.
         if pfs3 and not config.pfs3_binary:
-            lines.append("PFS3 handler: NOT FOUND - the PFS3 partitions will "
-                         "not mount until one is supplied, or added from "
-                         "HDToolBox")
+            lines.append("PFS3 handler: none found; pfs3aio is fetched from "
+                         "Aminet when the card is built")
         elif pfs3:
             lines.append(f"PFS3 handler: found "
                          f"({Path(config.pfs3_binary).name})")
@@ -476,8 +475,8 @@ def describe(config: builder.BuildConfig, detected: Detected) -> str:
         origin = detected.pfs3_source or Path(config.pfs3_binary).name
         lines.append(f"PFS3 handler: found ({origin})")
     elif has_pfs3:
-        lines.append("PFS3 handler: NOT FOUND - the PFS3 partitions will not "
-                     "mount until one is supplied, or added from HDToolBox")
+        lines.append("PFS3 handler: none found; pfs3aio is fetched from "
+                     "Aminet when the card is built")
     return "\n".join(lines)
 
 
