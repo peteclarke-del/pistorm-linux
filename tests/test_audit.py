@@ -202,3 +202,47 @@ class ABareRaspberryPiHasOnlyHdmi(unittest.TestCase):
         self.assertTrue(any("HDMI" in p for p in cfg.validate()))
         cfg.package_display = "rtg"
         self.assertFalse(any("HDMI" in p for p in cfg.validate()))
+
+
+class Pfs3HandlerInEveryMode(unittest.TestCase):
+    def _pfs3(self, **kw):
+        return builder.BuildConfig(
+            target="/tmp/x.img", amiga_partitions=[
+                builder.AmigaPartitionSpec("DH0", None, "PFS3", True, 0)],
+            **kw)
+
+    def test_a_drive_image_with_pfs3_and_no_handler_is_refused(self):
+        cfg = self._pfs3(mode=builder.BuildMode.HDF)
+        self.assertTrue(any("PFS3" in p and "handler" in p
+                            for p in cfg.validate()))
+
+    def test_a_pfs3_extra_partition_needs_a_handler(self):
+        cfg = builder.BuildConfig(
+            target="/tmp/x.img", mode=builder.BuildMode.FRESH,
+            expand_to_fill=True, extra_partitions=[builder.AmigaPartitionSpec(
+                "DH2", None, "PFS3", False, -128)])
+        self.assertTrue(any("DH2" in p and "handler" in p
+                            for p in cfg.validate()))
+
+    def test_extra_partitions_on_an_existing_rdb_skip_pfs3_without_a_handler(self):
+        import tempfile
+        from pistorm_imager.core import mbr
+        from pistorm_imager.core.builder import MIB, SECTOR
+        size = 512 * MIB
+        cfg = builder.BuildConfig(
+            target="/tmp/x.img", mode=builder.BuildMode.IMAGE,
+            extra_partitions=[builder.AmigaPartitionSpec(
+                "DH2", None, "PFS3", False, -128)])
+        logs = []
+
+        class P:
+            def step(self, *_): pass
+            def log(self, m): logs.append(m)
+        with tempfile.TemporaryFile() as handle:
+            handle.truncate(size)
+            mbr.write_table(handle, [mbr.MbrPartition(
+                0, 0, mbr.TYPE_AMIGA, 2048, size // SECTOR - 2048)])
+            table = builder._build_rdb(cfg, size // SECTOR - 2048, P())
+            table.write(handle, 2048 * SECTOR)
+            builder._expand(handle, cfg, size * 2, P())
+        self.assertTrue(any("no PFS3 handler" in m for m in logs), logs)

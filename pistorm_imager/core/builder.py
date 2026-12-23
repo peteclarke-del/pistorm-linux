@@ -1095,6 +1095,17 @@ class BuildConfig:
             return amigacd.FAMIOS.key in (self.os_cd_options or [])
         return amigacd.FAMIOS.key in release.chosen(self.os_cd_options)
 
+    def _hdf_has_handlers(self) -> bool:
+        """True when the chosen .hdf already carries file system handlers."""
+        if self.mode is not BuildMode.HDF or not self.hdf_image \
+                or not Path(self.hdf_image).is_file():
+            return False
+        try:
+            info = inspect_hdf(self.hdf_image)
+        except Exception:  # noqa: BLE001
+            return False
+        return bool(info.table and info.table.filesystems)
+
     def validate(self) -> list[str]:
         """Return a list of problems; an empty list means the config is usable."""
         if self.drives_target and not self.shape_problems():
@@ -1167,8 +1178,12 @@ class BuildConfig:
         #  PFS3 is not in the ROM: a partition formatted with it does not
         #  mount unless the RDB carries the handler, and a boot drive without
         #  one does not boot.
-        if self.mode is BuildMode.FRESH and not self.pfs3_binary:
-            lacking = [p.name for p in self.amiga_partitions
+        if self.mode in (BuildMode.FRESH, BuildMode.HDF) \
+                and not self.pfs3_binary and not self._hdf_has_handlers():
+            wanted = list(self.amiga_partitions)
+            if self.mode is BuildMode.FRESH and self.expand_to_fill:
+                wanted += list(self.extra_partitions or [])
+            lacking = [p.name for p in wanted
                        if p.dostype.upper().startswith(("PFS", "PDS"))]
             if lacking:
                 problems.append(
@@ -4385,6 +4400,13 @@ def _expand(handle, config: BuildConfig, target_size: int, progress: Progress) -
             progress.log(f"No room left for {spec.name}; skipped.")
             continue
         name = spec.name.upper() or "DH1"
+        if spec.dostype.upper().startswith(("PFS", "PDS")) \
+                and not config.pfs3_binary \
+                and rdb.parse_dostype(spec.dostype) not in {
+                    f.dostype for f in table.filesystems}:
+            progress.log(f"{name} would use PFS3 and the drive has no PFS3 "
+                         f"handler; skipped. Point to a pfs3aio file.")
+            continue
         if name in used_names:
             replacement = next((f"DH{n}" for n in range(10)
                                 if f"DH{n}" not in used_names), None)
