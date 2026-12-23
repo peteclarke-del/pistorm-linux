@@ -24,12 +24,13 @@ from .. import APPLICATION_NAME, __version__  # noqa: E402
 from ..core import (amigacd, amigaos, boingbag, bootaddon, bootcfg,  # noqa: E402
                     builder, content, devices,
                     distributions,
-                    emu68, hdfcheck, jobs, kickstart, machines, packages,
+                    emu68, famios, hdfcheck, jobs, kickstart, machines, packages,
                     pimiga, prepare, presets, suggest)
 from ..core.util import (GIB, Progress, describe_size,  # noqa: E402
                          exact_size_text, human_size,  # noqa: E402
                          parse_size)
-from .app_updater import AppUpdateControls, AppUpdater, attach_to_about  # noqa: E402
+from .app_updater import (AppUpdateControls, AppUpdater,  # noqa: E402
+                           attach_to_about, open_uri)  # noqa: E402
 
 
 @functools.lru_cache(maxsize=8)
@@ -235,7 +236,7 @@ KEPT_ACROSS_QUICK_SETUP = (
     #  no opinion about them and must not throw them away.
     "accelerator", "accelerator_cpu", "amiga_only",
     "os_cd", "os_cd_release", "os_cd_options", "boingbag_archives",
-    "boingbags", "boingbag_emulator",
+    "boingbags", "boingbag_emulator", "famios_licence_accepted",
     #  Which Raspberry Pi is plugged into the board, which of its USB sockets
     #  the Amiga was given, how much chip RAM is fitted and what is going onto
     #  the boot partition are facts about somebody's hardware and their
@@ -2298,6 +2299,23 @@ class ImagerWindow(Adw.ApplicationWindow):
                             lambda *_a: self._update_summary())
                 group.add(row)
                 self.os_cd_options[option.key] = row
+        #  FamiOS is installed under its author's licence, which the real
+        #  installer asks to be accepted first.
+        self.famios_licence = Adw.SwitchRow(
+            title="Accept the FamiOS licence",
+            subtitle=self._as_markup(
+                "Free to install and use; it may only be redistributed "
+                "complete and unmodified, free of charge, so it is "
+                "downloaded from its author's site when the card is built. "
+                "The licence and disclaimer are on its page, and in the "
+                "installer."))
+        read = Gtk.Button(label="Read", valign=Gtk.Align.CENTER)
+        read.connect("clicked", lambda b: open_uri(b, famios.HOME_PAGE))
+        self.famios_licence.add_suffix(read)
+        self.famios_licence.set_visible(False)
+        self.famios_licence.connect("notify::active",
+                                    lambda *_a: self._update_summary())
+        group.add(self.famios_licence)
         self.boingbag_row = FileRow(
             "BoingBag archives folder", folder=True,
             subtitle="The update packs, as downloaded (.lha). Every pack that "
@@ -5040,6 +5058,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         if not self._ready:
             return
         self._refresh_suggestion()
+        self._show_os_cd_options()
         #  Before anything can return early: the button names the task, not
         #  the state of it, and an unfinished export was still offering to
         #  "Write card".
@@ -5209,14 +5228,28 @@ class ImagerWindow(Adw.ApplicationWindow):
         if not match or not match.release:
             return []
         return [option.key for option in match.release.options
-                if self.os_cd_options[option.key].get_active()]
+                if self._os_cd_offered(option)
+                and self.os_cd_options[option.key].get_active()]
+
+    def _os_cd_offered(self, option: amigacd.Option) -> bool:
+        """Whether this machine can take what the option installs."""
+        if option.key != amigacd.FAMIOS.key:
+            return True
+        cpu = self._machine().cpu_fitted(self._accelerator(),
+                                         self._accelerator_cpu())
+        return cpu.at_least(amigacd.FAMIOS_NEEDS_CPU)
+
+    def _famios_wanted(self) -> bool:
+        return amigacd.FAMIOS.key in self._os_cd_chosen_options()
 
     def _show_os_cd_options(self) -> None:
         match = getattr(self, "_os_cd_match", None)
-        asked = {option.key for option in match.release.options} \
+        asked = {option.key for option in match.release.options
+                 if self._os_cd_offered(option)} \
             if match and match.release else set()
         for key, row in self.os_cd_options.items():
             row.set_visible(key in asked)
+        self.famios_licence.set_visible(self._famios_wanted())
 
     def _boingbag_archives(self) -> list[str]:
         """Every .lha in the chosen folder, for the builder to sort out.
@@ -5446,6 +5479,8 @@ class ImagerWindow(Adw.ApplicationWindow):
                    and (not rebuilding or self._rewrite_boots()) else ""),
             os_cd_release=self._os_cd_release(),
             os_cd_options=self._os_cd_chosen_options(),
+            famios_licence_accepted=(self._famios_wanted()
+                                     and self.famios_licence.get_active()),
             boingbag_archives=self._boingbag_archives(),
             boingbags=self._chosen_boingbags(),
             boingbag_emulator=self.boingbag_emulator.get_active(),
@@ -6166,6 +6201,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         if config.os_cd_options is not None:
             for key, row in self.os_cd_options.items():
                 row.set_active(key in config.os_cd_options)
+        self.famios_licence.set_active(config.famios_licence_accepted)
         self.boingbag_emulator.set_active(config.boingbag_emulator)
         #  The community pack is a switch rather than a name in the list, so
         #  it is read back from whether the list carries it.

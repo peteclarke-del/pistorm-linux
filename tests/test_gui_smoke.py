@@ -658,9 +658,18 @@ def on_activate(app: ImagerApplication) -> None:
                   f"{window.gather().os_cd_release!r}")
             check(all(row.get_visible() for row in asked.values()),
                   "and its questions are put")
-            check(window.gather().os_cd_options == sorted(asked),
+            check(sorted(window.gather().os_cd_options) == sorted(asked),
                   f"an answer given reaches the build: "
                   f"{window.gather().os_cd_options}")
+            check(window.famios_licence.get_visible()
+                  and not window.gather().famios_licence_accepted
+                  and any("licence" in m for m in window._missing_choices()),
+                  "FamiOS asks for its licence before the build may start")
+            window.famios_licence.set_active(True)
+            check(window.gather().famios_licence_accepted
+                  and not any("licence" in m
+                              for m in window._missing_choices()),
+                  "and takes the acceptance")
             for row in asked.values():
                 row.set_active(False)
             check(window.gather().os_cd_options == [],
