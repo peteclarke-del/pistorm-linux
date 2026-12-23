@@ -2682,21 +2682,22 @@ CATALOGUE: list[Package] = [
         "Stephane Tavenard's MPEG audio decoder. AmigaAMP plays MP3 through it, "
         "and RiVA decodes the sound of a video with it.",
         category=Category.SYSTEM,
-        #  One archive, six 68k builds side by side - 020, 040 and 060, each with
-        #  and without the FPU - and programs open it by the plain name.  The
-        #  68040 FPU build is the one that matches what Emu68 presents: a 68040
-        #  with an FPU, which is on unless a card is booted with nofpu, and this
-        #  tool never writes that.  Its own readme calls the FPU builds the more
-        #  accurate ones.  The PPC builds are ELF and never reach the card.
-        download=Download("util/libs/mpega_library.lha",
-                          rename=(("mpega_library/libs/mpega040FPU.library",
+        #  Version 3 is one 68020 library in three flavours, none needing an
+        #  FPU, so there is no build to pick per processor.  The -hifi one
+        #  decodes at higher precision and follows the player's quality,
+        #  mono, volume and loudness-tag settings; it costs about half as
+        #  much CPU again as -bugfix, which a Pi has to spare.  The flavour
+        #  that ignores the player's settings is left behind.  Programs open
+        #  the library by the plain name.
+        download=Download("util/libs/mpega_library_3.lha",
+                          rename=(("mpega_library_3/mpega.library-hifi",
                                    "Libs", "mpega.library"),)),
-        needs_cpu=Cpu.M68040,
+        needs_cpu=Cpu.M68020,
         support_only=True,
         os_advice=(
             OsAdvice(below='3.0',
                      why='It needs AmigaOS 3.0 or newer.',
-                     source='https://aminet.net/util/libs/mpega_library.readme'),
+                     source='https://aminet.net/util/libs/mpega_library_3.readme'),
         ),
     ),
     Package(
@@ -2740,7 +2741,6 @@ CATALOGUE: list[Package] = [
         #  plays nothing in MP3 without mpega and nothing in WAV without
         #  sndfile, and it talks to the sound hardware only through AHI.
         requires=("ahi", "asyncio", "mpegalib", "sndfile", "classact"),
-        #  The mpega.library put on the card is the 68040 build.
         needs_cpu=Cpu.M68040,
         note="Installed into Audio/AmigaAMP3. Its plain window and its "
              "preferences are drawn with ReAction, which ClassAct supplies on "
