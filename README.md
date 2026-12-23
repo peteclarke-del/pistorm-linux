@@ -3209,6 +3209,17 @@ The new entries, and what was learned fitting them:
   per processor, and the card gets the 68060's on a 68060 and the 68020-40
   build otherwise. Booted in FS-UAE from a 3.2 build, `OpenSSL version` answers
   with AmiSSL 5.27 loaded.
+* AmiSSL 6.2 is offered beside it, off by default, and the two are
+  alternatives: ticking one switches the other off, and a build given both
+  keeps the first. It is laid out in the same `SYS:AmiSSL` drawer under the same
+  assign, so FamiOS's AmiSSL step and a drive chosen for the drawer follow
+  whichever is on the card. AmiSSL 6 is a new major release on OpenSSL 4.1 that
+  drops every older interface from its libraries, and carries only
+  `amissl_v41x.library`. A program built for AmiSSL 5 or older finds no library
+  of its own, and AmiSSL's installer copes by leaving the older ones installed
+  beside it, which a card built here does not have. So AmiSSL 5 stays the
+  default, and YAM, which opens it, is refused with AmiSSL 6. Choose 6 for
+  programs built for it.
 * The clock is the host's time zone. UnZip's readme says that without
   `TZ` it treats the UTC times in modern archives as local time, and
   AmiTimeKeeper takes only an offset from Locale unless it is given a rule. The

@@ -113,9 +113,12 @@ ROLE_TCP_IP_STACK = "TCP/IP stack"
 #  The job of the USB stack: the library and class drivers every USB device
 #  goes through. Two of them cannot share one controller.
 ROLE_USB_STACK = "USB stack"
+#  The job of AmiSSL: the TLS library programs open through the AmiSSL:
+#  assign. The two major lines share one drawer and one assign.
+ROLE_TLS_LIBRARY = "TLS library"
 #  Roles where only one package may be chosen at a time, as opposed to the
 #  usual two that merely fight over the same part of the system.
-EXCLUSIVE_ROLES = (ROLE_USB_STACK,)
+EXCLUSIVE_ROLES = (ROLE_USB_STACK, ROLE_TLS_LIBRARY)
 #  Neptune and Harald are published as one archive per processor. The same
 #  archives are placed file by file, or staged whole for their own installers.
 NEPTUNE_ARCHIVES = tuple(
@@ -184,12 +187,18 @@ def owns_drawer(key: str, top: str) -> bool:
     AmiSSL is the only package that puts anything in AmiSSL; Programs is
     shared by a dozen.  A drawer only one package uses can go with it to
     another drive whole, and a path naming the drawer itself goes too.
+    Alternatives that cannot share a card, such as two releases of AmiSSL,
+    do not count against each other.
     """
     if top.lower() in WORKBENCH_DRAWERS:
         return False
+    mine = CATALOGUE_BY_KEY.get(key)
     users = {package.key for package in CATALOGUE
-             if top.lower() in top_drawers(package)}
-    return users == {key}
+             if top.lower() in top_drawers(package)
+             and not (mine is not None and package.role in EXCLUSIVE_ROLES
+                      and package.role == mine.role)}
+    return users <= {key} and key in {
+        p.key for p in CATALOGUE if top.lower() in top_drawers(p)}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2180,7 +2189,7 @@ CATALOGUE: list[Package] = [
         ),
     ),
     Package(
-        "amissl", "AmiSSL",
+        "amissl", "AmiSSL 5",
         "TLS for the Amiga. Without it almost nothing on the modern web will "
         "answer.",
         category=Category.NETWORK,
@@ -2214,11 +2223,67 @@ CATALOGUE: list[Package] = [
                  "EndIf",
                  "Path AmiSSL: ADD"),
         evidence=(AMISSL + "/Libs/amisslmaster.library",),
+        role=ROLE_TLS_LIBRARY,
         default=True,
         os_advice=(
             OsAdvice(below='3.0',
                      why='It needs AmigaOS 3.0 or newer.',
                      source='https://aminet.net/util/libs/AmiSSL-v5-OS3.readme'),
+        ),
+    ),
+    Package(
+        "amissl6", "AmiSSL 6",
+        "The newer AmiSSL, on OpenSSL 4.1: TLS 1.3, encrypted client hello "
+        "and the current security fixes. Programs have to be built for it; "
+        "those built for AmiSSL 5 cannot use it.",
+        category=Category.NETWORK,
+        #  Laid out exactly as AmiSSL 5 is, and found through the same
+        #  assign. The release carries only the OpenSSL 4.1 library, so
+        #  nothing built for an older AmiSSL finds its own here; its
+        #  installer keeps the older libraries beside the new, which a card
+        #  built from this catalogue does not have. The two are therefore
+        #  alternatives, and the one with the older programs stays the default.
+        download=Download(
+            "https://github.com/jens-maus/amissl/releases/download/6.2/"
+            "AmiSSL-6.2-OS3.lha",
+            (("Libs/AmigaOS3/amisslmaster.library", AMISSL + "/Libs"),
+             ("C/AmigaOS3/OpenSSL", AMISSL),
+             ("C/openssl.cnf", AMISSL),
+             ("C/CA.pl", AMISSL),
+             ("C/tsget.pl", AMISSL),
+             ("Certs", AMISSL + "/Certs"),
+             ("Doc/AmiSSL.doc", AMISSL),
+             ("Doc/OpenSSL.doc", AMISSL)),
+            cpu_items=tuple(
+                (cpu.value, f"Libs/AmigaOS3/AmiSSL/{build}",
+                 AMISSL + "/Libs/AmiSSL")
+                for cpu, build in ((Cpu.M68020, "68020-40"),
+                                   (Cpu.M68030, "68020-40"),
+                                   (Cpu.M68040, "68020-40"),
+                                   (Cpu.M68060, "68060")))),
+        #  What its installer adds to User-Startup for that install.
+        startup=(f"Assign AmiSSL: SYS:{AMISSL}",
+                 "If Exists AmiSSL:Libs",
+                 "  Assign LIBS: AmiSSL:Libs ADD",
+                 "EndIf",
+                 "Path AmiSSL: ADD"),
+        evidence=(AMISSL + "/Libs/amisslmaster.library",),
+        role=ROLE_TLS_LIBRARY,
+        clashes=(
+            Clash('yam',
+                  why='YAM opens AmiSSL 5, which this release does not '
+                      'carry, so it could not send or fetch mail securely. '
+                      'Keep AmiSSL 5 for YAM.',
+                  source='https://github.com/jens-maus/amissl/releases/tag/6.1',
+                  refused=True),
+        ),
+        note="Off by default. It replaces AmiSSL 5 rather than sitting beside "
+             "it: choose it only for programs built for AmiSSL 6, such as "
+             "recent browsers and media players.",
+        os_advice=(
+            OsAdvice(below='3.0',
+                     why='It needs AmigaOS 3.0 or newer.',
+                     source='https://github.com/jens-maus/amissl/releases/tag/6.2'),
         ),
     ),
     Package(

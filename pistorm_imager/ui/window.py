@@ -4624,6 +4624,18 @@ class ImagerWindow(Adw.ApplicationWindow):
         package = packages.CATALOGUE_BY_KEY.get(key)
         if package is None:
             return
+        rivals = [k for k, r in self.package_rows.items()
+                  if k != key and r.get_active()
+                  and package.role in packages.EXCLUSIVE_ROLES
+                  and getattr(packages.CATALOGUE_BY_KEY.get(k), "role",
+                              None) == package.role]
+        #  A pair that is refused is refused before it takes anything off.
+        said = packages.refused_pairs(
+            [k for k in self._chosen_packages() if k not in rivals])
+        if said:
+            row.set_active(False)
+            self._toast(said[0])
+            return
         if package.role in packages.EXCLUSIVE_ROLES:
             for other_key, other_row in self.package_rows.items():
                 other = packages.CATALOGUE_BY_KEY.get(other_key)
