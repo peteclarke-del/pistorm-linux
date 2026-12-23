@@ -1646,6 +1646,9 @@ CATALOGUE: list[Package] = [
             Clash('birdie',
                   why='They work together only with VisualPrefs\' "Don\'t optimize border rendering" on and the background pen set to 0, and VisualPrefs must start before IPrefs, Birdie after.',
                   source='https://aminet.net/util/wb/VisualPrefs.readme'),
+            Clash('dopus5',
+                  why='Its guide says Directory Opus can lock up at boot or when Workbench reopens, and to revert to the old semaphore system with the Special environment variable.',
+                  source='https://aminet.net/util/wb/VisualPrefs.readme'),
         ),
     ),
     Package(
@@ -1770,6 +1773,11 @@ CATALOGUE: list[Package] = [
                      why='It needs AmigaOS 2.0 or newer.',
                      source='https://aminet.net/util/misc/PowerWindows.readme'),
         ),
+        clashes=(
+            Clash('magicmenu',
+                  why='Its guide says shadows are sometimes not transparent with MagicMenu unless the MagicMenu_SH option is set, and that the program must be named MagicMenu.',
+                  source='https://aminet.net/util/misc/PowerWindows.lha'),
+        ),
     ),
     Package(
         "deficons", "DefIcons",
@@ -1793,6 +1801,11 @@ CATALOGUE: list[Package] = [
             OsAdvice(below='3.2',
                      why='It needs AmigaOS 3.5 or newer.',
                      source='https://aminet.net/util/wb/DefIcons44.readme'),
+        ),
+        clashes=(
+            Clash('scalos',
+                  why='NewIcons\' guide says DefIcons will probably not work under a Workbench replacement such as Scalos.',
+                  source='https://aminet.net/util/wb/NewIcons46.lha'),
         ),
     ),
     Package(
