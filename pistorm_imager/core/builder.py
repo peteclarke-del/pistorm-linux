@@ -5018,6 +5018,9 @@ def _run_build(config: BuildConfig, progress: Progress,
         problems = config.validate()
         if problems:
             raise RuntimeError("; ".join(problems))
+        #  The drives half is the one that needs the handler, and it runs
+        #  second: fetch it first so a failure leaves the boot card untouched.
+        ensure_pfs3_handler(config, progress)
         progress.step(f"The boot card: {config.target}")
         progress.log(f"Writing the Pi's boot card to {config.target}, then "
                      f"the Amiga drives to {config.drives_target}")

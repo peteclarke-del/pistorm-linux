@@ -152,6 +152,16 @@ class Fetching(unittest.TestCase):
         self.assertTrue(staged.pfs3_binary)
         self.assertEqual(cfg.pfs3_binary, "")
 
+    def test_a_split_build_fetches_before_the_boot_card_is_written(self):
+        cfg = self.config(drives_target=str(self.root / "d.img"))
+        self.download_mock.side_effect = RuntimeError("offline")
+        with mock.patch.object(builder, "_open_target") as opened, \
+                mock.patch.object(builder.BuildConfig, "validate",
+                                  return_value=[]):
+            with self.assertRaises(RuntimeError):
+                builder._run_build(cfg, Quiet())
+        opened.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
