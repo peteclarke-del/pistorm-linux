@@ -982,6 +982,18 @@ LUMI_FORMATS: tuple[tuple[str, str, str, str], ...] = (
      "It answers for PNG, as WarpPNG does, so the two are alternatives."),
     ("AVIF", "AVIF pictures, the AV1 still image format of the web", "47.1",
      "It needs picture.datatype 47.9 or newer for transparency."),
+    ("WebP", "WebP pictures, lossy and lossless, with transparency", "47.2",
+     ""),
+    ("TIFF", "TIFF pictures", "47.1", ""),
+    ("HEIC", "HEIC pictures, the HEVC still image format of recent cameras",
+     "47.1", ""),
+    ("SVG", "SVG vector pictures, drawn at the size asked for", "47.2",
+     "LumiSVG-UTF8, its descriptor for UTF-8 names, is left out."),
+    ("BMP", "BMP pictures", "47.2", ""),
+    ("ICO", "Windows icon and cursor files", "47.1", ""),
+    ("PCX", "PCX pictures", "47.2", ""),
+    ("PSD", "Photoshop PSD pictures", "47.1", ""),
+    ("TGA", "TGA pictures", "47.2", ""),
 )
 
 
@@ -1009,7 +1021,7 @@ def _lumi(name: str, reads: str, version: str, note: str,
                             Cpu.M68060))),
         requires=requires,
         needs_cpu=Cpu.M68020,
-        note=f"{drawer} {version}, built for the card's processor. {note}",
+        note=f"{drawer} {version}, built for the card's processor. {note}".rstrip(),
         evidence=(f"Classes/DataTypes/lumi{low}.datatype",),
         role=ROLE_PNG_DATATYPE if name == "PNG" else "",
         os_advice=(

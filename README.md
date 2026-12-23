@@ -2373,7 +2373,11 @@ picture format each, laid out alike: a class per processor in
 one otherwise, and the descriptor with its icon. They are freeware whose
 unmodified archives may be redistributed, need a 68020 and `picture.datatype`
 V43 (which the catalogue's own entry supplies below AmigaOS 3.5), and no FPU.
-LumiPNG 47.2 and LumiAVIF 47.1 are offered, both off by default. LumiPNG and
+PNG, AVIF, WebP, TIFF, HEIC, SVG, BMP, ICO, PCX, PSD and TGA are offered, all
+off by default. GIF, JPEG and ILBM are left out because the catalogue's
+akGIF and WarpJPEG, and AmigaOS itself, already read them, JPEG XL because it
+wants an FPU, and the sound datatypes and the preferences editor because each
+needs further libraries. LumiPNG and
 WarpPNG are two classes answering for one format, so they share a role and
 only one can be chosen; WarpPNG stays the default.
 
