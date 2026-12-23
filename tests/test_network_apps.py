@@ -95,5 +95,63 @@ class AmiMail(unittest.TestCase):
         self.assertIn("never bundled", self.package.note)
 
 
+class Amelinium(unittest.TestCase):
+    BUILDS = ("Amelinium", "Amelinium_020", "Amelinium_020_JS",
+              "Amelinium_040", "Amelinium_040_JS", "Amelinium_060",
+              "Amelinium_060_JS", "Amelinium_080_JS", "Amelinium_low",
+              "Amelinium_AROS_aarch64", "Amelinium_MOS", "Amelinium_OS4",
+              "Amelinium_PUP", "Amelinium_WOS", "Emalinium")
+
+    def _archive(self):
+        files = {"Amelinium.readme": b"r", "jsdemo.html": b"h",
+                 "Catalogs/deutsch/Amelinium.catalog": b"c",
+                 "pdfjs/pdf.min.js": b"j", "pdfjs/LICENSE": b"l"}
+        for build in self.BUILDS:
+            files[build] = b"p"
+            files[build + ".info"] = b"i"
+        for name in packages.AMELINIUM_LICENCES:
+            files[name] = b"l"
+        return files
+
+    def _programs(self, cpu):
+        placed = _placed("amelinium", self._archive(), cpu)
+        return sorted(name for name, destination in placed
+                      if destination == "Internet/Amelinium"
+                      and name != "Amelinium.readme")
+
+    def test_each_processor_gets_the_javascript_build_made_for_it(self):
+        wanted = {machines.Cpu.M68020: "Amelinium_020_JS",
+                  machines.Cpu.M68030: "Amelinium_020_JS",
+                  machines.Cpu.M68040: "Amelinium_040_JS",
+                  machines.Cpu.M68060: "Amelinium_060_JS"}
+        for cpu, build in wanted.items():
+            self.assertEqual(self._programs(cpu), [build, build + ".info"],
+                             cpu.value)
+
+    def test_the_readme_the_viewer_and_the_licences_come_too(self):
+        placed = _placed("amelinium", self._archive())
+        self.assertIn(("Amelinium.readme", "Internet/Amelinium"), placed)
+        self.assertIn(("pdfjs", "Internet/Amelinium/pdfjs"), placed)
+        self.assertIn(("Catalogs", "Internet/Amelinium/Catalogs"), placed)
+        self.assertIn(("mbedtls-LICENSE.txt", "Internet/Amelinium/Licences"),
+                      placed)
+
+    def test_every_licence_named_is_for_a_library_the_readme_credits(self):
+        self.assertEqual(len(set(packages.AMELINIUM_LICENCES)),
+                         len(packages.AMELINIUM_LICENCES))
+
+    def test_it_needs_a_stack_and_amissl_and_a_68020(self):
+        package = packages.CATALOGUE_BY_KEY["amelinium"]
+        self.assertEqual(package.requires, ("amissl",))
+        self.assertEqual(package.requires_role, (packages.ROLE_TCP_IP_STACK,))
+        self.assertEqual(package.needs_cpu, machines.Cpu.M68020)
+        self.assertFalse(package.default)
+        for cpu, fits in ((machines.Cpu.M68000, False),
+                          (machines.Cpu.M68020, True)):
+            self.assertEqual(package.suits(machines.Chipset.AGA,
+                                           machines.Display.NATIVE, cpu=cpu),
+                             fits, cpu.value)
+
+
 if __name__ == "__main__":
     unittest.main()

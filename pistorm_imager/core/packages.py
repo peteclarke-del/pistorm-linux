@@ -131,6 +131,15 @@ HARALD_ARCHIVES = tuple(
                 f"Harald-0.1-{cpu.value[-3:]}-20261216.lha")
     for cpu in (Cpu.M68020, Cpu.M68040, Cpu.M68060))
 
+#  The licence text of each library compiled into Amelinium, which the
+#  archive keeps beside the program.
+AMELINIUM_LICENCES = (
+    "agl-LICENSE.txt", "brotli-LICENSE.txt", "dav1d-LICENSE.txt",
+    "lhasa-LICENSE.txt", "libarchive-COPYING.txt", "libavc-LICENSE.txt",
+    "libavif-LICENSE.txt", "libjxl-LICENSE.txt", "libjxl-PATENTS.txt",
+    "libwebp-LICENSE.txt", "libwebp-PATENTS.txt", "mbedtls-LICENSE.txt",
+    "videocodec-LICENSE.txt", "woff2-LICENSE.txt", "zlib-LICENSE.txt")
+
 #  The catalogue entry that provides Commodore's Installer.
 INSTALLER_KEY = "installer"
 
@@ -2438,6 +2447,61 @@ CATALOGUE: list[Package] = [
             OsAdvice(below='3.0',
                      why='It needs AmigaOS 3.0 or newer.',
                      source='https://aminet.net/comm/www/netsurf-m68k.readme'),
+        ),
+    ),
+    Package(
+        "amelinium", "Amelinium",
+        "A browser with its own HTML, CSS and JavaScript engine, written for "
+        "the Amiga rather than ported to it: tabs, forms, pictures, video "
+        "and PDF files, with optional plugins for ad blocking, WebP and AVIF "
+        "pictures and saved logins. It draws on a plain Workbench screen or "
+        "on one of its own, and needs no MUI.",
+        category=Category.NETWORK,
+        requires_role=(ROLE_TCP_IP_STACK,),
+        #  One archive holding a build for every system the author supports.
+        #  The 68k builds with JavaScript are the ones placed: the plain 68000
+        #  build and the Kickstart 1.3 one have no script engine, and a card
+        #  here always has a 68020 or better. The 040 and 060 builds use the
+        #  FPU, which Emu68 provides and a 68EC040 or 68LC040 does not.
+        #  The program carries its icon, the catalogues for the interface
+        #  languages, the PDF viewer the JavaScript builds open PDF files
+        #  with, and the licence of each library compiled into it.
+        download=Download(
+            "comm/www/Amelinium.lha",
+            (("Amelinium.readme", "Internet/Amelinium"),
+             ("Catalogs", "Internet/Amelinium/Catalogs"),
+             ("pdfjs", "Internet/Amelinium/pdfjs"))
+            + tuple((name, "Internet/Amelinium/Licences")
+                    for name in AMELINIUM_LICENCES),
+            cpu_items=tuple(
+                entry
+                for cpu, build in ((Cpu.M68020, "Amelinium_020_JS"),
+                                   (Cpu.M68030, "Amelinium_020_JS"),
+                                   (Cpu.M68040, "Amelinium_040_JS"),
+                                   (Cpu.M68060, "Amelinium_060_JS"))
+                for entry in ((cpu.value, build, "Internet/Amelinium"),
+                              (cpu.value, build + ".info",
+                               "Internet/Amelinium"))),
+            source="https://aminet.net/comm/www/Amelinium.readme"),
+        #  HTTPS goes through AmiSSL 5 or 6, whichever is newer on the card;
+        #  without it only http:// pages load. Its readme asks for
+        #  bsdsocket.library version 4.
+        requires=("amissl",),
+        needs_cpu=Cpu.M68020,
+        note="Installed into Internet/Amelinium: the build for the card's "
+             "processor, with JavaScript. Page scripts are off until a site "
+             "is allowed, because one advertising bundle can use all the "
+             "memory. HTTPS is encrypted but the server's certificate is "
+             "checked only if Verify certificates is switched on in "
+             "Settings. The first run with TrueType text fetches its fonts "
+             "from the network. The archive gives no licence for the "
+             "program, so it is fetched from Aminet when the card is built "
+             "and never bundled.",
+        evidence=("Internet/Amelinium/Amelinium.readme",),
+        os_advice=(
+            OsAdvice(below='2.4',
+                     why='It needs AmigaOS 2.04 or newer.',
+                     source='https://aminet.net/comm/www/Amelinium.readme'),
         ),
     ),
     Package(
