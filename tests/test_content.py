@@ -5960,3 +5960,22 @@ class PackagesWithoutAnInstallerIconSayTheyAreRunByHand(unittest.TestCase):
         for line in (firstboot.SAYS[firstboot.NOW],
                      firstboot.SAYS[firstboot.FIRST_BOOT]):
             self.assertNotIn("otherwise", line)
+
+
+class Fat95FollowsItsReleaseLayout(unittest.TestCase):
+    """The pinned release, and the paths inside it, as read from its archive."""
+
+    def setUp(self):
+        self.package = packages.CATALOGUE_BY_KEY["fat95"]
+
+    def test_the_pin_and_the_note_name_the_same_release(self):
+        self.assertIn("v20261218", self.package.download.path)
+        self.assertIn("fat95 5.2", self.package.note)
+
+    def test_the_library_comes_from_the_small_build(self):
+        """The release keeps ptable.library under libs/small and libs/full;
+        small is the one its installer picks."""
+        inside = [i for i, _dest in self.package.download.items]
+        self.assertIn("fat95/libs/small/68020/ptable.library", inside)
+        self.assertNotIn("fat95/libs/68020/ptable.library", inside)
+

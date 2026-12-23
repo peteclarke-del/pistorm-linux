@@ -3031,14 +3031,16 @@ CATALOGUE: list[Package] = [
             #  release date and deleted when the next one is uploaded, so an
             #  Aminet path stops working at the next release. Byte for byte
             #  the same file.
-            "https://github.com/pulchart/fat95/releases/download/v20260930/"
-            "fat95.v20260930.lha",
+            "https://github.com/pulchart/fat95/releases/download/v20261218/"
+            "fat95.v20261218.lha",
             #  The handler in its 68020+ tier, under the name every mountlist
             #  - and Poseidon's mass storage class - asks for. ptable.library
             #  is how it finds a partition on a whole disk; without it only
-            #  a mountlist giving the exact geometry would work.
+            #  a mountlist giving the exact geometry would work. The small
+            #  build is the one its installer picks; the full one writes
+            #  debug messages to the serial port.
             (("fat95/l/68020/fat95", "L"),
-             ("fat95/libs/68020/ptable.library", "Libs"),
+             ("fat95/libs/small/68020/ptable.library", "Libs"),
              ("fat95/c/lsptres", "C")),
             #  In Storage, mounted by double clicking it, not at every boot:
             #  mounting the whole SD card through Emu68's driver with a file
@@ -3049,7 +3051,7 @@ CATALOGUE: list[Package] = [
             retool=(("fat95/DOSDrivers/CF0.info", "Storage/DOSDrivers",
                      "EMU68.info", "C:Mount"),),
             source="https://github.com/pulchart/fat95/releases"),
-        note="fat95 4.1. USB sticks need nothing more: Poseidon's mass "
+        note="fat95 5.2. USB sticks need nothing more: Poseidon's mass "
              "storage class already names L:fat95 for FAT. Double click "
              "Storage/DOSDrivers/EMU68 to mount the SD card's boot partition; "
              "it is read-only unless the card lets the Amiga write to the "
