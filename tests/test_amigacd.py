@@ -1392,7 +1392,7 @@ class ACardForARealAccelerator(unittest.TestCase):
         """Reserving it left the drives looking too big for the card."""
         from pistorm_imager.core import builder                    # noqa: PLC0415
         drives = [builder.AmigaPartitionSpec(
-            name="DH0", size=2 * 1024 * 1024 * 1024, dostype="PFS3",
+            name="DH0", size=2 * 1024 * 1024 * 1024, dostype="FFS-INTL",
             bootable=True)]
         #  Exactly the size of the card, which only fits with no boot partition.
         self.assertEqual(self.config(amiga_partitions=drives).validate(), [])

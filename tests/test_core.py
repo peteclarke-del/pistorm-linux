@@ -33,6 +33,12 @@ class _Scratch(unittest.TestCase):
     behind, a few runs quietly fill /tmp.
     """
 
+    def pfs3(self) -> str:
+        """A stand-in PFS3 handler, so partitions using it validate."""
+        path = self.scratch() / "pfs3aio"
+        path.write_bytes(b"\x00\x00\x03\xf3" + b"\x00" * 512)
+        return str(path)
+
     def scratch(self) -> Path:
         folder = Path(tempfile.mkdtemp(prefix="pistorm-test-"))
         self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
@@ -1337,7 +1343,7 @@ class TestFullBuild(_Scratch):
         rom.write_bytes(TestKickstart.rom())
 
         config = builder.BuildConfig(
-            mode=builder.BuildMode.FRESH, target=str(target),
+            mode=builder.BuildMode.FRESH, pfs3_binary=self.pfs3(), target=str(target),
             image_size=2 * GIB, boot_size=128 * MIB,
             emu68_prepared_dir=str(emu68_dir),
             kickstart_path=str(rom),
@@ -1389,7 +1395,7 @@ class TestFullBuild(_Scratch):
         rom.write_bytes(TestKickstart.rom())
 
         config = builder.BuildConfig(
-            mode=builder.BuildMode.FRESH, target=str(target),
+            mode=builder.BuildMode.FRESH, pfs3_binary=self.pfs3(), target=str(target),
             image_size=2 * GIB, boot_size=128 * MIB,
             emu68_prepared_dir=str(emu68_dir), kickstart_path=str(rom),
             boot_only=True, amiga_partitions=[],
@@ -1418,7 +1424,7 @@ class TestFullBuild(_Scratch):
     def test_a_boot_only_card_says_what_it_cannot_carry(self):
         """The ticks are not silently dropped - the build says so first."""
         config = builder.BuildConfig(
-            mode=builder.BuildMode.FRESH, target="/tmp/x.img",
+            mode=builder.BuildMode.FRESH, pfs3_binary=self.pfs3(), target="/tmp/x.img",
             image_size=2 * GIB, boot_size=128 * MIB,
             boot_only=True, amiga_partitions=[],
             install_amigaos=True, package_keys=["whdload"],
@@ -1433,7 +1439,7 @@ class TestFullBuild(_Scratch):
 
     def test_a_boot_only_bare_hdf_is_a_contradiction(self):
         config = builder.BuildConfig(
-            mode=builder.BuildMode.FRESH, target="/tmp/x.hdf",
+            mode=builder.BuildMode.FRESH, pfs3_binary=self.pfs3(), target="/tmp/x.hdf",
             image_size=2 * GIB, boot_size=128 * MIB,
             boot_only=True, output_hdf=True, amiga_partitions=[],
         )
@@ -1449,7 +1455,7 @@ class TestFullBuild(_Scratch):
         (emu68_dir / "config.txt").write_text("kernel=placeholder\n")
 
         builder.run_build(builder.BuildConfig(
-            mode=builder.BuildMode.FRESH, target=str(source),
+            mode=builder.BuildMode.FRESH, pfs3_binary=self.pfs3(), target=str(source),
             image_size=512 * MIB, boot_size=96 * MIB,
             emu68_prepared_dir=str(emu68_dir),
             amiga_partitions=[builder.AmigaPartitionSpec("DH0", None, "PFS3", True, 0)],
@@ -1488,7 +1494,7 @@ class TestFullBuild(_Scratch):
         (emu68_dir / "Emu68-pistorm").write_bytes(os.urandom(100_000))
         (emu68_dir / "config.txt").write_text("kernel=placeholder\n")
         builder.run_build(builder.BuildConfig(
-            mode=builder.BuildMode.FRESH, target=str(card),
+            mode=builder.BuildMode.FRESH, pfs3_binary=self.pfs3(), target=str(card),
             image_size=512 * MIB, boot_size=96 * MIB,
             emu68_prepared_dir=str(emu68_dir),
             amiga_partitions=[builder.AmigaPartitionSpec("DH0", None, "PFS3", True, 0)],
@@ -1673,7 +1679,7 @@ class RebuildingOneDrive(_Scratch):
         games = self.tree("games", {"Games/Old/Game": b"old game" * 500})
         target = self.scratch() / "card.img"
         builder.run_build(builder.BuildConfig(
-            mode=builder.BuildMode.FRESH, target=str(target),
+            mode=builder.BuildMode.FRESH, pfs3_binary=self.pfs3(), target=str(target),
             image_size=400 * MIB, boot_size=96 * MIB, emu68_prepared_dir=EMU68,
             install_emu68=not amiga_only, amiga_only=amiga_only,
             amiga_partitions=[
@@ -1843,7 +1849,7 @@ class APiStormWithItsDrivesElsewhere(_Scratch):
         boot, drives = folder / "boot.img", folder / "drives.img"
         config = builder.Task.SPLIT.shape(builder.BuildConfig(
             target=str(boot), image_size=300 * MIB, boot_size=96 * MIB,
-            drives_target=str(drives), drives_image_size=200 * MIB,
+            pfs3_binary=self.pfs3(), drives_target=str(drives), drives_image_size=200 * MIB,
             emu68_prepared_dir=EMU68,
             amiga_partitions=[builder.AmigaPartitionSpec(
                 "DH0", None, "PFS3", True, 0, content_folder=str(system),
@@ -1874,7 +1880,7 @@ class APiStormWithItsDrivesElsewhere(_Scratch):
 
         config = builder.Task.SPLIT.shape(builder.BuildConfig(
             target=str(folder / "boot.img"), image_size=300 * MIB,
-            boot_size=96 * MIB, drives_target=str(folder / "drives.img"),
+            boot_size=96 * MIB, pfs3_binary=self.pfs3(), drives_target=str(folder / "drives.img"),
             drives_image_size=200 * MIB, emu68_prepared_dir=EMU68,
             rtg_display=True, machine_key="a1200",
             amiga_partitions=[builder.AmigaPartitionSpec(

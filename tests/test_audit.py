@@ -137,3 +137,18 @@ class SavedJobsAndUnknownKeys(unittest.TestCase):
         self.assertTrue(any("no build for" in p for p in cfg.validate()))
         cfg = builder.BuildConfig(target="/tmp/x.img", kernel_key="zzz")
         self.assertTrue(any("zzz" in p for p in cfg.validate()))
+
+
+class Pfs3NeedsItsHandler(unittest.TestCase):
+    def test_a_new_card_with_pfs3_and_no_handler_is_refused(self):
+        cfg = builder.BuildConfig(
+            target="/tmp/x.img", mode=builder.BuildMode.FRESH,
+            amiga_partitions=[builder.AmigaPartitionSpec(
+                "DH0", None, "PFS3", True, 0)])
+        self.assertTrue(any("PFS3" in p and "handler" in p
+                            for p in cfg.validate()))
+
+    def test_the_default_drive_needs_no_handler(self):
+        cfg = builder.BuildConfig(target="/tmp/x.img")
+        self.assertEqual(cfg.amiga_partitions[0].dostype, "FFS-INTL")
+        self.assertFalse(any("handler" in p for p in cfg.validate()))

@@ -245,7 +245,7 @@ class BuildConfig:
     #  partition table - the RDB *is* the partition table.
     amiga_only: bool = False
     amiga_partitions: list[AmigaPartitionSpec] = dataclasses.field(
-        default_factory=lambda: [AmigaPartitionSpec("DH0", None, "PFS3", True, 0)])
+        default_factory=lambda: [AmigaPartitionSpec("DH0", None, "FFS-INTL", True, 0)])
     pfs3_binary: str = ""              # optional pfs3aio to embed in the RDB
     #  Optional software, fetched from its publisher while the card is built
     #  and cached between builds.
@@ -1150,6 +1150,17 @@ class BuildConfig:
                             f"{self.whdload_kickstarts}")
         if self.pfs3_binary and not Path(self.pfs3_binary).is_file():
             problems.append(f"PFS3 handler not found: {self.pfs3_binary}")
+        #  PFS3 is not in the ROM: a partition formatted with it does not
+        #  mount unless the RDB carries the handler, and a boot drive without
+        #  one does not boot.
+        if self.mode is BuildMode.FRESH and not self.pfs3_binary:
+            lacking = [p.name for p in self.amiga_partitions
+                       if p.dostype.upper().startswith(("PFS", "PDS"))]
+            if lacking:
+                problems.append(
+                    f"{', '.join(lacking)} would use PFS3, and no PFS3 "
+                    f"handler (pfs3aio) was found to put on the card. Choose "
+                    f"FFS-INTL, or point to a pfs3aio file.")
         if self.emu68_archive and not Path(self.emu68_archive).is_file():
             problems.append(f"Emu68 archive not found: {self.emu68_archive}")
         if self.mode is BuildMode.FRESH:
