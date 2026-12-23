@@ -2592,6 +2592,43 @@ CATALOGUE: list[Package] = [
         evidence=("C/bebboget",),
     ),
     Package(
+        "nfshandler", "Network drives (NFS)",
+        "Opens a folder exported by a Linux machine or a NAS over NFS "
+        "version 3 as an Amiga drive. It carries a window to find servers "
+        "and set up the drive, and an example mountlist.",
+        category=Category.NETWORK,
+        requires_role=(ROLE_TCP_IP_STACK,),
+        #  LGPL 2.1, one archive for every system; its installer takes the
+        #  OS3 drawer on AmigaOS 3. It asks about NFSPrefs and the test
+        #  tools separately and offers the mountlist in Storage, where
+        #  nothing mounts it at boot with the placeholder server still in
+        #  it; the same is done here. NFSPrefs is the one program that
+        #  needs MUI. The documentation is not copied.
+        download=Download(
+            "comm/net/nfs-handler.lha",
+            (("nfs-handler/OS3/L/nfs-handler", "L"),
+             ("nfs-handler/OS3/C/NFSDismount", "C"),
+             ("nfs-handler/OS3/Tools/nfsls", "C"),
+             ("nfs-handler/OS3/Tools/NotifyTest", "C"),
+             ("nfs-handler/OS3/Storage/DOSDrivers/NFS0",
+              "Storage/DOSDrivers"),
+             ("nfs-handler/OS3/Storage/DOSDrivers/NFS0.info",
+              "Storage/DOSDrivers"),
+             ("nfs-handler/NFSPrefs", "Prefs"),
+             ("nfs-handler/NFSPrefs.info", "Prefs"))),
+        requires=("mui",),
+        needs_cpu=Cpu.M68020,
+        note="Edit the Startup line in Storage/DOSDrivers/NFS0 to name your "
+             "server and export, or use NFSPrefs, then double click NFS0. "
+             "Needs a TCP/IP stack.",
+        evidence=("L/nfs-handler",),
+        os_advice=(
+            OsAdvice(below='3.1',
+                     why='It needs AmigaOS 3.1 or newer.',
+                     source='https://aminet.net/comm/net/nfs-handler.readme'),
+        ),
+    ),
+    Package(
         "yam", "YAM (email)",
         "An email client: POP3 and SMTP over secure connections, with "
         "folders, filters, an address book and spam filtering. The one Amiga "
