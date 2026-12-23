@@ -2023,6 +2023,8 @@ def _package_startup_lines(config: "BuildConfig", boot: str = "",
     #  cannot be found however completely its files were copied.
     for key in packages.expand(config.package_keys):
         package = packages.CATALOGUE_BY_KEY.get(key)
+        if package is not None and config.installers != firstboot.NOW:
+            package = packages.for_own_installer(package)
         if package is None or not package.startup:
             continue
         commands = _commands_run(package.startup)
@@ -2720,7 +2722,8 @@ def _package_overlays(config: "BuildConfig", existing: list[tuple[str, str]],
         progress=progress, pi=config.pi(), cpu=config.cpu(),
         emu68_tag=config.release_tag, kernel=config.driver_flavour(),
         machine=config.machine(), insisted=config.against_advice or (),
-        release=config.os_release(), emu68=config.runs_emu68())
+        release=config.os_release(), emu68=config.runs_emu68(),
+        own_installers=config.installers != firstboot.NOW)
     resolved = [pair for _key, pairs in by_package for pair in pairs]
 
     def credited(pairs: list[tuple[str, str]],

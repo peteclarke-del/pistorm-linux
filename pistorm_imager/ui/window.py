@@ -2726,6 +2726,10 @@ class ImagerWindow(Adw.ApplicationWindow):
 
     def _installers_says(self, package: packages.Package) -> str:
         """What will happen to a package, under the choice made."""
+        if package.staged is not None:
+            if self._installers_choice() == firstboot.NOW:
+                return firstboot.SAYS_INSTALLED
+            package = packages.for_own_installer(package)
         if packages.installs_itself(package):
             kept = {kind for row in getattr(self, "partition_rows", [])
                     for spec in [row.spec()] if not spec.bootable

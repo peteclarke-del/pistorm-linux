@@ -116,6 +116,17 @@ ROLE_USB_STACK = "USB stack"
 #  Roles where only one package may be chosen at a time, as opposed to the
 #  usual two that merely fight over the same part of the system.
 EXCLUSIVE_ROLES = (ROLE_USB_STACK,)
+#  Neptune and Harald are published as one archive per processor. The same
+#  archives are placed file by file, or staged whole for their own installers.
+NEPTUNE_ARCHIVES = tuple(
+    (cpu.value, "https://github.com/rondoval/neptune-usb-stack/releases/"
+                f"download/v6.5/Neptune-6.5-{cpu.value[-3:]}.lha")
+    for cpu in (Cpu.M68020, Cpu.M68040, Cpu.M68060))
+HARALD_ARCHIVES = tuple(
+    (cpu.value, "https://github.com/rondoval/harald/releases/download/v0.1/"
+                f"Harald-0.1-{cpu.value[-3:]}-20261216.lha")
+    for cpu in (Cpu.M68020, Cpu.M68040, Cpu.M68060))
+
 #  The catalogue entry that provides Commodore's Installer.
 INSTALLER_KEY = "installer"
 
@@ -154,6 +165,8 @@ def top_drawers(package: "Package") -> set[str]:
     if download is None:
         return set()
     named = ([destination for _inside, destination in download.items]
+             + [entry[1] for entry in download.pi_items]
+             + [entry[1] for entry in download.with_items]
              + [download.stage]
              + [item.destination for item in download.write]
              + [item.destination for item in download.made]
@@ -321,6 +334,15 @@ class Download:
     #  self-extractors inside a zip - DOOM's split over two floppies' worth
     #  of parts - and the data a card needs is inside those.
     inner: tuple[str, ...] = ()
+    #  ``(path inside the archive, destination, Raspberry Pi models)``: files
+    #  that belong only on a card for one of those Pis. A driver for the Pi's
+    #  own wireless chip is no use, and no good to leave behind, on a Pi
+    #  without it.
+    pi_items: tuple[tuple[str, str, tuple[Pi, ...]], ...] = ()
+    #  ``(path inside the archive, destination, package key)``: files placed
+    #  only when that other package is on the card too, being inert without
+    #  it - and a drawer of the same name would otherwise be made for nothing.
+    with_items: tuple[tuple[str, str, str], ...] = ()
 
     @property
     def places_files(self) -> bool:
@@ -330,7 +352,8 @@ class Download:
         alone once sent a package that only renamed or wrote its files to
         ``stage`` whole.
         """
-        return bool(self.items or self.rename or self.write or self.retool
+        return bool(self.items or self.pi_items or self.with_items
+                    or self.rename or self.write or self.retool
                     or self.tooltypes or self.made)
 
     def for_kernel(self, flavour: str) -> "Download":
@@ -516,6 +539,10 @@ class Package:
     #  startup lines are written first and their installers run first. Unlike
     #  ``requires`` it brings nothing in.
     after: tuple[str, ...] = ()
+    #  How the archive is laid on the card when the package's own installer
+    #  is to do the work - on the first boot, or by hand - instead of this
+    #  tool copying the files and writing the startup lines itself.
+    staged: Download | None = None
     note: str = ""
     #  Its archive is staged in Storage/Install but holds no Installer icon
     #  for the first-boot runner to start, so whoever wants it runs it.
@@ -3490,17 +3517,10 @@ CATALOGUE: list[Package] = [
             #  The translations are left out, for the reason Poseidon's are:
             #  their drawers are named in the languages they are for. The
             #  optional camera and radio tools in Tools are left out too.
-            per_cpu=(
-                (Cpu.M68020.value,
-                 "https://github.com/rondoval/neptune-usb-stack/releases/"
-                 "download/v6.5/Neptune-6.5-020.lha"),
-                (Cpu.M68040.value,
-                 "https://github.com/rondoval/neptune-usb-stack/releases/"
-                 "download/v6.5/Neptune-6.5-040.lha"),
-                (Cpu.M68060.value,
-                 "https://github.com/rondoval/neptune-usb-stack/releases/"
-                 "download/v6.5/Neptune-6.5-060.lha"),
-            ),
+            per_cpu=NEPTUNE_ARCHIVES,
+            source="https://github.com/rondoval/neptune-usb-stack/releases"),
+        staged=Download(
+            "", stage=STAGING + "/Neptune", per_cpu=NEPTUNE_ARCHIVES,
             source="https://github.com/rondoval/neptune-usb-stack/releases"),
         #  One command attaches the stack to the host controller and loads
         #  its classes. The unit is the socket the card was built for, filled
@@ -3520,6 +3540,63 @@ CATALOGUE: list[Package] = [
             OsAdvice(below='3.1',
                      why='It needs AmigaOS 3.1 or newer.',
                      source='https://github.com/rondoval/neptune-usb-stack'),
+        ),
+    ),
+    Package(
+        "harald", "Bluetooth (Harald)",
+        "Bluetooth for the Amiga: keyboards, mice and game controllers, and "
+        "sound to Bluetooth headphones through AHI, with a preferences "
+        "program to pair them. It talks to the Pi's own wireless chip, or "
+        "to a USB Bluetooth adapter through the Neptune USB stack.",
+        category=Category.HARDWARE,
+        download=Download(
+            "",
+            #  What Install-Harald copies, less the SDK. The firmware goes
+            #  with its licences, which the vendors' terms ask to travel
+            #  with it, although the installer leaves them behind.
+            (("LIBS/harald.library", "Libs"),
+             ("C/Harald", "C"),
+             ("DEVS/Harald/Services", "Devs/Harald/Services"),
+             ("Firmware", "Devs/Firmware"),
+             ("Prefs/Harald", "Prefs"),
+             ("Prefs/Harald.info", "Prefs")),
+            #  The driver for the built-in chip is loaded from its drawer
+            #  whether or not there is a chip to find, so it goes only on
+            #  the Pis that have this one.
+            pi_items=(("DEVS/Harald/Transports/btuart.device",
+                       "Devs/Harald/Transports", (Pi.PI4, Pi.CM4)),),
+            #  Inert without AHI: the sound driver and its mode file.
+            with_items=(("DEVS/AHI/harald.audio", "Devs/AHI", "ahi"),
+                        ("DEVS/AudioModes/HARALD", "Devs/AudioModes", "ahi")),
+            per_cpu=HARALD_ARCHIVES,
+            source="https://github.com/rondoval/harald/releases"),
+        staged=Download(
+            "", stage=STAGING + "/Harald", per_cpu=HARALD_ARCHIVES,
+            source="https://github.com/rondoval/harald/releases"),
+        startup=("C:Harald >NIL: start",),
+        #  The adapter has to be attached before Harald looks for it.
+        after=("neptune",),
+        #  The preferences program is a MUI application.
+        requires=("mui",),
+        pi_models=(Pi.PI4, Pi.CM4),
+        min_emu68=(1, 1),
+        needs_cpu=Cpu.M68020,
+        clashes=(
+            Clash('poseidon',
+                  why='A USB Bluetooth adapter works only through '
+                      'Neptune\'s bthci class, which Poseidon does not have. '
+                      'Choose Neptune instead of Poseidon.',
+                  source='https://github.com/rondoval/harald',
+                  refused=True),
+        ),
+        note="Off by default. For a USB adapter, also tick Neptune. The "
+             "built-in chip has been tested on a Compute Module 4 only. "
+             "Sound needs AHI.",
+        evidence=("C/Harald", "Libs/harald.library"),
+        os_advice=(
+            OsAdvice(below='3.2',
+                     why='It is made for AmigaOS 3.2.',
+                     source='https://github.com/rondoval/harald'),
         ),
     ),
     Package(
@@ -3716,6 +3793,14 @@ def expand(keys: Iterable[str],
     return _after_what_they_follow(out)
 
 
+def for_own_installer(package: Package) -> Package:
+    """``package`` as it is placed when its own installer is to run: the
+    archive staged whole, and no startup lines, which the installer writes."""
+    if package.staged is None:
+        return package
+    return dataclasses.replace(package, download=package.staged, startup=())
+
+
 def settle_alternatives(keys: Iterable[str]) -> list[str]:
     """``keys`` with only the first of any set of exclusive alternatives.
 
@@ -3757,7 +3842,7 @@ def _after_what_they_follow(keys: list[str]) -> list[str]:
         if key in out or key in seen:
             return
         package = CATALOGUE_BY_KEY.get(key)
-        for earlier in package.after if package else ():
+        for earlier in (package.requires + package.after) if package else ():
             if earlier in present:
                 emit(earlier, seen + (key,))
         if key not in out:
@@ -4302,7 +4387,8 @@ def fetch(package: Package, progress: Progress,
           cpu: Cpu | None = None,
           chosen: Iterable[str] = (),
           kernel: str = "",
-          settings: dict[str, str] | None = None) -> list[tuple[str, str]]:
+          settings: dict[str, str] | None = None,
+          pi: Pi | None = None) -> list[tuple[str, str]]:
     """Download and unpack one package, as (host path, destination) pairs."""
     archive = download_archive(package, progress, cpu, kernel)
     if archive is None:
@@ -4370,7 +4456,15 @@ def fetch(package: Package, progress: Progress,
         out.append(_stage(package, "renamed", destination, newname, source))
         progress.log(f"  {package.label}: {Path(inside).name} installed as "
                      f"{destination}/{newname}")
-    for inside, destination in download.items:
+    chosen = set(chosen)
+    placed = (list(download.items)
+              + [(inside, destination)
+                 for inside, destination, models in download.pi_items
+                 if pi in models]
+              + [(inside, destination)
+                 for inside, destination, needs in download.with_items
+                 if needs in chosen])
+    for inside, destination in placed:
         path = inside_archive(root, inside)
         if path.exists():
             out.append((str(path), destination))
@@ -4889,7 +4983,8 @@ def overlays_by_package(keys: list[str],
                         machine: Machine | None = None,
                         insisted: Iterable[str] = (),
                         release: tuple[int, ...] | None = None,
-                        emu68: bool | None = None
+                        emu68: bool | None = None,
+                        own_installers: bool = False
                         ) -> list[tuple[str, list[tuple[str, str]]]]:
     """Turn chosen packages into (source, destination) pairs to copy.
 
@@ -4929,7 +5024,9 @@ def overlays_by_package(keys: list[str],
             continue
         if not allow_download or package.download is None:
             continue
-        fetched = fetch(package, progress, cpu, wanted, kernel, settings)
+        if own_installers:
+            package = for_own_installer(package)
+        fetched = fetch(package, progress, cpu, wanted, kernel, settings, pi)
         if not fetched:
             progress.log(f"  WARNING: {package.label} could not be fetched "
                          f"from {package.download.where}, so it is not on "
