@@ -568,7 +568,7 @@ class NiceToHaves(unittest.TestCase):
                                    (packages.Category.EXTRAS,
                                     {"dockit", "visage", "snoopdos",
                                      "kingcon", "sysinfo", "virusz",
-                                     "scout", "installer",
+                                     "scout", "installer", "parma",
                                      "newinstaller"})):
             keys = {p.key for p in packages.in_category(category)}
             self.assertEqual(keys, expected)

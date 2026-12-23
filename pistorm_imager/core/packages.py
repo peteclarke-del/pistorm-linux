@@ -2961,6 +2961,19 @@ CATALOGUE: list[Package] = [
         ),
     ),
     Package(
+        "parma", "parma",
+        "Shows an IDE drive's identity, geometry and power state, and sets its "
+        "power management, read look-ahead and transfer mode, through the "
+        "driver's ATA pass-through. For a card that carries an IDE drive.",
+        category=Category.EXTRAS,
+        #  GPL 2 only, 23 KB. One command line program, so it goes into C:.
+        download=Download("disk/misc/parma.lha", (("parma/parma", "C"),)),
+        note="Version 1.0, run from a Shell as parma -u <unit> -I. It needs a "
+             "device driver that supports ATA pass-through, such as "
+             "lide.device 40.12 or newer; it does nothing for the SD card.",
+        evidence=("C/parma",),
+    ),
+    Package(
         "scout", "Scout",
         "The system monitor: every task, library, device, port, interrupt, "
         "assign and expansion board, and the power to freeze, signal or remove "

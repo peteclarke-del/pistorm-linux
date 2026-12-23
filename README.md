@@ -2359,6 +2359,13 @@ drawer, which the program searches before `LIBS:`. Split, Combine, Checksum and
 DOpusRT go into `C:`. It keeps its configuration apart from Opus 5's, so the
 two are independent choices and can share a card; neither is started at boot.
 
+**parma** (`disk/misc/parma.lha`, GPL 2, 1.0) is a command line tool that
+configures IDE drives through the driver's ATA pass-through: power state, APM,
+read look-ahead and the PIO mode. It goes into `C:`. It only helps a card that
+carries an IDE drive on a driver such as `lide.device` 40.12 or newer, and it
+refuses any unit that is not a plain ATA disk, so it cannot be pointed at an
+optical drive by mistake.
+
 Removing one package is not the fix, though, because the same thing arrives
 quietly in other archives: iGame ships `iGame.OS4` and `iGame.MOS` beside the
 68k builds. So the compatibility pass refuses **any** file whose first four
