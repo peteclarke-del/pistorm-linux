@@ -1204,6 +1204,31 @@ size and has to be at least 1. A release that ships overlays but no
 `diagnostic` overlay gets the cmdline words instead, so the settings are never
 dropped.
 
+### Overclock presets
+
+The CPU speed row offers presets in place of a single switch. Emu68 runs on
+the bare Pi with nothing to raise the clock when the cores are busy, so each
+preset holds the clock at its top speed with `force_turbo=1`.
+
+| Preset | Pi 3A+, 3B+ | Pi 4, 400, CM4 |
+| --- | --- | --- |
+| As shipped with Emu68 | the release's own lines are left alone | the same |
+| Mild | `arm_freq=1450`, `over_voltage=2` | `arm_freq=1800`, `over_voltage=4` |
+| Maximum | `arm_freq=1500`, `over_voltage=4` | `arm_freq=2000`, `over_voltage=6` |
+| No overclock | the three keys are commented out | the same |
+
+The numbers follow the Raspberry Pi documentation of `config.txt`
+overclocking, which gives each model's stock `arm_freq` (1400 on a 3B+, 1500 on
+a CM4 and an early Pi 4B, 1800 on a Pi 400), allows `over_voltage` from -16 to
+8, and allows values above 6 only with `force_turbo=1`. No preset goes above 6.
+The same page says that `force_turbo=1` with an `over_voltage` above 0 sets the
+SoC's permanent overclock bit, so Mild and Maximum both set it and No overclock
+does not. A Zero 2 W has a stock clock of 1000 MHz and takes the Pi 3 numbers,
+which are set for a 3B+; leave it on the release's own setting.
+
+A job saved with the old switch loads as a preset: on is Mild, which on a Pi 4
+and a CM4 is the 1800 MHz setting the switch wrote, and off is No overclock.
+
 ### The RTG driver comes from the release the card boots
 
 `VideoCore.card` is published twice. Emu68-tools v1.1 carries VideoCore 1.3

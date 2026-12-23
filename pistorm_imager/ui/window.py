@@ -678,6 +678,7 @@ class ImagerWindow(Adw.ApplicationWindow):
             #  USB readers apart.
             self.drives_kind_row, self.drives_device_row,
             self.rewrite_drive_row, self.kernel_row, self.usb_port_row,
+            self.copy_rom_row, self.sd_verbose_row,
             self.video_row, self.quick_pi, self.quick_workbench_screen,
             self.quick_chip_ram, self.quick_accelerator,
             self.quick_accelerator_cpu, self.net_mode_row,
@@ -1105,7 +1106,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         #  one cannot be offered until this has been answered.
         self.quick_pi = Adw.ComboRow(
             title="Raspberry Pi on the board",
-            subtitle="Only USB depends on this; everything else on the card "
+            subtitle="Only USB and the overclock presets depend on this; the rest "
                      "boots on any of them.",
             model=combo([pi.label for pi in machines.MACHINES[0].pi_models]))
         self.quick_pi.connect("notify::selected",
@@ -1715,7 +1716,26 @@ class ImagerWindow(Adw.ApplicationWindow):
         self._refresh_boot_addons()
         self._update_summary()
 
+    def _overclock_labels(self, pi: str) -> list[str]:
+        """The choices for the CPU speed row, with each one's clock on the Pi."""
+        labels = ["As shipped with Emu68"]
+        for name in bootcfg.OVERCLOCK_CHOICES:
+            chosen = bootcfg.overclock_for(name, pi)
+            label = bootcfg.OVERCLOCK_LABELS[name]
+            labels.append(f"{label} ({chosen.arm_freq} MHz)" if chosen
+                          else label)
+        return labels
+
+    def _refresh_overclock_row(self) -> None:
+        """Show each overclock preset's clock for the Pi that is chosen."""
+        selected = self.overclock_row.get_selected()
+        self.overclock_row.set_model(combo(self._overclock_labels(
+            self._pi().value)))
+        self.overclock_row.set_selected(selected)
+
     def _on_pi_changed(self) -> None:
+        if hasattr(self, "overclock_row"):
+            self._refresh_overclock_row()
         if not self._ready:
             return
         #  Which software is on offer follows the Pi as well as the chipset
@@ -3096,10 +3116,13 @@ class ImagerWindow(Adw.ApplicationWindow):
 
         group = Adw.PreferencesGroup(
             title="Raspberry Pi",
-            description="Leave these untouched to keep whatever the Emu68 release ships.")
+            description="Leave these untouched to keep whatever the Emu68 release ships. "
+                        "An overclock holds the clock at full speed, which "
+                        "with a raised voltage sets the Pi's permanent "
+                        "overclock mark.")
         self.overclock_row = Adw.ComboRow(
             title="CPU speed",
-            model=combo(["As shipped with Emu68", "Overclock to 1.8 GHz", "No overclock"]))
+            model=combo(self._overclock_labels("")))
         group.add(self.overclock_row)
         self.antenna_row = Adw.ComboRow(
             title="CM4 WiFi antenna",
@@ -3179,8 +3202,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         group.add(self.checksum_row)
         self.copy_rom_row = Adw.ComboRow(
             title="Copy the Amiga's own ROM to fast RAM",
-            subtitle="The size of ROM to copy, in KB",
-            model=combo(["Off"] + [str(size) for size
+            model=combo(["Off"] + [f"{size} KB" for size
                                    in bootcfg.COPY_ROM_SIZES]))
         group.add(self.copy_rom_row)
         #  DF0: changes places with one drive, so the three are one choice
@@ -3220,8 +3242,8 @@ class ImagerWindow(Adw.ApplicationWindow):
         group.add(self.sd_low_row)
         self.sd_verbose_row = Adw.ComboRow(
             title="SD card driver log",
-            subtitle="Level 2 reports every request and is for debugging",
-            model=combo(["Quiet", "Some detail", "Every request"]))
+            model=combo(["Quiet", "Some detail",
+                         "Every request (for debugging)"]))
         group.add(self.sd_verbose_row)
         self.extra_row = Adw.EntryRow(title="Additional cmdline.txt options")
         group.add(self.extra_row)
@@ -5801,7 +5823,8 @@ class ImagerWindow(Adw.ApplicationWindow):
             target, is_device = self.file_row.path, False
 
         hdmi = bootcfg.HDMI_MODES[self.hdmi_row.get_selected()]
-        overclock = {0: None, 1: True, 2: False}[self.overclock_row.get_selected()]
+        overclock = ([None] + list(bootcfg.OVERCLOCK_CHOICES))[
+            self.overclock_row.get_selected()]
         antenna = {0: None, 1: True, 2: False}[self.antenna_row.get_selected()]
         vc4 = int(self.vc4_row.get_value())
         #  The USB socket decides two things that have to agree, and they are
@@ -6800,7 +6823,9 @@ class ImagerWindow(Adw.ApplicationWindow):
             if group == options.hdmi_group and mode_id == options.hdmi_mode:
                 self.hdmi_row.set_selected(index)
                 break
-        self.overclock_row.set_selected({None: 0, True: 1, False: 2}[options.overclock])
+        self.overclock_row.set_selected(
+            ([None] + list(bootcfg.OVERCLOCK_CHOICES)).index(options.overclock)
+            if options.overclock in bootcfg.OVERCLOCK_CHOICES else 0)
         self.antenna_row.set_selected(
             {None: 0, True: 1, False: 2}[options.cm4_external_antenna])
         self.vc4_row.set_value(options.vc4_mem or 0)

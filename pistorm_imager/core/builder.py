@@ -1955,7 +1955,8 @@ def _populate_boot(fs: Fat32, config: BuildConfig, emu68_files: list[Path],
                      f"{description}, so that setting is not on this card; "
                      f"Emu68 1.1 or later is needed for it")
 
-    options.apply_config(template, overlays=overlays, sd_overlay=sd_overlay)
+    options.apply_config(template, overlays=overlays, sd_overlay=sd_overlay,
+                         pi_model=config.pi().value)
     for setting, smallest in config.config_minimums().items():
         current = template.get(setting)
         try:

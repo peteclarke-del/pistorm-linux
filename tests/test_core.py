@@ -2127,3 +2127,68 @@ class DiagnosticOptions(unittest.TestCase):
                         bootcfg.BootOptions(bupiter=5)):
             with self.subTest(options):
                 self.assertTrue(options.problems())
+
+
+class OverclockPresets(unittest.TestCase):
+    """Named overclock presets per Pi model, in place of the one switch."""
+
+    SHIPPED = "kernel=Emu68\n#force_turbo=1\n#over_voltage=4\n#arm_freq=1800\n"
+
+    def written(self, preset, pi=""):
+        config = bootcfg.ConfigTxt(self.SHIPPED)
+        bootcfg.BootOptions(overclock=preset).apply_config(config, pi_model=pi)
+        return {line.split("=")[0]: line.split("=")[1]
+                for line in config.text().splitlines()
+                if "=" in line and not line.startswith("#")}
+
+    def test_the_old_switch_on_is_the_preset_it_wrote(self):
+        self.assertEqual(bootcfg.BootOptions(overclock=True).overclock, "mild")
+        self.assertEqual(self.written(True, "pi4"),
+                         {"kernel": "Emu68", "force_turbo": "1",
+                          "over_voltage": "4", "arm_freq": "1800"})
+
+    def test_the_old_switch_off_is_off(self):
+        self.assertEqual(bootcfg.BootOptions(overclock=False).overclock, "off")
+        self.assertEqual(self.written(False, "pi4"), {"kernel": "Emu68"})
+
+    def test_an_old_job_file_loads_as_a_preset(self):
+        from pistorm_imager.core import jobs
+        payload = jobs.to_dict(builder.BuildConfig(target="x.img"))
+        payload["config"]["boot_options"]["overclock"] = True
+        config = jobs.from_dict(payload)
+        self.assertEqual(config.boot_options.overclock, "mild")
+
+    def test_none_leaves_what_the_release_shipped(self):
+        config = bootcfg.ConfigTxt(self.SHIPPED)
+        bootcfg.BootOptions().apply_config(config, pi_model="pi4")
+        self.assertEqual(config.text(), self.SHIPPED)
+
+    def test_each_model_has_its_own_numbers(self):
+        self.assertEqual(self.written("max", "pi4")["arm_freq"], "2000")
+        self.assertEqual(self.written("max", "cm4")["arm_freq"], "2000")
+        self.assertEqual(self.written("max", "pi3")["arm_freq"], "1500")
+        self.assertEqual(self.written("mild", "pi3")["arm_freq"], "1450")
+
+    def test_an_unnamed_pi_gets_the_pi_4_numbers(self):
+        self.assertEqual(self.written("max")["arm_freq"], "2000")
+
+    def test_no_preset_goes_past_the_voltage_the_firmware_allows_without_force(self):
+        #  The documentation allows over_voltage above 6 only with
+        #  force_turbo=1 and, from 0 up, treats that as the warranty bit.
+        for preset, models in bootcfg.OVERCLOCK_PRESETS.items():
+            for pi, chosen in models.items():
+                with self.subTest(preset=preset, pi=pi):
+                    self.assertLessEqual(chosen.over_voltage, 6)
+
+    def test_every_preset_covers_every_pi_and_rises_with_its_name(self):
+        pis = set(bootcfg.SD_OVERLAYS)
+        for preset in ("mild", "max"):
+            self.assertEqual(set(bootcfg.OVERCLOCK_PRESETS[preset]), pis)
+        for pi in pis:
+            mild = bootcfg.OVERCLOCK_PRESETS["mild"][pi]
+            top = bootcfg.OVERCLOCK_PRESETS["max"][pi]
+            self.assertLess(mild.arm_freq, top.arm_freq)
+            self.assertLessEqual(mild.over_voltage, top.over_voltage)
+
+    def test_a_made_up_preset_is_refused(self):
+        self.assertTrue(bootcfg.BootOptions(overclock="turbo").problems())

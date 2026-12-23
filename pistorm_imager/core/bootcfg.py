@@ -206,6 +206,60 @@ BUPTEST_RANGE = (1, 2048)
 ONE_SLOT_VARIANT = "pistorm32lite"
 
 
+@dataclasses.dataclass(frozen=True)
+class Overclock:
+    """One overclock preset for one Raspberry Pi model, as config.txt keys."""
+
+    arm_freq: int
+    over_voltage: int
+
+
+#  Overclock presets, per Pi model.  Source: the Raspberry Pi documentation,
+#  "config.txt: Overclocking" (raspberrypi.com/documentation/computers/
+#  config_txt.html#overclocking).  It gives the stock ``arm_freq`` of each
+#  model (1400 for a 3B+, 1500 for a CM4 and a Pi 4B up to revision 1.3, 1800
+#  for a Pi 400) and the ``over_voltage`` rules this table keeps to:
+#  the range is -16 to 8, and anything above 6 needs ``force_turbo=1``.  No
+#  preset goes above 6.
+#
+#  Emu68 runs on the bare Pi with no cpufreq driver to raise the clock when
+#  the cores are busy, so every preset also sets ``force_turbo=1``.  The
+#  documentation says that setting ``force_turbo=1`` together with an
+#  ``over_voltage`` above 0 sets the SoC's permanent overclock bit.  That is
+#  why "off" is a preset of its own: it removes all three keys.
+#
+#  The 3A+ and 3B+ stock at 1400 MHz; the numbers are for them.  A Zero 2 W
+#  has a stock clock of 1000 MHz and shares the Pi 3 overlays here.
+OVERCLOCK_PRESETS: dict[str, dict[str, Overclock]] = {
+    "mild": {
+        "pi3": Overclock(1450, 2),
+        "pi4": Overclock(1800, 4),
+        "cm4": Overclock(1800, 4),
+    },
+    "max": {
+        "pi3": Overclock(1500, 4),
+        "pi4": Overclock(2000, 6),
+        "cm4": Overclock(2000, 6),
+    },
+}
+
+#  The presets a person can pick, in the order they are offered.  ``None`` is
+#  not one of them: it is "leave what Emu68 shipped".
+OVERCLOCK_CHOICES = ("mild", "max", "off")
+OVERCLOCK_LABELS = {"mild": "Mild", "max": "Maximum", "off": "No overclock"}
+
+#  The Pi assumed when none is named: the 4, which every board takes.
+DEFAULT_OVERCLOCK_PI = "pi4"
+
+
+def overclock_for(preset: str, pi_model: str = "") -> Overclock | None:
+    """The settings of ``preset`` on ``pi_model``; ``None`` for "off"."""
+    table = OVERCLOCK_PRESETS.get(preset)
+    if not table:
+        return None
+    return table.get(pi_model.strip().lower(), table[DEFAULT_OVERCLOCK_PI])
+
+
 #  Settings that Emu68 1.1 took out of cmdline.txt and gave to a device tree
 #  overlay.  These are not merely deprecated: the words are gone from the 1.1
 #  kernel, so a card written with them is a card where the setting does
@@ -283,7 +337,10 @@ class BootOptions:
     boot_delay: int | None = None
     gpu_mem: int | None = None
     total_mem: int | None = None               # MB
-    overclock: bool | None = None
+    #  A preset from OVERCLOCK_CHOICES, or None for whatever Emu68 shipped.
+    #  Jobs saved with the old on/off switch carry True and False, which
+    #  become the presets that switch wrote: "mild" and "off".
+    overclock: str | None = None
     cm4_external_antenna: bool | None = None
     #  Turn the Pi's onboard OTG socket into a host port.  Only meaningful
     #  where a USB stack is installed and pointed at unit 0 of xhci.device;
@@ -366,6 +423,12 @@ class BootOptions:
         wanted = [sd_overlay] if sd_overlay else sorted(set(SD_OVERLAYS.values()))
         return any(name in available for name in wanted)
 
+    def __post_init__(self) -> None:
+        if self.overclock is True:
+            self.overclock = "mild"
+        elif self.overclock is False:
+            self.overclock = "off"
+
     def sd_overlay_params(self, available: frozenset[str] = frozenset(),
                           sd_overlay: str = "") -> list[str]:
         """The SD card driver's overlay parameters, in the order written."""
@@ -414,6 +477,8 @@ class BootOptions:
         if self.sd_low_speed and self.sd_clock is not None:
             out.append("An SD card clock speed has no effect with the SD "
                        "card held at low speed. Choose one.")
+        if self.overclock is not None and self.overclock not in OVERCLOCK_CHOICES:
+            out.append(f"{self.overclock!r} is not an overclock preset.")
         low, high = CS_DIST_RANGE
         if self.cs_dist is not None and not low <= self.cs_dist <= high:
             out.append(f"The chip slowdown distance is {self.cs_dist}; it "
@@ -520,7 +585,7 @@ class BootOptions:
 
     def apply_config(self, config: ConfigTxt, *,
                      overlays: frozenset[str] = frozenset(),
-                     sd_overlay: str = "") -> ConfigTxt:
+                     sd_overlay: str = "", pi_model: str = "") -> ConfigTxt:
         if self.kernel:
             config.set("kernel", self.kernel)
         if self.boot_delay is not None:
@@ -541,10 +606,11 @@ class BootOptions:
         if self.overclock is not None:
             for key in ("force_turbo", "over_voltage", "arm_freq"):
                 config.comment_out(key)
-            if self.overclock:
+            chosen = overclock_for(self.overclock, pi_model)
+            if chosen:
                 config.set("force_turbo", "1")
-                config.set("over_voltage", "4")
-                config.set("arm_freq", "1800")
+                config.set("over_voltage", str(chosen.over_voltage))
+                config.set("arm_freq", str(chosen.arm_freq))
         if self.cm4_external_antenna is not None:
             config.set_antenna(self.cm4_external_antenna)
         if self.otg_mode is not None:

@@ -345,7 +345,8 @@ def _boot(config: builder.BuildConfig, plan: Plan) -> None:
     overlays = overlays or frozenset()
     sd_overlay = bootcfg.sd_overlay_for(config.pi_model)
     template = bootcfg.ConfigTxt("")
-    options.apply_config(template, overlays=overlays, sd_overlay=sd_overlay)
+    options.apply_config(template, overlays=overlays, sd_overlay=sd_overlay,
+                         pi_model=config.pi().value)
     for setting, smallest in config.config_minimums().items():
         template.set(setting, str(smallest))
     plan.config_txt = [line for line in template.text().splitlines()
