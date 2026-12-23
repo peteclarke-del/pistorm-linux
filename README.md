@@ -4287,8 +4287,17 @@ in the group called **Emu68 and the Pi**.
   `gic400.library` and `bcmpcie.library` with it, and `lspci`, which is how
   anybody answers "is the controller even being seen?" without guessing.
 
-Ticking the stack brings the driver, and MUI, which Trident's window is built
-from. Both are off by default: the driver's own authors warn that data
+There are two stacks to choose from, and a card carries one of them.
+**[Neptune](https://github.com/rondoval/neptune-usb-stack)** is the same
+author's maintained successor to the Poseidon backport. It is an incompatible
+fork, with its own library, class drivers and control panel, and it starts with
+the one command `C:USBStart >NIL: xhci.device <unit>`. It is the one to choose,
+and the only one that carries Bluetooth adapters. Poseidon stays for cards
+already built with it: a saved setup that names Poseidon keeps Poseidon. Ticking
+one switches the other off, and a build given both keeps the first.
+
+Ticking the stack brings the driver, and MUI, which the control panel's window
+is built from. Both are off by default: the driver's own authors warn that data
 corruption is possible in edge cases, so this is not something to turn on and
 then put the only copy of something on a memory stick.
 
@@ -4395,6 +4404,29 @@ partition beside it. The window itself is driven in `tests/test_gui_smoke.py`:
 a Pi 3 refuses the stack, a Pi 4 offers it, changing the socket moves the unit
 number and the `config.txt` line together, and turning the stack off takes both
 away again.
+
+## Bluetooth
+
+**[Harald](https://github.com/rondoval/harald)** is a Bluetooth service for
+AmigaOS 3.2: keyboards, mice and game controllers, and sound to Bluetooth
+headphones through AHI. It is in the **Emu68 and the Pi** group, off by
+default, and needs MUI for its preferences program.
+
+It reaches a controller two ways. The Pi 4 and CM4's own wireless chip needs
+nothing more than Harald (`btuart.device` and the chip's firmware, which are
+placed only for those two Pis; it has been tested on a CM4 only). A USB adapter
+needs Neptune as well, for its `bthci` class, so Harald cannot be combined with
+Poseidon: ticking it with Poseidon on is refused with that reason, and a build
+given both is rejected. Where both Harald and Neptune are chosen, Neptune's
+`C:USBStart` line is written first and Harald's `C:Harald >NIL: start` after
+it, whichever was ticked first. The sound driver and its mode file are placed
+only when AHI is on the card. Harald's firmware comes with the vendors'
+licences, which are kept beside it.
+
+Both Neptune and Harald follow the choice of when installers run. Installed now,
+the build copies what their installers would. Run on the first boot or left in
+`Storage/Install`, their archives are staged whole and `Install` then
+`Install-Harald` run in that order, writing their own startup lines.
 
 ## Wired networking, a stack that can be fetched, and NVMe
 

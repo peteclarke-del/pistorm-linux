@@ -3511,7 +3511,9 @@ CATALOGUE: list[Package] = [
              ("Prefs/NeptuneUSB.info", "Prefs"),
              ("Prefs/Presets/Neptune", "Prefs/Presets/Neptune"),
              #  The safe-eject menu. A USB drive pulled out with a write still
-             #  buffered loses the write, so this is not an ornament.
+             #  buffered loses the write, so this is not an ornament. In the
+             #  68060 archive this one member fails its checksum, so unpack()
+             #  leaves it out with a warning and that card has the icon only.
              ("WBStartup/USBEject", "WBStartup"),
              ("WBStartup/USBEject.info", "WBStartup")),
             #  The translations are left out, for the reason Poseidon's are:
