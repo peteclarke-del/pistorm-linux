@@ -280,6 +280,15 @@ class TestMachineSetup(unittest.TestCase):
         (disks / "System" / "S").mkdir()
         (disks / "System" / "C" / "WHDLoad").write_bytes(b"whdload")
         (disks / "System" / "C" / "lha").write_bytes(b"lha")
+        #  PiMiga carries the PFS3 handler its drives need in L:, and the
+        #  cache it would be kept in stays out of the user's own.
+        (disks / "System" / "L").mkdir()
+        (disks / "System" / "L" / "pfs3aio").write_bytes(
+            b"\x00\x00\x03\xf3" + b"\x00" * 512)
+        cache = emu68._CACHE
+        emu68._CACHE = self.folder / "cache"
+        emu68._CACHE.mkdir()
+        self.addCleanup(setattr, emu68, "_CACHE", cache)
         (disks / "System" / "Expansion" / "WHDLoad").mkdir(parents=True)
         (disks / "Games" / "WHDLOAD" / "AGA").mkdir(parents=True)
         (disks / "Games" / "WHDLOAD" / "OCS").mkdir(parents=True)

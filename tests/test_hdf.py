@@ -1,4 +1,5 @@
 """Tests for hard disk image import/export and the PiStorm compatibility repair."""
+import atexit
 import dataclasses
 import shutil
 import sys
@@ -16,10 +17,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from emu68_stub import EMU68  # noqa: E402
 
 QUIET = Progress()
-#  The handler embedded in the RDB where one has been cached; these tests are
-#  about what goes onto the drives, and build just as well without it, as a
-#  clean machine has to.
-PFS3_HANDLER = str(presets.cached_pfs3_handler() or "")
+#  A stand-in PFS3 handler for the RDB. These tests are about what goes onto
+#  the drives, and a PFS3 drive is refused without a handler to embed, so one
+#  is supplied rather than taken from whatever this machine has cached.
+_HANDLER_DIR = Path(tempfile.mkdtemp(prefix="pistorm-pfs3-"))
+atexit.register(shutil.rmtree, _HANDLER_DIR, ignore_errors=True)
+PFS3_HANDLER = str(_HANDLER_DIR / "pfs3aio")
+Path(PFS3_HANDLER).write_bytes(b"\x00\x00\x03\xf3" + b"\x00" * 512)
 
 
 class _Scratch(unittest.TestCase):
