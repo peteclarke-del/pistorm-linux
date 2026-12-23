@@ -33,6 +33,15 @@ def stage_emu68(config: builder.BuildConfig, progress: Progress) -> Path | None:
     return root
 
 
+def stage_pfs3(config: builder.BuildConfig, progress: Progress
+               ) -> builder.BuildConfig:
+    """Fetch a missing PFS3 handler as the ordinary user, so the privileged
+    writer does not need the network."""
+    staged = dataclasses.replace(config)
+    builder.ensure_pfs3_handler(staged, progress)
+    return staged
+
+
 #  Where the kernel says what is mounted, and how.
 MOUNTINFO = Path("/proc/self/mountinfo")
 
