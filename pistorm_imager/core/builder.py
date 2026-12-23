@@ -2290,7 +2290,7 @@ def _amiga_bytes(text: str) -> bytes:
 
     File names come off the host with ``surrogateescape``: a byte that is not
     valid UTF-8 arrives as a lone surrogate, and MUI's ``Locale/Catalogs``
-    holds several - ``fran\udce7ais`` among them.  A plain latin-1 encode
+    holds several - ``fran\\udce7ais`` among them.  A plain latin-1 encode
     raises on those, which ended an hour-long build at its very last step.
     Encoding them back through ``surrogateescape`` restores the original byte,
     which is the byte the Amiga had in the first place.

@@ -796,7 +796,7 @@ def _printable(path: str) -> str:
 
     Names Linux could not decode arrive as surrogate escapes, which no stream
     can encode and nobody can read: a log line about
-    "Locale/Countries/espa\udcf1a.country" names no file the user recognises.
+    "Locale/Countries/espa\\udcf1a.country" names no file the user recognises.
     Each part is shown as what it says, which is also what it will be called on
     the Amiga.  Parts are taken one at a time because a single tree can hold
     both spellings, and reading the whole path in either would garble the other.
