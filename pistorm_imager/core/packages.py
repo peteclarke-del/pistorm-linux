@@ -50,7 +50,7 @@ AMINET = "https://aminet.net/"
 #  once so that the packages taking files out of it cannot end up on four
 #  different releases of it, each expecting a layout the others do not have.
 DRIVER_STACK = ("https://github.com/rondoval/emu68-driver-stack/releases/"
-                "download/v2.1.1/emu68-drivers-2.1.1.lha")
+                "download/v2.4.2/emu68-drivers-2.4.2.lha")
 DRIVER_STACK_SOURCE = "https://github.com/rondoval/emu68-driver-stack/releases"
 #  The same release, built against the unmerged JIT cache extensions that the
 #  experimental Emu68 kernel carries. Its drivers do the cache housekeeping
@@ -58,8 +58,8 @@ DRIVER_STACK_SOURCE = "https://github.com/rondoval/emu68-driver-stack/releases"
 #  their own installer refuses to run on a kernel without it, so this build is
 #  taken only when that kernel is the one going onto the card.
 DRIVER_STACK_RANGEOPS = ("https://github.com/rondoval/emu68-driver-stack/"
-                         "releases/download/v2.1.1/"
-                         "emu68-drivers-2.1.1-rangeops.lha")
+                         "releases/download/v2.4.2/"
+                         "emu68-drivers-2.4.2-rangeops.lha")
 #  Kernel flavour -> the build of the stack that belongs with it. The empty
 #  key is an official Emu68, which is nearly every card.
 DRIVER_STACK_BUILDS = {"": DRIVER_STACK, "rangeops": DRIVER_STACK_RANGEOPS}
@@ -3394,11 +3394,10 @@ CATALOGUE: list[Package] = [
         category=Category.HARDWARE,
         download=Download(
             DRIVER_STACK,
-            #  The archive carries two builds of xhci.device under the same
-            #  name: the one at DEVS/ speaks Poseidon 6.x's context interface
-            #  and the one under Storage/ speaks the older per-transfer one.
-            #  They cannot coexist - the file name is the same - and the stack
-            #  installed here is 6.x, so it is the DEVS/ one that goes on.
+            #  The archive carries xhci.device (6.x, Neptune's context
+            #  interface, which Poseidon 6.x backport speaks too) and
+            #  xhci-legacy.device beside it for the classic Poseidon 4.x. No
+            #  stack in this catalogue is 4.x, so only the first goes on.
             (("DEVS/USBHardware/xhci.device", "Devs/USBHardware"),
              #  gic400.library is the interrupt controller every driver in
              #  this stack needs, and bcmpcie.library is the PCIe bus - which
@@ -3610,19 +3609,19 @@ CATALOGUE: list[Package] = [
         category=Category.NETWORK,
         download=Download(
             DRIVER_STACK,
-            #  The classic SANA-II driver, which rides in the archive under
-            #  Storage/. The other build in the same archive is the zero-copy
-            #  netdev one, which only the bundled stack can open and which is
-            #  slower than this on an official Emu68 - its speed comes from
-            #  cache extensions that are not in Emu68 upstream.
-            (("Storage/DEVS/Networks/genet.device", "Devs/Networks"),
+            #  One driver serves every stack: lwip-amiga through its netdev
+            #  interface, Roadshow, AmiTCP and Miami through SANA-II.
+            (("DEVS/Networks/genet.device", "Devs/Networks"),
              #  The interrupt controller library every driver in this stack
              #  needs. An Emu68 carrying its own copy uses that one instead,
              #  and this file is simply never opened.
              ("LIBS/gic400.library", "Libs"),
              #  How anybody answers "is it seeing any packets?" without
              #  guessing.
-             ("Storage/C/genet-stats", "C")),
+             ("C/genet-stats", "C"),
+             #  The driver's own counters and link state, which work beside
+             #  either interface.
+             ("C/netdev-stats", "C")),
             #  The interface file the driver's own documentation gives, with
             #  its author's tuning left as it was written.
             write=(Written("genet", "Devs/NetInterfaces",
@@ -3674,6 +3673,8 @@ CATALOGUE: list[Package] = [
              ("C/traceroute", "C"),
              ("C/NetLogViewer", "C"),
              ("C/NetLogViewer.info", "C"),
+             ("C/NetSpeed", "C"),
+             ("C/NetSpeed.info", "C"),
              #  The commented template for describing some other Ethernet
              #  card. Storage is the inactive drawer, so it can never be
              #  picked up by the boot line that globs Devs/NetInterfaces.

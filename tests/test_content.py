@@ -748,18 +748,12 @@ class TheRaspberryPisOwnEthernetSocket(unittest.TestCase):
     def setUp(self):
         self.package = packages.CATALOGUE_BY_KEY["genet"]
 
-    def test_it_is_the_sana_two_driver_that_is_installed(self):
-        """The archive carries two builds of the same driver under one name.
-
-        The zero-copy netdev build can only be opened by the stack bundled
-        with it, and on an official Emu68 it is *slower* than this one: its
-        speed comes from cache extensions that are not in Emu68 upstream. The
-        classic SANA-II build works with Roadshow, AmiTCP, Miami and the
-        bundled stack alike, which is why it is the one taken.
-        """
+    def test_it_is_the_one_driver_every_stack_opens(self):
+        """From 2.4 the archive carries a single genet.device, for netdev and
+        SANA-II alike, in DEVS/ and no longer under Storage/."""
         sources = [inside for inside, _dest in self.package.download.items]
         driver = [s for s in sources if s.endswith("genet.device")]
-        self.assertEqual(driver, ["Storage/DEVS/Networks/genet.device"])
+        self.assertEqual(driver, ["DEVS/Networks/genet.device"])
 
     def test_it_asks_for_the_hardware_that_decides_it(self):
         #  The socket is on the Pi, and only two of the three have this one.
