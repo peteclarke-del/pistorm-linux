@@ -99,6 +99,12 @@ class Fetching(unittest.TestCase):
             problems = self.config().validate()
         self.assertTrue(any("PFS3" in p and "handler" in p for p in problems))
 
+    def test_the_summary_promises_a_fetch_only_when_one_can_happen(self):
+        with mock.patch.object(packages, "_extractor", return_value="7z"):
+            self.assertIn("fetched from Aminet when", presets.pfs3_missing())
+        with mock.patch.object(packages, "_extractor", return_value=None):
+            self.assertIn("cannot be fetched", presets.pfs3_missing())
+
     def test_no_fetch_when_a_handler_is_given_or_cached(self):
         given = self.root / "given"
         given.write_bytes(HANDLER)

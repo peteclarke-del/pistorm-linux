@@ -1794,9 +1794,8 @@ class ImagerWindow(Adw.ApplicationWindow):
                 f"will not mount.")
         elif not found.pfs3_donor and not self.quick_donor.path:
             self.quick_donor.set_subtitle(
-                "None found. pfs3aio is fetched from Aminet when the card "
-                "is built, or choose an .hdf or card image that contains "
-                "PFS3.")
+                f"{presets.pfs3_missing().capitalize()}. Or choose an .hdf "
+                f"or card image that contains PFS3.")
         self._quick_preview()
         return False
 

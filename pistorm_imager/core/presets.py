@@ -123,6 +123,14 @@ def fetch_pfs3_handler(progress) -> Path:
     return path
 
 
+def pfs3_missing() -> str:
+    """What happens to a card whose PFS3 drives have no handler found."""
+    if builder.pfs3_fetch_possible():
+        return "none found; pfs3aio is fetched from Aminet when the card is built"
+    return ("none found, and pfs3aio cannot be fetched from Aminet without "
+            "7z or lha installed")
+
+
 def find_pfs3_handler(extra_folders: list[str] | None = None) -> tuple[Path, str] | None:
     """Locate a PFS3 handler, returning (path, where it came from).
 
@@ -425,8 +433,7 @@ def describe(config: builder.BuildConfig, detected: Detected) -> str:
         #  The RDB is the image's, but the handler still has to be in it or
         #  nothing mounts, and the repair pass puts one there.
         if pfs3 and not config.pfs3_binary:
-            lines.append("PFS3 handler: none found; pfs3aio is fetched from "
-                         "Aminet when the card is built")
+            lines.append(f"PFS3 handler: {pfs3_missing()}")
         elif pfs3:
             lines.append(f"PFS3 handler: found "
                          f"({Path(config.pfs3_binary).name})")
@@ -475,8 +482,7 @@ def describe(config: builder.BuildConfig, detected: Detected) -> str:
         origin = detected.pfs3_source or Path(config.pfs3_binary).name
         lines.append(f"PFS3 handler: found ({origin})")
     elif has_pfs3:
-        lines.append("PFS3 handler: none found; pfs3aio is fetched from "
-                     "Aminet when the card is built")
+        lines.append(f"PFS3 handler: {pfs3_missing()}")
     return "\n".join(lines)
 
 
