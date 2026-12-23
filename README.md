@@ -2096,6 +2096,12 @@ What it looks for, and fixes where it can:
   Kickstart provides. PFS3 is the usual case; the handler can be lifted out of
   any other image that has one, and a PFS3 and PDS3 handler are the same binary,
   so either satisfies a partition asking for the other.
+  When no handler is found anywhere, the build fetches **pfs3aio** from Aminet
+  (`disk/misc/pfs3aio.lha`) before it touches the card, keeps it in the cache and
+  embeds it. It is Toni Wilen's PFS3 All-In-One, built from the open source PFS3
+  by Michiel Pelt (Copyright (c) 2011, Michiel Pelt) under a 4-clause BSD
+  licence. The app downloads it and does not ship it. Sources:
+  <https://github.com/tonioni/pfs3aio>.
 * **No partition marked bootable**, **duplicate device names**, a
   `SectorsPerBlock` other than 1, zero reserved blocks or zero buffers.
 * **Overlapping partitions, partitions past the end of the drive, a partition
