@@ -4,6 +4,7 @@ share a card with, hold for every package the catalogue has now or gets later.
 Nothing here names a package except to prove the checks reach one that
 matters. A rule is stated once and run against every package and every pair.
 """
+import itertools
 import sys
 import unittest
 from pathlib import Path
@@ -258,6 +259,199 @@ class RivalsAreNeverRequiredTogether(unittest.TestCase):
                     if clash.refused:
                         with self.subTest(package=package.key, brought=key):
                             self.assertNotIn(clash.other, brought)
+
+
+class EveryPairIsHeldToItsRules(unittest.TestCase):
+    """Every pair of packages, ticked together, as a job or the command line
+    would name them."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.pairs = list(itertools.combinations(CATALOGUE, 2))
+
+    def refused_by_data(self, a, b):
+        """Whether the catalogue says these cannot be on one card, with what
+        each brings."""
+        mine, theirs = packages.expand([a.key]), packages.expand([b.key])
+        for one, other in ((mine, theirs), (theirs, mine)):
+            for key in one:
+                for clash in BY_KEY[key].clashes:
+                    if clash.refused and clash.other in other:
+                        return True
+        return False
+
+    @staticmethod
+    def required(key, seen=None):
+        """What ``key`` requires outright, not counting a job anything may do."""
+        seen = [] if seen is None else seen
+        for need in BY_KEY[key].requires:
+            if need not in seen:
+                seen.append(need)
+                EveryPairIsHeldToItsRules.required(need, seen)
+        return seen + [key]
+
+    def test_a_refused_pair_is_refused_and_a_clean_pair_is_not(self):
+        for a, b in self.pairs:
+            if not self.refused_by_data(a, b):
+                continue
+            for keys in ([a.key, b.key], [b.key, a.key]):
+                with self.subTest(keys):
+                    self.assertTrue(packages.refused_pairs(keys))
+                    self.assertTrue(config(keys).validate())
+
+    def test_rivals_needed_by_something_are_refused(self):
+        """A needs X, B is X's rival: the card cannot have both."""
+        for a, b in self.pairs:
+            for needer, rival in ((a, b), (b, a)):
+                brought = self.required(needer.key)
+                if rival.key in brought or rival.role not in \
+                        packages.EXCLUSIVE_ROLES:
+                    continue
+                if any(BY_KEY[k].role == rival.role and k != needer.key
+                       for k in brought):
+                    with self.subTest(needer=needer.key, rival=rival.key):
+                        self.assertTrue(packages.refused_pairs(
+                            [needer.key, rival.key]))
+
+    def test_exclusive_rivals_named_together_leave_one(self):
+        for a, b in self.pairs:
+            if a.role != b.role or a.role not in packages.EXCLUSIVE_ROLES:
+                continue
+            if b.key in packages.expand([a.key]) \
+                    or a.key in packages.expand([b.key]):
+                continue
+            for keys in ([a.key, b.key], [b.key, a.key]):
+                with self.subTest(keys):
+                    got = packages.expand(keys)
+                    self.assertEqual(
+                        [k for k in got if BY_KEY[k].role == a.role],
+                        [keys[0]])
+                    said = " ".join(config(keys).concerns())
+                    self.assertIn("cannot share a card", said)
+
+    def test_an_advised_clash_is_always_said(self):
+        for package in CATALOGUE:
+            for clash in package.clashes:
+                if clash.refused:
+                    continue
+                a, b = package.key, clash.other
+                if self.refused_by_data(package, BY_KEY[b]):
+                    continue
+                for keys in ([a, b], [b, a]):
+                    expanded = packages.expand(keys)
+                    if a not in expanded or b not in expanded:
+                        continue                   # settled as rivals
+                    with self.subTest(keys):
+                        made = config(keys, against_advice=[a, b])
+                        said = " ".join(made.concerns())
+                        self.assertIn("not advised", said)
+                        self.assertIn(BY_KEY[a].label if keys[0] == b
+                                      else BY_KEY[b].label, said)
+
+    def test_two_that_share_a_job_are_said(self):
+        for a, b in self.pairs:
+            if not a.role or a.role != b.role \
+                    or a.role in packages.EXCLUSIVE_ROLES:
+                continue
+            with self.subTest(a.key + " " + b.key):
+                said = " ".join(config([a.key, b.key],
+                                       against_advice=[a.key, b.key]
+                                       ).concerns())
+                self.assertIn(a.label, said)
+                self.assertIn(b.label, said)
+
+
+class TheDefaultCardIsClean(unittest.TestCase):
+    def check(self, keys, hw, where):
+        got = packages.expand(keys)
+        self.assertEqual(packages.refused_pairs(keys), [], where)
+        for role in packages.EXCLUSIVE_ROLES:
+            self.assertLessEqual(
+                len([k for k in got if BY_KEY[k].role == role]), 1,
+                (role, where))
+        for key in got:
+            self.assertTrue(suits(BY_KEY[key], hw), (key, where))
+        for key in got:
+            package = BY_KEY[key]
+            for need in package.requires:
+                self.assertIn(need, got, (key, need, where))
+            for role in package.requires_role:
+                self.assertTrue(any(BY_KEY[k].role == role for k in got),
+                                (key, role, where))
+
+    def test_the_suggested_set_everywhere(self):
+        done = set()
+        for hw in hardware():
+            if hw["cpu"] not in (Cpu.M68000, Cpu.M68040) \
+                    or hw["emu68_tag"] == "v1.0.0" or hw["emu68"] is None:
+                continue
+            for release in SUGGEST_RELEASES:
+                where = (hw["machine"].key, hw["display"], hw["pi"],
+                         hw["cpu"], hw["emu68_tag"], hw["emu68"], release)
+                keys = packages.suggested(
+                    hw["machine"], hw["display"], networking=True,
+                    pi=hw["pi"], cpu=hw["cpu"], emu68_tag=hw["emu68_tag"],
+                    release=release, emu68=hw["emu68"])
+                if (tuple(keys), where[1:4]) not in done:
+                    done.add((tuple(keys), where[1:4]))
+                    self.check(keys, hw, where)
+
+    def test_the_ticks_a_fresh_window_starts_with(self):
+        for hw in hardware():
+            keys = [p.key for p in CATALOGUE
+                    if p.default and suits(p, hw)]
+            self.check(keys, hw, (hw["machine"].key, hw["display"]))
+
+
+class AJobOrTheCommandLineCannotCarryWhatDoesNotSuit(unittest.TestCase):
+    CARDS = (
+        dict(machine_key="a500", accelerator="stock", package_display="native",
+             rtg_display=False, native_display=True),
+        dict(machine_key="a600", accelerator="accelerator",
+             accelerator_cpu="68020", package_display="native",
+             rtg_display=False, native_display=True),
+        dict(machine_key="a1200", accelerator="pistorm", pi_model="pi3",
+             package_display="native", rtg_display=False,
+             native_display=True),
+        dict(machine_key="a1200", accelerator="pistorm", pi_model="pi4",
+             package_display="rtg", rtg_display=True),
+        dict(machine_key="a1200", accelerator="pistorm", pi_model="cm4",
+             package_display="both", rtg_display=True),
+    )
+
+    def made(self, keys, card, **extra):
+        return builder.BuildConfig(target="/tmp/card.img", variant="pistorm",
+                                   package_keys=list(keys), **card, **extra)
+
+    def test_what_does_not_suit_is_refused_by_the_check_before_a_build(self):
+        for card in self.CARDS:
+            for package in CATALOGUE:
+                made = self.made([package.key], card)
+                left_out = package.label in made.unsuited_packages()
+                said = " ".join(made.validate())
+                with self.subTest(card=card, package=package.key):
+                    if left_out:
+                        self.assertIn(package.label, said)
+                        self.assertIn("cannot go on this card", said)
+                    else:
+                        self.assertNotIn("cannot go on this card", said)
+
+    def test_what_a_package_needs_that_does_not_suit_is_refused_with_it(self):
+        for card in self.CARDS:
+            for package in CATALOGUE:
+                made = self.made([package.key], card)
+                if package.label in made.unsuited_packages():
+                    continue
+                for key in packages.expand([package.key]):
+                    with self.subTest(card=card, package=package.key,
+                                      needs=key):
+                        self.assertNotIn(
+                            BY_KEY[key].label, made.unsuited_packages())
+
+    def test_insisting_on_it_is_the_users_word(self):
+        card = self.CARDS[0]
+        made = self.made(["cardreset"], card, against_advice=["cardreset"])
+        self.assertNotIn("cannot go on this card", " ".join(made.validate()))
 
 
 if __name__ == "__main__":
