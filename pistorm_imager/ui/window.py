@@ -24,7 +24,7 @@ from .. import APPLICATION_NAME, __version__  # noqa: E402
 from ..core import (amigacd, amigaos, boingbag, bootaddon, bootcfg,  # noqa: E402
                     builder, content, devices,
                     distributions,
-                    emu68, famios, hdfcheck, jobs, kickstart, machines, packages,
+                    emu68, famios, firstboot, hdfcheck, jobs, kickstart, machines, packages,
                     pimiga, prepare, presets, suggest)
 from ..core.util import (GIB, Progress, describe_size,  # noqa: E402
                          exact_size_text, human_size,  # noqa: E402
@@ -89,6 +89,12 @@ MODES = [
 ]
 
 FILESYSTEMS = ["PFS3", "PDS3", "FFS-INTL", "FFS", "SFS"]
+INSTALLER_CHOICES = {
+    firstboot.NOW: "Now: install what the build can; the rest run on the "
+                   "first boot",
+    firstboot.FIRST_BOOT: "On the first boot: every installer runs then",
+    firstboot.LEAVE: "Leave them in Storage/Install to run by hand",
+}
 
 #  The steps a task can take, as the pages that hold them: the stack name,
 #  then the title and icon the switcher shows.
@@ -237,6 +243,7 @@ KEPT_ACROSS_QUICK_SETUP = (
     "accelerator", "accelerator_cpu", "amiga_only",
     "os_cd", "os_cd_release", "os_cd_options", "boingbag_archives",
     "boingbags", "boingbag_emulator", "famios_licence_accepted",
+    "installers",
     #  Which Raspberry Pi is plugged into the board, which of its USB sockets
     #  the Amiga was given, how much chip RAM is fitted and what is going onto
     #  the boot partition are facts about somebody's hardware and their
@@ -2387,6 +2394,15 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.replace_older_row.connect("notify::active",
                                        lambda *_a: self._update_summary())
         self.packages_group.add(self.replace_older_row)
+        #  One question for every installer on the card, FamiOS's included.
+        self.installers_row = Adw.ComboRow(
+            title="When installers run",
+            model=combo(list(INSTALLER_CHOICES.values())))
+        show_full_value(self.installers_row)
+        self.installers_row.connect("notify::selected",
+                                    lambda *_a: self._installers_changed())
+        self.packages_group.add(self.installers_row)
+        self._show_famios_when()
         #  What a fresh window starts with is the same recommendation the
         #  "suggest a set" button makes, for the machine and screen the
         #  window opens on.  Ticking ``package.default`` directly is what let
@@ -2702,6 +2718,37 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.software_list.invalidate_filter()
         self.software_list.invalidate_headers()
 
+    def _installers_choice(self) -> str:
+        row = getattr(self, "installers_row", None)
+        keys = list(INSTALLER_CHOICES)
+        return keys[row.get_selected()] if row is not None \
+            and row.get_selected() < len(keys) else firstboot.DEFAULT
+
+    def _installers_says(self, package: packages.Package) -> str:
+        """What will happen to a package, under the choice made."""
+        if packages.installs_itself(package):
+            return firstboot.SAYS[self._installers_choice()]
+        if package.download is None:
+            return ""
+        return firstboot.SAYS_COPIED
+
+    def _installers_changed(self) -> None:
+        self._show_famios_when()
+        self._update_summary()
+
+    def _show_famios_when(self) -> None:
+        """Keep the FamiOS switch in step with the installers choice."""
+        row = self.os_cd_options.get(amigacd.FAMIOS.key)
+        if row is not None:
+            says = {firstboot.NOW: "Installed while the card is built.",
+                    firstboot.FIRST_BOOT: "Its installer runs on the first "
+                                          "boot.",
+                    firstboot.LEAVE: "Its installer is left in "
+                                     "Storage/Install."}
+            row.set_subtitle(self._as_markup(
+                f"{amigacd.FAMIOS.description} "
+                f"{says[self._installers_choice()]}"))
+
     def _describe_software(self, key: str) -> None:
         """Say what a package is, and what it is tied to, in the details strip."""
         package = packages.CATALOGUE_BY_KEY[key]
@@ -2724,6 +2771,9 @@ class ImagerWindow(Adw.ApplicationWindow):
             ties.append("Needed by: " + ", ".join(needed_by) + ".")
         if ties:
             text += "\n<i>" + GLib.markup_escape_text("  ".join(ties)) + "</i>"
+        says = self._installers_says(package)
+        if says:
+            text += "\n" + GLib.markup_escape_text(says + ".")
         self.software_details.set_markup(text)
 
     def _count_software(self) -> None:
@@ -5481,6 +5531,7 @@ class ImagerWindow(Adw.ApplicationWindow):
             os_cd_options=self._os_cd_chosen_options(),
             famios_licence_accepted=(self._famios_wanted()
                                      and self.famios_licence.get_active()),
+            installers=self._installers_choice(),
             boingbag_archives=self._boingbag_archives(),
             boingbags=self._chosen_boingbags(),
             boingbag_emulator=self.boingbag_emulator.get_active(),
@@ -6202,6 +6253,8 @@ class ImagerWindow(Adw.ApplicationWindow):
             for key, row in self.os_cd_options.items():
                 row.set_active(key in config.os_cd_options)
         self.famios_licence.set_active(config.famios_licence_accepted)
+        self.installers_row.set_selected(
+            list(INSTALLER_CHOICES).index(firstboot.valid(config.installers)))
         self.boingbag_emulator.set_active(config.boingbag_emulator)
         #  The community pack is a switch rather than a name in the list, so
         #  it is read back from whether the list carries it.

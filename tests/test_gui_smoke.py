@@ -670,6 +670,12 @@ def on_activate(app: ImagerApplication) -> None:
                   and not any("licence" in m
                               for m in window._missing_choices()),
                   "and takes the acceptance")
+            check(window.gather().installers == "now",
+                  "installers run now, and on the first boot, by default")
+            window.installers_row.set_selected(2)
+            check(window.gather().installers == "leave",
+                  "and the one question about them reaches the build")
+            window.installers_row.set_selected(0)
             for row in asked.values():
                 row.set_active(False)
             check(window.gather().os_cd_options == [],

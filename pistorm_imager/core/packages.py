@@ -1363,7 +1363,8 @@ CATALOGUE: list[Package] = [
         "commodities. Patches the system, so it installs itself on the Amiga.",
         category=Category.SPEED,
         download=Download("util/cdity/MCP130.lha", stage=STAGING + "/MCP"),
-        note="Run its Installer from Storage/Install on the Amiga.",
+        note="Its Installer is staged in Storage/Install and run on the "
+             "first boot, unless you chose otherwise.",
         os_advice=(
             OsAdvice(on=('3.2',),
                      why='The AmigaOS 3.2 FAQ names MCP among the system hacks it warns may crash the machine.',
@@ -1388,7 +1389,8 @@ CATALOGUE: list[Package] = [
         category=Category.LOOK,
         download=Download("util/boot/ToolsDaemon22.lha",
                           stage=STAGING + "/ToolsDaemon"),
-        note="Run its patch script from Storage/Install on the Amiga.",
+        note="Its patch script is staged in Storage/Install and run on the "
+             "first boot, unless you chose otherwise.",
         os_advice=(
             OsAdvice(on=('3.5', '3.9'),
                      why='It does not work with the workbench.library of 3.5 BoingBag 2 and later.',
@@ -1461,7 +1463,8 @@ CATALOGUE: list[Package] = [
         category=Category.LOOK,
         download=Download("util/wb/VisualPrefs.lha",
                           stage=STAGING + "/VisualPrefs"),
-        note="Run its Installer from Storage/Install on the Amiga.",
+        note="Its Installer is staged in Storage/Install and run on the "
+             "first boot, unless you chose otherwise.",
         default=True,
         os_advice=(
             OsAdvice(on=('3.2',),
@@ -1520,7 +1523,8 @@ CATALOGUE: list[Package] = [
         "Patches the system, so it installs itself on the Amiga.",
         category=Category.LOOK,
         download=Download("util/wb/NewIcons46.lha", stage=STAGING + "/NewIcons"),
-        note="Run its Installer from Storage/Install on the Amiga.",
+        note="Its Installer is staged in Storage/Install and run on the "
+             "first boot, unless you chose otherwise.",
         role="default icons",
         os_advice=(
             OsAdvice(on=('3.5', '3.9'),
@@ -1895,8 +1899,9 @@ CATALOGUE: list[Package] = [
         #  its script picks between three builds of every module for the
         #  machine it finds, and replacing the desktop half-way is how a card
         #  stops booting.
-        note="Unpacked into Storage/Install/Scalos - staged, not installed. "
-             "Run its Install.Scalos on the Amiga: it chooses between three "
+        note="Unpacked into Storage/Install/Scalos, and its Install.Scalos "
+             "is run on the first boot unless you chose otherwise: it "
+             "chooses between three "
              "builds of each module for the machine it finds, which cannot "
              "be decided from here. Check the version first if your drive "
              "already carries Scalos - Aminet's is 1.2b from February 2000, "
