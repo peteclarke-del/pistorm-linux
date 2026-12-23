@@ -85,6 +85,25 @@ class Runner(unittest.TestCase):
         self.assertIn("SYS:WBStartup/FirstBoot.info", text)
         self.assertTrue(text.startswith("; Written by the PiStorm imager"))
 
+    def test_failures_do_not_stop_the_script(self):
+        text = firstboot.render([firstboot.Job("A", "X", "Install_A")])
+        self.assertLess(text.index("FailAt 21"), text.index("Installer \""))
+        self.assertNotIn("If ERROR", text)
+
+    def test_missing_installer_keeps_the_runner(self):
+        text = firstboot.render([firstboot.Job("A", "X", "Install_A")])
+        missing = text.split("If WARN")[1].split("Else")[0]
+        self.assertIn("Set left 1", missing)
+
+    def test_icon_carries_a_stack(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pairs = firstboot.write(Path(tmp),
+                                    [firstboot.Job("A", "X", "Install")])
+            icon = Path(pairs[1][0]).read_bytes()
+            import struct
+            self.assertEqual(struct.unpack_from(">I", icon, 74)[0],
+                             firstboot.STACK)
+
     def test_famios_goes_last(self):
         jobs = [firstboot.Job("FamiOS", "Storage/Install/FamiOS", "Install"),
                 firstboot.Job("A", "Storage/Install/A", "Install_A")]

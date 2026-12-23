@@ -19,6 +19,8 @@ from . import amigainfo
 DRAWER = "WBStartup"
 NAME = "FirstBoot"
 #  One file per finished installer, kept where an interrupted boot finds them.
+#  Installer scripts such as Scalos need more than the default 4096 bytes.
+STACK = 16384
 STATE = "ENVARC:FirstBoot"
 SYSTEM = "SYS:"
 
@@ -36,6 +38,8 @@ SAYS = {
     FIRST_BOOT: "Installed on the first boot, by its own installer",
     LEAVE: "Its installer is left in Storage/Install, to run by hand",
 }
+SAYS_ELSEWHERE = ("Kept on another drive, so its installer is left in "
+                  "Storage/Install, to run by hand")
 SAYS_INSTALLED = "Installed while the card is built"
 SAYS_COPIED = "Copied while the card is built; it has no installer"
 
@@ -86,6 +90,10 @@ def render(jobs: list[Job]) -> str:
         "; its icon when they have all been run. An installer that is",
         "; cancelled is offered again on the next boot.",
         "",
+        #  Installer returns 5 (WARN) when cancelled and 10 or more (ERROR)
+        #  when it fails; without this the script would stop at the first
+        #  failure and the later installers would never be offered.
+        "FailAt 21",
         "Set left 0",
         f"If NOT EXISTS {STATE}",
         f"  MakeDir >NIL: {STATE}",
@@ -94,6 +102,7 @@ def render(jobs: list[Job]) -> str:
         "If WARN",
         '  RequestChoice >NIL: "First boot" "Installer is not on this system,*n'
         'so its installers were left in Storage/Install." "OK"',
+        "  Set left 1",
         "Else",
     ]
     for number, job in enumerate(jobs, 1):
@@ -102,7 +111,7 @@ def render(jobs: list[Job]) -> str:
             f"  If NOT EXISTS {STATE}/{number}",
             f"    CD {_quote(SYSTEM + job.drawer)}",
             f"    {_command(job)}",
-            "    If ERROR",
+            "    If WARN",
             "      Set left 1",
             "    Else",
             f'      Echo >{STATE}/{number} "done"',
@@ -132,5 +141,6 @@ def write(into: Path, jobs: list[Job]) -> list[tuple[str, str]]:
     icon = into / f"{NAME}.info"
     #  DONOTWAIT: Workbench holds the rest of WBStartup for a project that
     #  has not finished, and an installer waits for the user.
-    icon.write_bytes(amigainfo.new_project_icon("C:IconX", ["DONOTWAIT"]))
+    icon.write_bytes(amigainfo.new_project_icon(
+        "C:IconX", ["DONOTWAIT"], stack=STACK))
     return [(str(script), DRAWER), (str(icon), DRAWER)]

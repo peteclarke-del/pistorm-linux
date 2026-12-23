@@ -69,7 +69,8 @@ def _body_offset(data: bytes) -> tuple[int, int, int]:
     return offset, default_tool, tool_types
 
 
-def new_project_icon(tool: str, tool_types: list[str] | None = None) -> bytes:
+def new_project_icon(tool: str, tool_types: list[str] | None = None,
+                     stack: int = 0) -> bytes:
     """A small project icon that opens its file with ``tool``.
 
     For a generated script that has no archive icon to borrow: a 16 by 16
@@ -85,7 +86,7 @@ def new_project_icon(tool: str, tool_types: list[str] | None = None) -> bytes:
     header = struct.pack(">HH", MAGIC, 1) + gadget
     #  do_Type is WBPROJECT (4); the pointers only say "present".
     header += struct.pack(">BxIIIIIII", 4, 0, 0, NO_ICON_POSITION,
-                          NO_ICON_POSITION, 0, 0, 0)
+                          NO_ICON_POSITION, 0, 0, stack)
     data = header + image
     data = set_default_tool(data, tool)
     return write_tooltypes(data, list(tool_types or []))
