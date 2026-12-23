@@ -5607,9 +5607,9 @@ class WhatTheRaspberryPiSideDecides(unittest.TestCase):
         """Whatever in the catalogue needs a USB socket, found not named."""
         found = [p for p in packages.CATALOGUE
                  if packages.USB_UNIT in " ".join(p.startup)]
-        self.assertEqual(len(found), 1,
-                         "one package attaches the USB stack; adjust this "
-                         "test if that stops being true")
+        self.assertTrue(found)
+        self.assertTrue(all(p.role == packages.ROLE_USB_STACK for p in found),
+                        "only a USB stack asks which socket it is on")
         return found[0]
 
     def fits(self, **hardware) -> bool:

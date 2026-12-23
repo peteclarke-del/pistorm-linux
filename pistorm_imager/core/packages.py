@@ -110,6 +110,12 @@ SYSTEM_DRAWERS = ("C", "L", "S", "Libs", "Devs", "Prefs", "Locale", "Rexxc",
 #  The job of a TCP/IP stack: the bsdsocket.library every network program
 #  opens.  Two packages do it, and a card wants one of them.
 ROLE_TCP_IP_STACK = "TCP/IP stack"
+#  The job of the USB stack: the library and class drivers every USB device
+#  goes through. Two of them cannot share one controller.
+ROLE_USB_STACK = "USB stack"
+#  Roles where only one package may be chosen at a time, as opposed to the
+#  usual two that merely fight over the same part of the system.
+EXCLUSIVE_ROLES = (ROLE_USB_STACK,)
 #  The catalogue entry that provides Commodore's Installer.
 INSTALLER_KEY = "installer"
 
@@ -444,6 +450,9 @@ class Clash:
     other: str
     why: str
     source: str = ""
+    #  The two cannot be on one card at all, rather than being advised
+    #  against: the build refuses the pair.
+    refused: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -503,6 +512,10 @@ class Package:
     #  because muimaster.library is not there.  A dependency is pulled in
     #  whether or not the user thought to tick it.
     requires: tuple[str, ...] = ()
+    #  Packages that must come before this one when both are chosen: their
+    #  startup lines are written first and their installers run first. Unlike
+    #  ``requires`` it brings nothing in.
+    after: tuple[str, ...] = ()
     note: str = ""
     #  Its archive is staged in Storage/Install but holds no Installer icon
     #  for the first-boot runner to start, so whoever wants it runs it.
@@ -3391,6 +3404,7 @@ CATALOGUE: list[Package] = [
         "in. Twenty-nine class drivers, brought back to 68k from the version "
         "that has been developed in AROS since.",
         category=Category.HARDWARE,
+        role=ROLE_USB_STACK,
         download=Download(
             #  Filled in from ``per_cpu`` below; the publisher builds one
             #  archive per processor rather than one archive holding three.
@@ -3446,6 +3460,66 @@ CATALOGUE: list[Package] = [
             OsAdvice(below='3.1',
                      why='It needs AmigaOS 3.1 or newer.',
                      source='https://github.com/rondoval/poseidon-backport'),
+        ),
+    ),
+    Package(
+        "neptune", "USB stack (Neptune)",
+        "USB on the Amiga: keyboards, mice, memory sticks, network adapters, "
+        "audio, printers, MIDI and Bluetooth adapters, with the Neptune USB "
+        "control panel to see them in. The maintained successor to the "
+        "Poseidon backport, by the same author.",
+        category=Category.HARDWARE,
+        role=ROLE_USB_STACK,
+        download=Download(
+            "",
+            (("LIBS/neptune.library", "Libs"),
+             ("LIBS/VHI", "Libs/VHI"),
+             ("DEVS/USBClasses", "Devs/USBClasses"),
+             #  Lets datatypes.library recognise a saved preferences file,
+             #  and gives it an icon where DefIcons is running.
+             ("DEVS/DataTypes", "Devs/DataTypes"),
+             ("Icons/def_Neptune.info", "Prefs/Env-Archive/Sys"),
+             ("C", "C"),
+             ("Prefs/NeptuneUSB", "Prefs"),
+             ("Prefs/NeptuneUSB.info", "Prefs"),
+             ("Prefs/Presets/Neptune", "Prefs/Presets/Neptune"),
+             #  The safe-eject menu. A USB drive pulled out with a write still
+             #  buffered loses the write, so this is not an ornament.
+             ("WBStartup/USBEject", "WBStartup"),
+             ("WBStartup/USBEject.info", "WBStartup")),
+            #  The translations are left out, for the reason Poseidon's are:
+            #  their drawers are named in the languages they are for. The
+            #  optional camera and radio tools in Tools are left out too.
+            per_cpu=(
+                (Cpu.M68020.value,
+                 "https://github.com/rondoval/neptune-usb-stack/releases/"
+                 "download/v6.5/Neptune-6.5-020.lha"),
+                (Cpu.M68040.value,
+                 "https://github.com/rondoval/neptune-usb-stack/releases/"
+                 "download/v6.5/Neptune-6.5-040.lha"),
+                (Cpu.M68060.value,
+                 "https://github.com/rondoval/neptune-usb-stack/releases/"
+                 "download/v6.5/Neptune-6.5-060.lha"),
+            ),
+            source="https://github.com/rondoval/neptune-usb-stack/releases"),
+        #  One command attaches the stack to the host controller and loads
+        #  its classes. The unit is the socket the card was built for, filled
+        #  in by the build; with it missing no line is written.
+        startup=("C:USBStart >NIL: xhci.device {" + USB_UNIT + "}",),
+        #  The control panel is a MUI application; without MUI the stack
+        #  still runs and the panel does not open.
+        requires=("mui", "xhcidriver"),
+        pi_models=(Pi.PI4, Pi.CM4),
+        min_emu68=(1, 1),
+        needs_cpu=Cpu.M68020,
+        note="Off by default: the driver underneath it is experimental. Use "
+             "this rather than Poseidon; it is the one that carries "
+             "Bluetooth adapters.",
+        evidence=("Libs/neptune.library", "C/USBStart"),
+        os_advice=(
+            OsAdvice(below='3.1',
+                     why='It needs AmigaOS 3.1 or newer.',
+                     source='https://github.com/rondoval/neptune-usb-stack'),
         ),
     ),
     Package(
@@ -3620,7 +3694,7 @@ def expand(keys: Iterable[str],
     release's own is the opposite of what was needed. One named in ``keys``
     is kept: that was asked for by name.
     """
-    keys = list(keys)
+    keys = settle_alternatives(keys)
     out: list[str] = []
     named = set(keys)
 
@@ -3639,6 +3713,58 @@ def expand(keys: Iterable[str],
 
     for key in keys:
         add(key)
+    return _after_what_they_follow(out)
+
+
+def settle_alternatives(keys: Iterable[str]) -> list[str]:
+    """``keys`` with only the first of any set of exclusive alternatives.
+
+    Two USB stacks cannot both be on a card, whatever asked for them: a saved
+    setup, a command line or a page that was not told. The first named wins.
+    """
+    out: list[str] = []
+    taken: dict[str, str] = {}
+    for key in keys:
+        package = CATALOGUE_BY_KEY.get(key)
+        if package is not None and package.role in EXCLUSIVE_ROLES:
+            if taken.setdefault(package.role, key) != key:
+                continue
+        out.append(key)
+    return out
+
+
+def refused_pairs(keys: Iterable[str]) -> list[str]:
+    """Why ``keys`` cannot all be on one card, one sentence for each pair."""
+    chosen = expand(list(keys))
+    out: list[str] = []
+    for key in chosen:
+        package = CATALOGUE_BY_KEY[key]
+        for clash in package.clashes:
+            if clash.refused and clash.other in chosen:
+                other = CATALOGUE_BY_KEY[clash.other]
+                out.append(f"{package.label} cannot be installed with "
+                           f"{other.label}: {clash.why}")
+    return out
+
+
+def _after_what_they_follow(keys: list[str]) -> list[str]:
+    """``keys`` reordered so each package comes after those it names in
+    ``after``, where they are present."""
+    present = set(keys)
+    out: list[str] = []
+
+    def emit(key: str, seen: tuple[str, ...] = ()) -> None:
+        if key in out or key in seen:
+            return
+        package = CATALOGUE_BY_KEY.get(key)
+        for earlier in package.after if package else ():
+            if earlier in present:
+                emit(earlier, seen + (key,))
+        if key not in out:
+            out.append(key)
+
+    for key in keys:
+        emit(key)
     return out
 
 

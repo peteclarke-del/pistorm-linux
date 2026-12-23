@@ -483,6 +483,14 @@ class BuildConfig:
         for role, rivals in sorted(by_role.items()):
             if len(rivals) < 2:
                 continue
+            if role in packages.EXCLUSIVE_ROLES:
+                kept = next(packages.CATALOGUE_BY_KEY[k].label
+                            for k in packages.settle_alternatives(
+                                self.package_keys or [])
+                            if packages.CATALOGUE_BY_KEY[k].role == role)
+                said.append(f"{', '.join(rivals)} are both a {role} and "
+                            f"cannot share a card; only {kept} is installed.")
+                continue
             named = ", ".join(rivals[:-1]) + " and " + rivals[-1]
             said.append(
                 f"{named} are both a {role} system and patch the same part "
@@ -1162,6 +1170,7 @@ class BuildConfig:
                     f"{spec.name} is set to {spec.dostype}; content can only be "
                     f"written to an FFS or PFS3 partition.")
         problems += self._software_problems()
+        problems += packages.refused_pairs(self.package_keys or [])
         installs = (self.os_cd or self.install_amigaos) \
             and self.mode in FILLS_DRIVES
         if (self.os_cd or self.install_amigaos) and not installs:
