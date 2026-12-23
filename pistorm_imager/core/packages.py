@@ -2112,6 +2112,9 @@ CATALOGUE: list[Package] = [
         category=Category.SPEED,
         native_only=True,
         download=Download("util/boot/FText.lha", (("FText", "C"),)),
+        #  Its readme says it works only with FBlit v3 or newer running, and
+        #  to start it after FBlit.
+        requires=("fblit",),
         startup=("C:FText >NIL:",),
         default=True,
         chipsets=(Chipset.OCS, Chipset.ECS, Chipset.AGA),
@@ -5528,6 +5531,10 @@ def suggested(machine: Machine, display: Display, *,
     for key in held_first(picked, machine.chipset, display):
         #  What a package needs a job done for is met by the set's own
         #  package for it, not by the recommended one.
-        if not CATALOGUE_BY_KEY[key].clash_reasons(expand(out, have=picked)):
+        #  Nor what it brings in with it: FText brings FBlit, which a
+        #  Picasso96 already in the set rules out.
+        held = expand(out, have=picked)
+        if not any(CATALOGUE_BY_KEY[k].clash_reasons(held)
+                   for k in expand([key], have=picked)):
             out.append(key)
     return out
