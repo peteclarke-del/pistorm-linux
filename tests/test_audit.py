@@ -152,3 +152,10 @@ class Pfs3NeedsItsHandler(unittest.TestCase):
         cfg = builder.BuildConfig(target="/tmp/x.img")
         self.assertEqual(cfg.amiga_partitions[0].dostype, "FFS-INTL")
         self.assertFalse(any("handler" in p for p in cfg.validate()))
+
+
+class UpdateNeedsTheImageToExist(unittest.TestCase):
+    def test_an_update_of_a_missing_image_is_refused(self):
+        cfg = builder.Task.UPDATE.shape(
+            builder.BuildConfig(target="/nonexistent/card.img"))
+        self.assertTrue(any("does not exist" in p for p in cfg.validate()))

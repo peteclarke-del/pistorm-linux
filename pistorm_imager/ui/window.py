@@ -3636,10 +3636,16 @@ class ImagerWindow(Adw.ApplicationWindow):
             else "Only removable drives are listed. Everything on the chosen "
                  "card will be destroyed.")
         self.file_group.set_visible(not self._writing_to_device())
+        updating = mode is builder.BuildMode.CUSTOMISE
+        self.file_row.must_exist = rebuilding or updating
+        self.file_row.set_title("Image file" if rebuilding or updating
+                                else "Save image as")
         self.file_group.set_description(
             "The card image or .hdf that already has the drive." if rebuilding
-            else "A sparse .img file you can write to a card later, or use with "
-                 "an emulator.")
+            else "The card image that already has the boot partition."
+            if updating else
+            "A sparse .img file you can write to a card later, or use with "
+            "an emulator.")
         partitions_ours = mode in (builder.BuildMode.FRESH, builder.BuildMode.HDF)
         self.file_size_row.set_visible(not self._writing_to_device() and partitions_ours)
         #  A card names its own size in this title; it is only reset where

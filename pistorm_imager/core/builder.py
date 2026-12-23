@@ -1119,6 +1119,12 @@ class BuildConfig:
         if self.mode is BuildMode.IMAGE and self.source_image \
                 and not Path(self.source_image).is_file():
             problems.append(f"Source image not found: {self.source_image}")
+        if self.mode is BuildMode.CUSTOMISE and self.target \
+                and not self.target_is_device \
+                and not Path(self.target).is_file():
+            problems.append(
+                f"{self.target} does not exist: updating a card needs the "
+                f"card or image that already has the boot partition.")
         if self.mode is BuildMode.REWRITE:
             if not self.rewrite_drive:
                 problems.append("Choose which drive on the card to rebuild.")
