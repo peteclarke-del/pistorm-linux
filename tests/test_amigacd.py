@@ -681,6 +681,65 @@ class AmigaOs32IsFloppiesOnADisc(unittest.TestCase):
             self.assertEqual(check(version), [], version)
         self.assertIn("Kickstart", check(39)[0])
 
+    def test_famios_is_refused_below_a_68030_and_offered_on_a_pistorm(self):
+        def check(machine, accelerator, cpu=None, options=("famios",)):
+            return amigacd.requirements(
+                self.release, MACHINES_BY_KEY[machine], accelerator,
+                card_cpu=cpu, options=list(options))
+        self.assertIn("FamiOS", check("a500", Accelerator.STOCK)[0])
+        self.assertIn("FamiOS", check("a1200", Accelerator.STOCK)[0])
+        self.assertIn("FamiOS", check(
+            "a1200", Accelerator.ACCELERATOR, Cpu.M68020)[0])
+        self.assertEqual(check("a1200", Accelerator.ACCELERATOR,
+                               Cpu.M68030), [])
+        self.assertEqual(check("a500", Accelerator.PISTORM), [])
+        self.assertEqual(check("a500", Accelerator.STOCK, options=()), [],
+                         "and nothing is said when it was not asked for")
+
+    def test_famios_is_installed_after_the_disc_and_the_licence_is_needed(self):
+        from unittest import mock                              # noqa: PLC0415
+        from pistorm_imager.core import builder, famios        # noqa: PLC0415
+        files = {
+            "Install": "(set #x 1)\n", "DISCLAIMER.txt": "As is.\n",
+            "Files/FamiOS/Version": "2026-12-22.1439\n",
+            "Files/FamiOS/Legal/LICENSE.txt": "Licence\n",
+            "Files/FamiOS/Start": "; start\n",
+            "Files/FamiOS/Theme/wall": "wall",
+            "Files/FamiOS/Download.info": "icon",
+            "Files/FamiOS.info": "icon",
+            "Files/Fonts/F.font": "font",
+            "Files/AmiMate/Programs/mate": "bin",
+            "Files/AmiMate/Profiles/P.md": "p",
+            "Files/AmiMate/WBStartup/AmiMate.info": "icon",
+        }
+        archive = self.scratch / "famios-install.zip"
+        with zipfile.ZipFile(archive, "w") as bundle:
+            for name, data in files.items():
+                bundle.writestr(name, data)
+
+        def fetched(progress, into):
+            return famios.unpack(archive, into / "unpacked")
+
+        wanted = dict(machine_key="a500", accelerator="pistorm",
+                      os_cd_options=["famios"])
+        with self.assertRaisesRegex(RuntimeError, "licence"):
+            self.prepare(**wanted)
+        with mock.patch.object(famios, "prepare", side_effect=fetched):
+            config, staged = self.prepare(famios_licence_accepted=True,
+                                          **wanted)
+        self.assertTrue((staged / "FamiOS" / "Start").is_file())
+        self.assertIn(";BEGIN FamiOS", config.famios_startup)
+        self.assertIn("FamiOS 2026-12-22.1439", config.famios_build)
+        self.assertEqual(
+            builder._package_startup_lines(config)[-3:],
+            ["   Execute SYS:FamiOS/Start", "EndIf", ";END FamiOS"])
+        config = builder.BuildConfig(
+            os_cd=str(self.disc), os_cd_release="3.2",
+            os_cd_options=["famios"])
+        self.assertTrue(config.wants_famios())
+        self.assertIn("FamiOS needs its licence accepted.",
+                      config.validate())
+
 
 def rom(version: int, revision: int) -> bytes:
     """A Kickstart as far as its header goes, which is as far as is read."""

@@ -303,6 +303,13 @@ class BuildConfig:
     #  None is nobody having been asked, which leaves each at its default;
     #  an empty list is every one of them having been turned down.
     os_cd_options: list[str] | None = None
+    #  FamiOS's licence has to be accepted before it is fetched and installed,
+    #  as its own installer asks. famios_startup and famios_build are set by
+    #  the build once it has installed it: the S:User-Startup blocks that
+    #  go with it, and the build stamp and checksum it came from.
+    famios_licence_accepted: bool = False
+    famios_startup: list[str] = dataclasses.field(default_factory=list)
+    famios_build: str = ""
     #  The BoingBag archives to apply on top, and which of the packs in them
     #  to use.  Empty means every pack the archives hold that is on by default.
     boingbag_archives: list[str] = dataclasses.field(default_factory=list)
@@ -992,6 +999,14 @@ class BuildConfig:
                 out.append(package.label)
         return out
 
+    def wants_famios(self) -> bool:
+        """Whether FamiOS is asked for, on a disc that offers it."""
+        from . import amigacd                                 # noqa: PLC0415
+        release = amigacd.RELEASES_BY_KEY.get(self.os_cd_release)
+        if release is None:
+            return amigacd.FAMIOS.key in (self.os_cd_options or [])
+        return amigacd.FAMIOS.key in release.chosen(self.os_cd_options)
+
     def validate(self) -> list[str]:
         """Return a list of problems; an empty list means the config is usable."""
         if self.drives_target and not self.shape_problems():
@@ -1146,6 +1161,9 @@ class BuildConfig:
                 "or rebuilding a drive.")
         if self.os_cd and installs and not Path(self.os_cd).is_file():
             problems.append(f"CD image not found: {self.os_cd}")
+        if self.os_cd and installs and self.wants_famios() \
+                and not self.famios_licence_accepted:
+            problems.append("FamiOS needs its licence accepted.")
         for archive in self.boingbag_archives:
             if not Path(archive).is_file():
                 problems.append(f"BoingBag archive not found: {archive}")
@@ -2011,7 +2029,9 @@ def _package_startup_lines(config: "BuildConfig", boot: str = "",
     if _homes(config):
         moves = _software(config, progress or Progress()).moves
         lines = [compat.repath(line, moves) for line in lines]
-    return lines
+    #  After the packages: FamiOS starts on top of what they set up. These
+    #  are the Installer's own ;BEGIN/;END blocks, so Remove FamiOS finds them.
+    return lines + list(config.famios_startup)
 
 
 def _commands_run(lines: tuple[str, ...] | list[str]) -> list[str]:
@@ -2256,7 +2276,7 @@ def _manifest_text(config: "BuildConfig", pairs: list[tuple[str, str]],
                         for label, landed in _manifest_entries(
                             software.kept_on(drive), software.credit)]
     startup = _package_startup_lines(config, credit=credit)
-    if not entries and not startup:
+    if not entries and not startup and not config.famios_build:
         return ""
     when = datetime.datetime.now().strftime("%d-%b-%Y %H:%M")
     out = [
@@ -2277,6 +2297,10 @@ def _manifest_text(config: "BuildConfig", pairs: list[tuple[str, str]],
         out.append("")
         out.append(f"; {label}")
         out += landed
+    if config.famios_build:
+        out.append("")
+        out.append(f"; {config.famios_build}, installed the way its own")
+        out.append("; Installer does. Remove FamiOS takes it off again.")
     if startup:
         out.append("")
         out.append("; These lines were added to the end of S:User-Startup,")
@@ -4433,7 +4457,11 @@ def _prepare_os_cd(config: BuildConfig, workdir: Path,
         rom_version = info.version
     problems = amigacd.requirements(match.release, machine, accelerator,
                                     card_cpu=card_cpu,
-                                    kickstart_version=rom_version)
+                                    kickstart_version=rom_version,
+                                    options=config.os_cd_options)
+    if amigacd.FAMIOS.key in match.release.chosen(config.os_cd_options) \
+            and not config.famios_licence_accepted:
+        problems.append("FamiOS needs its licence accepted.")
     if problems:
         raise RuntimeError(" ".join(problems))
 
@@ -4453,6 +4481,9 @@ def _prepare_os_cd(config: BuildConfig, workdir: Path,
 
     _apply_boingbags(config, match.release, staged, machine, accelerator,
                      card_cpu, progress)
+    if amigacd.FAMIOS.key in match.release.chosen(config.os_cd_options):
+        config = _install_famios(config, staged, machine, accelerator,
+                                 card_cpu, workdir, progress)
 
     #  A drive for a PiStorm on the Amiga's own IDE port: the board's own
     #  Kickstart can start it before Emu68 has taken over, so it waits for
@@ -4533,6 +4564,40 @@ def wait_for_emu68(staged: Path, version: int,
         progress.log(f"S:Startup-Sequence waits for Emu68 if the Amiga's own "
                      f"Kickstart, older than V{version}, starts this drive")
     return True
+
+
+def _install_famios(config: BuildConfig, staged: Path,
+                    machine: machines.Machine,
+                    accelerator: machines.Accelerator, card_cpu,
+                    workdir: Path, progress: Progress) -> BuildConfig:
+    """Fetch FamiOS and lay it on the staged system, as its installer would.
+
+    Its S:User-Startup blocks come back in the config, to be written with the
+    packages' lines.
+    """
+    from . import famios, packages                            # noqa: PLC0415
+
+    progress.step("Installing FamiOS")
+    installer = famios.prepare(progress, workdir / "famios")
+    cpu = machine.cpu_fitted(accelerator, card_cpu)
+    #  The catalogue's AmiSSL lands in SYS:AmiSSL when the packages are laid
+    #  on, with its own assign; FamiOS's libraries go in the same drawer and
+    #  only where they are newer.
+    amissl = any(
+        line.lower().startswith("assign amissl:")
+        for key in packages.expand(config.package_keys)
+        if (package := packages.CATALOGUE_BY_KEY.get(key))
+        for line in package.startup)
+    result = famios.install(
+        installer, staged, cpu, amissl_present=amissl,
+        amissl_at=(staged / packages.AMISSL, f"SYS:{packages.AMISSL}")
+        if amissl else None,
+        progress=progress)
+    lines = [line for name, body in result.blocks
+             for line in famios.format_block(name, body)]
+    progress.log(f"  FamiOS: {result.files} files installed")
+    return dataclasses.replace(config, famios_startup=lines,
+                               famios_build=installer.label)
 
 
 def _apply_boingbags(config: BuildConfig, release, staged: Path,
