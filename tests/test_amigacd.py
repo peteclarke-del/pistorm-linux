@@ -34,7 +34,9 @@ HAVE_7Z = shutil.which("7z") or shutil.which("7za")
 #  The user's own discs, if this is the machine they live on.  Nothing here
 #  depends on them; they are the check that the synthetic shapes match reality.
 REAL_DISCS = {
-    "3.2": Path("/media") / Path.home().name / "18TB" / "AmigaOS3.2CD.iso",
+    "3.2": next((p for p in (Path(base) / Path.home().name / "18TB" / "AmigaOS3.2CD.iso"
+                 for base in ("/media", "/run/media")) if p.exists()),
+                Path("/media") / Path.home().name / "18TB" / "AmigaOS3.2CD.iso"),
     "3.5": Path.home() / "Downloads" / "AmigaOS3.5.iso",
     "3.9": Path.home() / "Downloads" / "AmigaOS39.iso",
 }
