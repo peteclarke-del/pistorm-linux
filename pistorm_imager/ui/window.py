@@ -25,7 +25,7 @@ from ..core import (amigacd, amigaos, boingbag, bootaddon, bootcfg,  # noqa: E40
                     builder, content, devices,
                     distributions,
                     emu68, famios, firstboot, hdfcheck, jobs, kickstart, machines, packages,
-                    pimiga, prepare, presets, suggest)
+                    netconf, pimiga, prepare, presets, suggest)
 from ..core.util import (GIB, Progress, describe_size,  # noqa: E402
                          exact_size_text, human_size,  # noqa: E402
                          parse_size)
@@ -249,6 +249,9 @@ KEPT_ACROSS_QUICK_SETUP = (
     #  the boot partition are facts about somebody's hardware and their
     #  choice. A suggestion knows the Amiga, not what has been added to it.
     "pi_model", "usb_port", "chip_ram", "boot_addons",
+    #  The address the Amiga is given is a person's, not the machine's.
+    "net_mode", "net_address", "net_netmask", "net_gateway", "net_dns1",
+    "net_dns2", "net_hostname",
     #  Software installed against advice: the user was asked, and answered.
     "against_advice",
 )
@@ -671,7 +674,7 @@ class ImagerWindow(Adw.ApplicationWindow):
             self.rewrite_drive_row, self.kernel_row, self.usb_port_row,
             self.video_row, self.quick_pi, self.quick_workbench_screen,
             self.quick_chip_ram, self.quick_accelerator,
-            self.quick_accelerator_cpu,
+            self.quick_accelerator_cpu, self.net_mode_row,
         )
         self._ready = True
         self._refresh_packages()
@@ -2643,6 +2646,38 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.package_groups.append(self.usb_group)
         page.add(self.usb_group)
 
+        #  The Amiga's own address, for whichever TCP/IP stack is chosen. It
+        #  is offered only where a stack is on the card, and is one setting
+        #  for the card: a stack that carries one interface cannot be given
+        #  a wired and a Wi-Fi address, so the wired socket takes it when
+        #  there is one and the Wi-Fi otherwise.
+        self.network_group = Adw.PreferencesGroup(
+            title="Network",
+            description="How the Amiga gets its address. DHCP asks the "
+                        "router; a fixed address is written into the "
+                        "network files of the stack you chose. With both "
+                        "the Pi's Ethernet and its Wi-Fi on the card, the "
+                        "Ethernet socket takes the fixed address.")
+        self.net_mode_row = Adw.ComboRow(
+            title="Address", model=combo(["DHCP", "Fixed address"]))
+        self.net_mode_row.connect("notify::selected",
+                                  lambda *_a: self._network_changed())
+        self.network_group.add(self.net_mode_row)
+        self.net_address_row = Adw.EntryRow(title="IP address")
+        self.net_netmask_row = Adw.EntryRow(title="Netmask")
+        self.net_gateway_row = Adw.EntryRow(title="Gateway")
+        self.net_dns1_row = Adw.EntryRow(title="DNS server")
+        self.net_dns2_row = Adw.EntryRow(title="Second DNS server")
+        self.net_hostname_row = Adw.EntryRow(title="Host name")
+        for row in (self.net_address_row, self.net_netmask_row,
+                    self.net_gateway_row, self.net_dns1_row,
+                    self.net_dns2_row, self.net_hostname_row):
+            row.connect("changed", lambda *_a: self._network_changed())
+            self.network_group.add(row)
+        self.network_group.set_visible(False)
+        self.package_groups.append(self.network_group)
+        page.add(self.network_group)
+
         #  The defaults are set row by row above, which never goes through the
         #  toggle, so what they need has to be ticked once they all exist.
         self._tick_what_is_needed()
@@ -4460,6 +4495,7 @@ class ImagerWindow(Adw.ApplicationWindow):
                     self._advice_pending.discard(key)
             row.set_subtitle(GLib.markup_escape_text(note))
         self._refresh_usb()
+        self._refresh_network()
         self._on_layout_changed()
         self._ask_about_advice(sorted(self._advice_pending))
 
@@ -4593,6 +4629,41 @@ class ImagerWindow(Adw.ApplicationWindow):
         index = min(self.usb_port_row.get_selected(), len(ports) - 1)
         return ports[max(index, 0)]
 
+    def _has_network_stack(self) -> bool:
+        """Whether a TCP/IP stack is among what is ticked, with what it brings."""
+        return any(packages.CATALOGUE_BY_KEY[key].role
+                   == packages.ROLE_TCP_IP_STACK
+                   for key in packages.expand(self._chosen_packages())
+                   if key in packages.CATALOGUE_BY_KEY)
+
+    def _show_network_fields(self) -> None:
+        """Show the fixed-address fields only for a fixed address."""
+        static = self.net_mode_row.get_selected() == 1
+        for row in (self.net_address_row, self.net_netmask_row,
+                    self.net_gateway_row):
+            row.set_visible(static)
+
+    def _network_changed(self) -> None:
+        self._show_network_fields()
+        self._update_summary()
+
+    def _refresh_network(self) -> None:
+        """Offer the network settings only where a stack is there to read them."""
+        self.network_group.set_visible(self._has_network_stack())
+        self._show_network_fields()
+
+    def _restore_network(self, config: builder.BuildConfig) -> None:
+        self.net_mode_row.set_selected(
+            1 if config.net_mode == netconf.STATIC else 0)
+        for row, value in ((self.net_address_row, config.net_address),
+                           (self.net_netmask_row, config.net_netmask),
+                           (self.net_gateway_row, config.net_gateway),
+                           (self.net_dns1_row, config.net_dns1),
+                           (self.net_dns2_row, config.net_dns2),
+                           (self.net_hostname_row, config.net_hostname)):
+            row.set_text(value)
+        self._refresh_network()
+
     def _refresh_usb(self) -> None:
         """Offer the sockets this Pi has, and only where something needs one."""
         ports = self._usb_ports()
@@ -4714,6 +4785,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         #  A question only worth asking when something that needs the answer
         #  is on, so it appears and disappears with the tick that wants it.
         self._refresh_usb()
+        self._refresh_network()
         #  After the settling, never during it: what the drive already
         #  carries follows from the final set of packages, not from each
         #  intermediate state as dependencies are switched on and off.
@@ -5787,6 +5859,14 @@ class ImagerWindow(Adw.ApplicationWindow):
             #  from - not only where a quick setup is assembled.
             pi_model=self._pi().value,
             usb_port=usb_port.value if usb_port is not None else "",
+            net_mode=(netconf.STATIC if self.net_mode_row.get_selected() == 1
+                      else netconf.DHCP),
+            net_address=self.net_address_row.get_text().strip(),
+            net_netmask=self.net_netmask_row.get_text().strip(),
+            net_gateway=self.net_gateway_row.get_text().strip(),
+            net_dns1=self.net_dns1_row.get_text().strip(),
+            net_dns2=self.net_dns2_row.get_text().strip(),
+            net_hostname=self.net_hostname_row.get_text().strip(),
             #  How much chip RAM the machine has, and what is going onto the
             #  boot partition beside the kernel. Read from the widgets that
             #  decide them, here, where the card is written from.
@@ -6509,6 +6589,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.ssid_row.set_text(config.wifi_ssid)
         self.psk_row.set_text(config.wifi_password)
         self.country_row.set_text(config.wifi_country)
+        self._restore_network(config)
         self.boot_size_row.set_text(human_size(config.boot_size).replace(" MiB", "M")
                                     .replace(" GiB", "G"))
 

@@ -1482,6 +1482,73 @@ def on_activate(app: ImagerApplication) -> None:
         for row in rows.values():
             row.set_active(False)
 
+        #  The network settings belong to a TCP/IP stack: nothing to ask
+        #  without one, and what is asked reaches the build.
+        print()
+        print("Network settings")
+        check(not window.network_group.get_visible(),
+              "no stack on the card, so no network question")
+        stack = next(p.key for p in packages_mod.CATALOGUE
+                     if p.role == packages_mod.ROLE_TCP_IP_STACK
+                     and p.download is not None and not p.download.manual
+                     and p.key in rows and rows[p.key].get_sensitive())
+        rows[stack].set_active(True)
+        pump()
+        check(window.network_group.get_visible(),
+              f"a stack ({stack}) is chosen, so the question is asked")
+        check(not window.net_address_row.get_visible(),
+              "DHCP needs no address fields")
+        config = window.gather()
+        check(config.net_mode == "dhcp" and not config.net_address,
+              "and DHCP is what the build gets until it is changed")
+        window.net_mode_row.set_selected(1)
+        pump()
+        check(window.net_address_row.get_visible()
+              and window.net_netmask_row.get_visible()
+              and window.net_gateway_row.get_visible(),
+              "a fixed address shows its fields")
+        window.net_address_row.set_text("192.168.1.50")
+        window.net_netmask_row.set_text("255.255.255.0")
+        window.net_gateway_row.set_text("192.168.1.1")
+        window.net_dns1_row.set_text("9.9.9.9")
+        window.net_hostname_row.set_text("bigbox")
+        pump()
+        config = window.gather()
+        check((config.net_mode, config.net_address, config.net_netmask,
+               config.net_gateway, config.net_dns1, config.net_hostname)
+              == ("static", "192.168.1.50", "255.255.255.0", "192.168.1.1",
+                  "9.9.9.9", "bigbox"),
+              "the fields reach the build")
+        check(not config.network_problems(), "and they are fit")
+        window.net_gateway_row.set_text("10.0.0.1")
+        pump()
+        check(any("not in the network" in p
+                  for p in window.gather().network_problems()),
+              "a gateway off the subnet is refused")
+        window.net_gateway_row.set_text("192.168.1.1")
+        pump()
+        saved = window.gather()
+        window.net_mode_row.set_selected(0)
+        window.net_address_row.set_text("")
+        window._restore_network(saved)
+        pump()
+        check(window.net_mode_row.get_selected() == 1
+              and window.net_address_row.get_text() == "192.168.1.50"
+              and window.net_hostname_row.get_text() == "bigbox",
+              "a saved job puts the fields back")
+        rows[stack].set_active(False)
+        pump()
+        check(not window.network_group.get_visible(),
+              "and they go away with the stack")
+        window.net_mode_row.set_selected(0)
+        for row in (window.net_address_row, window.net_netmask_row,
+                    window.net_gateway_row, window.net_dns1_row,
+                    window.net_hostname_row):
+            row.set_text("")
+
+        for row in rows.values():
+            row.set_active(False)
+
         #  AGA-PISTORM: an add-on that goes onto the boot partition rather
         #  than onto an Amiga drive. Its own instructions ask for a Windows PC
         #  for this step. The machine and the Emu68 build are already what it
