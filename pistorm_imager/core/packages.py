@@ -4686,11 +4686,17 @@ def fetch(package: Package, progress: Progress,
               + [(inside, destination)
                  for inside, destination, needs in download.with_items
                  if needs in chosen])
+    absent: set[str] = set()
     for inside, destination in placed:
         path = inside_archive(root, inside)
-        if path.exists():
+        if inside.lower().endswith(".info") and inside[:-5] in absent:
+            #  An icon for a file that was not unpacked would point at nothing.
+            progress.log(f"  {package.label}: {inside} left out with the "
+                         f"file it belongs to")
+        elif path.exists():
             out.append((str(path), destination))
         else:
+            absent.add(inside)
             progress.log(f"  {package.label}: {inside} is not in the archive")
     #  Same rule as for a merged archive: whatever is placed, its icon goes
     #  with it. KingCON listed its Installation script and not

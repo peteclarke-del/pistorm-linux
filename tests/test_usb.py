@@ -284,5 +284,23 @@ class TheirOwnInstallers(unittest.TestCase):
                           ("harald", "Install-Harald")])
 
 
+class ADamagedMember(unittest.TestCase):
+    def test_the_icon_of_a_file_left_out_is_left_out_too(self):
+        pkg = packages.CATALOGUE_BY_KEY["poseidon"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "WBStartup").mkdir()
+            (root / "WBStartup/USBEject.info").write_bytes(b"icon")
+            (root / "Libs").mkdir()
+            (root / "Libs/poseidon.library").write_bytes(b"lib")
+            with mock.patch.object(packages, "download_archive",
+                                   return_value=Path(tmp) / "a.lha"), \
+                    mock.patch.object(packages, "unpack", return_value=root):
+                pairs = packages.fetch(pkg, mock.Mock(), machines.Cpu.M68060)
+        names = {Path(src).name for src, _dest in pairs}
+        self.assertIn("poseidon.library", names)
+        self.assertNotIn("USBEject.info", names)
+
+
 if __name__ == "__main__":
     unittest.main()
