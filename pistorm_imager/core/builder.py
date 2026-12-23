@@ -4964,12 +4964,17 @@ def _run_build(config: BuildConfig, progress: Progress,
                 progress.log(f"Boot partition: {boot_part}")
                 fs = Fat32(handle, boot_part.start_bytes)
                 _populate_boot(fs, config, emu68_files, emu68_root, progress)
+                #  Updating the boot partition (CUSTOMISE) leaves the Amiga
+                #  drives alone: no repair of the table, no display
+                #  adaptation, and no partition added in the space left over.
                 amiga_part = _find_amiga_partition(parts)
-                if amiga_part is not None:
+                if amiga_part is not None \
+                        and config.mode is not BuildMode.CUSTOMISE:
                     check_and_repair(handle, amiga_part.start_bytes,
                                      amiga_part.size_bytes, config, progress)
 
-            if config.expand_to_fill and config.mode is not BuildMode.REWRITE:
+            if config.expand_to_fill and config.mode not in (
+                    BuildMode.REWRITE, BuildMode.CUSTOMISE):
                 _expand(handle, config, target_size, progress)
 
             handle.flush()

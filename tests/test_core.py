@@ -1479,6 +1479,30 @@ class TestFullBuild(_Scratch):
             self.assertTrue(table.partitions[0].bootable)
             self.assertGreater(table.partitions[1].size_bytes(table.geometry), 1 * GIB)
 
+    def test_update_leaves_the_amiga_drives_alone(self):
+        from unittest import mock
+        folder = self.scratch()
+        card = folder / "card.img"
+        emu68_dir = folder / "emu68"
+        emu68_dir.mkdir()
+        (emu68_dir / "Emu68-pistorm").write_bytes(os.urandom(100_000))
+        (emu68_dir / "config.txt").write_text("kernel=placeholder\n")
+        builder.run_build(builder.BuildConfig(
+            mode=builder.BuildMode.FRESH, target=str(card),
+            image_size=512 * MIB, boot_size=96 * MIB,
+            emu68_prepared_dir=str(emu68_dir),
+            amiga_partitions=[builder.AmigaPartitionSpec("DH0", None, "PFS3", True, 0)],
+        ), QUIET)
+        with mock.patch.object(builder, "check_and_repair") as repair, \
+                mock.patch.object(builder, "_expand") as expand:
+            builder.run_build(builder.BuildConfig(
+                mode=builder.BuildMode.CUSTOMISE, target=str(card),
+                emu68_prepared_dir=str(emu68_dir), expand_to_fill=True,
+                repair_rdb=True, patch_display=True,
+            ), QUIET)
+        repair.assert_not_called()
+        expand.assert_not_called()
+
     @staticmethod
     def make_hdf(path: Path, size: int, *, driver: bytes = b"") -> rdb.Rdb:
         """Write a small Amiga hard disk image with an RDB at block 0."""
