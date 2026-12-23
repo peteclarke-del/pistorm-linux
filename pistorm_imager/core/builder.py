@@ -2676,10 +2676,13 @@ def _first_boot_runner(config: "BuildConfig",
         return []
     jobs = firstboot.ordered(jobs, last=(config.famios_staged,))
     if packages.INSTALLER_KEY not in packages.expand(
-            config.package_keys or [], config.os_release()):
-        progress.log("  Warning: Commodore's Installer is not selected. If "
-                     "this AmigaOS does not ship one, the first boot leaves "
-                     "the installers in Storage/Install")
+            config.package_keys or [], config.os_release()) \
+            and not packages.CATALOGUE_BY_KEY[packages.INSTALLER_KEY] \
+            .provided_by(config.os_release()):
+        progress.log("  Commodore's Installer is neither selected nor part of "
+                     "this AmigaOS, so the installers are left in "
+                     "Storage/Install to run by hand")
+        return []
     pairs = firstboot.write(packages.cache_dir() / "firstboot", jobs)
     progress.log("  First boot: " + ", ".join(job.label for job in jobs)
                  + " will be installed by their own installers")

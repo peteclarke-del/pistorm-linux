@@ -52,10 +52,33 @@ class Finding(unittest.TestCase):
         found = packages.staged_installers({pair: "pkg"})
         self.assertEqual(
             sorted((f.drawer, f.script) for f in found),
-            [("Storage/Install/Pkg", "Install_Pkg"),
-             ("Storage/Install/Pkg", "Run_Setup")])
+            [("Storage/Install/Pkg", "Install_Pkg")])
         options = {f.script: f.options for f in found}
         self.assertEqual(options["Install_Pkg"], (("APPNAME", "Pkg"),))
+
+    def test_one_installer_to_a_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            drawer = Path(tmp)
+            for name, extra in (("Backup_Roadshow_Config", ()),
+                                ("Install_Roadshow", ("LANGUAGE=deutsch",
+                                                      "APPNAME=Roadshow")),
+                                ("Uninstall_Roadshow", ())):
+                (drawer / name).write_text("(set y 1)\n")
+                (drawer / f"{name}.info").write_bytes(
+                    _installer_icon(extra=extra))
+            pair = (str(drawer), packages.STAGING + "/Roadshow")
+            found = packages.staged_installers({pair: "roadshow"})
+            self.assertEqual([f.script for f in found], ["Install_Roadshow"])
+            self.assertEqual(found[0].options, (("APPNAME", "Roadshow"),))
+
+    def test_nothing_queued_when_all_remove_or_back_up(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            drawer = Path(tmp)
+            for name in ("Backup_Config", "Uninstall_Pkg"):
+                (drawer / name).write_text("(set y 1)\n")
+                (drawer / f"{name}.info").write_bytes(_installer_icon())
+            pair = (str(drawer), packages.STAGING + "/Pkg")
+            self.assertEqual(packages.staged_installers({pair: "pkg"}), [])
 
     def test_ignores_what_is_not_staged(self):
         drawer = self.tree()
@@ -136,12 +159,16 @@ class Build(unittest.TestCase):
         self.credit = {(str(drawer), packages.STAGING + "/Pkg"): "mcp"}
 
     def runner(self, **fields):
+        fields.setdefault("package_keys", [packages.INSTALLER_KEY])
         config = dataclasses.replace(builder.BuildConfig(), **fields)
         return builder._first_boot_runner(config, self.credit, {}, Progress())
 
     def test_default_runs_staged_installers_on_first_boot(self):
         self.assertEqual(builder.BuildConfig().installers, firstboot.NOW)
         self.assertTrue(self.runner())
+
+    def test_no_installer_on_the_card_drops_the_runner(self):
+        self.assertEqual(self.runner(package_keys=[]), [])
 
     def test_leave_adds_nothing(self):
         self.assertEqual(self.runner(installers=firstboot.LEAVE), [])
