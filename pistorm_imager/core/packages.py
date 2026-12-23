@@ -1094,6 +1094,14 @@ CATALOGUE: list[Package] = [
         content_words=("game", "demo", "whdload"),
         needed_for_content=True,
         evidence=("C/WHDLoad",),
+        clashes=(
+            Clash('mcp',
+                  why="WHDLoad's FAQ says MCP 1.30's ScreenManager makes WHDLoad's OpenScreenTags call crash, and to disable the ScreenManager in MCP.",
+                  source='https://whdload.de/whdload/WHDLoad_usr.lha'),
+            Clash('picasso96',
+                  why="WHDLoad's bug list says that with Picasso96 the monitor driver's FakeNativeModes must be NO, or there are graphics errors and maybe crashes.",
+                  source='https://whdload.de/whdload/WHDLoad_usr.lha'),
+        ),
         os_advice=(
             OsAdvice(below='2.0',
                      why='It needs AmigaOS 2.0 or newer.',
