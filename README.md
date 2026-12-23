@@ -2232,12 +2232,14 @@ FamiOS's included, and the details line of each package says which way it goes.
 * **Now**, the default. Everything the build can reproduce is installed while
   the card is made, FamiOS among it. What only the publisher's own Installer
   script can apply is staged in `Storage/Install` and run on the first boot.
-* **On the first boot.** Every package that has an installer of its own is
-  installed by it then, in the order the catalogue lists them, with FamiOS
-  last because it sits on top of the rest. FamiOS's complete installer is
-  staged unmodified in `Storage/Install/FamiOS` and run like the others.
-  Packages that are only copied, with no installer, are still copied while the
-  card is built.
+* **On the first boot.** Every package with an Installer icon of its own is
+  installed by it then, in the order they were staged, with FamiOS last
+  because it sits on top of the rest. FamiOS's complete installer is staged
+  unmodified in `Storage/Install/FamiOS` and run like the others. A few
+  archives have no such icon (KingCON, ToolsDaemon, Picasso96's full
+  archive); they are staged and left for you to run by hand. Packages that
+  are only copied, with no installer, are still copied while the card is
+  built.
 * **Leave them.** Installers are staged in `Storage/Install` and nothing runs
   them: the choice before this one existed.
 
