@@ -4579,14 +4579,42 @@ this project keeps finding; one that is deliberately not written has to say it
 out loud.
 
 The wired socket's interface file is in the format of the stack on the card.
-Roadshow gets its own keys (`device`, `unit`, `configure=dhcp` and the buffer
-tuning). With lwip-amiga the file carries `DEVICE`, `UNIT` and `ADDRESS=DHCP`
-and nothing else: lwip-amiga accepts Roadshow's keys but ignores the ones that
-tune Roadshow's buffers. A file declares the stacks it is for with `only_with`
-and the ones it is wrong for with `unless`. The imager offers no static
-address, so both forms use DHCP; the commented template in
-`Storage/NetInterfaces` shows `ADDRESS`, `NETMASK` and `GATEWAY` for setting
-one by hand.
+Roadshow gets its own keys (`device`, `unit`, the addressing keys and the
+buffer tuning). With lwip-amiga the file carries `DEVICE`, `UNIT` and
+`ADDRESS` and nothing else: lwip-amiga accepts Roadshow's keys but ignores the
+ones that tune Roadshow's buffers. AmiNetXDuo gets `CONFIGURE`, and the
+driver named by its path. A file declares the stacks it is for with
+`only_with` and the ones it is wrong for with `unless` or `not_with`.
+
+### The Amiga's address, name servers and host name
+
+When a TCP/IP stack is ticked, the packages page asks how the Amiga gets its
+address. The default is DHCP, and then nothing about the files changes. A
+fixed address takes an IP address and a netmask, and optionally a gateway; two
+DNS servers and a host name can be given with either mode. The check refuses a
+fixed address without an address and a mask, anything that is not a dotted
+IPv4 address, a mask that is not a run of ones, an address that is the
+network's own or broadcast address, a gateway outside the subnet, and a host
+name that is not a DNS label. None of it applies to a card with no stack.
+
+Each stack reads the same facts from its own files:
+
+| Stack | Address, mask, gateway | DNS servers | Host name |
+| --- | --- | --- | --- |
+| lwip-amiga | `ADDRESS`, `NETMASK`, `GATEWAY` in the interface file | `DNS1`, `DNS2` in `ENVARC:netstack.prefs` | `HOSTNAME` in `ENVARC:netstack.prefs` |
+| Roadshow | `address`, `netmask` in the interface file; `default` in `DEVS:Internet/routes` | `nameserver` in `DEVS:Internet/name_resolution` | not set: Roadshow has no setting for it |
+| AmiNetXDuo | `CONFIGURE=STATIC`, `ADDRESS`, `NETMASK`, `GATEWAY` in the interface file | `nameserver` in `DEVS:Internet/name_resolution` | `hostname` in `DEVS:Internet/name_resolution` |
+
+The archive's own `netstack.prefs`, `routes` and `name_resolution` are the base
+of the files written, so with nothing set they are placed byte for byte, and
+with something set the lines are added after the archive's comments.
+
+The setting belongs to the card, not to an interface, because a stack that
+carries one interface cannot be given two addresses and two interfaces on one
+network cannot share one. The wired socket takes a fixed address when it is on
+the card; the Pi's Wi-Fi takes it when it is not. Beside the wired socket the
+Wi-Fi file asks for a lease, so the two never claim the same address. A test
+over every stack and every combination of network cards holds this.
 
 ### NVMe on the Compute Module
 
