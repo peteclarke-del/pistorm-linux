@@ -34,8 +34,10 @@ DEFAULT = NOW
 #  What each choice means for a package with an installer of its own, as the
 #  package list says it.
 SAYS = {
-    NOW: "Installed on the first boot, by its own installer",
-    FIRST_BOOT: "Installed on the first boot, by its own installer",
+    NOW: "Staged in Storage/Install; its installer runs on the first boot "
+         "if it has one, otherwise run it by hand",
+    FIRST_BOOT: "Staged in Storage/Install; its installer runs on the first "
+                "boot if it has one, otherwise run it by hand",
     LEAVE: "Its installer is left in Storage/Install, to run by hand",
 }
 SAYS_ELSEWHERE = ("Kept on another drive, so its installer is left in "

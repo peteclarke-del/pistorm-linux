@@ -2253,9 +2253,11 @@ type, so a package added to the catalogue is picked up without being listed.
 Each installer's result is tested after it runs (the script sets `FailAt 21`,
 so one that fails does not stop the ones after it). If `Installer` is not on
 the system the runner says so and stays, leaving the scripts where they were
-to be offered on a later boot; the build warns when the Installer package is
-not ticked. Packages kept on another drive are not run by it and stay in
-`Storage/Install`. The script has not been run under an emulator. The choice is saved with the rest of the
+to be offered on a later boot; when the Installer package is not ticked and the
+AmigaOS has none of its own, the build leaves the installers staged and
+says so. Only one installer is run for each package: the one that
+installs, not an uninstaller, a settings backup or a copy in another language. Packages kept on another drive are not run by it and stay in
+`Storage/Install`. The choice is saved with the rest of the
 session and in saved jobs; a job saved before the choice existed has none, and
 now runs its staged installers on the first boot instead of leaving them.
 
