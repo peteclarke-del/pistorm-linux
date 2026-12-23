@@ -161,22 +161,19 @@ class UpdateNeedsTheImageToExist(unittest.TestCase):
         self.assertTrue(any("does not exist" in p for p in cfg.validate()))
 
 
-class ARequiredLibraryAndItsRival(unittest.TestCase):
-    def test_a_package_needing_one_library_refuses_the_other(self):
+class ALibraryLaidOverAnother(unittest.TestCase):
+    def test_a_package_needing_the_library_is_accepted_with_the_newer(self):
         for keys in (["amissl6", "yam"], ["amissl", "amissl6", "yam"],
                      ["amissl6", "amissl", "yam"]):
-            self.assertTrue(packages.refused_pairs(keys), keys)
+            self.assertEqual(packages.refused_pairs(keys), [], keys)
             cfg = builder.BuildConfig(target="/tmp/x.img", package_keys=keys)
-            self.assertTrue(any("cannot be on a card" in p
-                                for p in cfg.validate()), keys)
+            self.assertFalse(any("cannot be on a card" in p
+                                 for p in cfg.validate()), keys)
 
-    def test_expand_keeps_what_is_needed(self):
+    def test_expand_keeps_both_and_what_is_needed(self):
         out = packages.expand(["amissl6", "yam"])
-        self.assertIn("amissl", out)
-        self.assertNotIn("amissl6", out)
-
-    def test_two_chosen_by_hand_are_still_settled_quietly(self):
-        self.assertEqual(packages.refused_pairs(["amissl", "amissl6"]), [])
+        for key in ("amissl", "amissl6", "yam"):
+            self.assertIn(key, out)
 
 
 class SuggestedCardsCanGetOnline(unittest.TestCase):

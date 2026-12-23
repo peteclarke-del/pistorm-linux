@@ -3295,7 +3295,7 @@ def _task_rules_checks(window) -> None:
     check(window.quick_display.get_sensitive(),
           "the display can be chosen again on an Amiga")
     window._leave_task()
-    #  A package that needs one library is refused beside its rival.
+    #  AmiSSL 6 sits on AmiSSL 5, and a program built for 5 is fine beside it.
     window._leave_task()
     window._start_task(_b.Task.NEW_CARD)
     rows = window.package_rows
@@ -3303,10 +3303,13 @@ def _task_rules_checks(window) -> None:
         for key in ("amissl", "amissl6", "yam"):
             rows[key].set_active(False)
         rows["amissl6"].set_active(True)
+        check(rows["amissl"].get_active(), "ticking AmiSSL 6 ticks AmiSSL 5")
         rows["yam"].set_active(True)
-        check(not rows["yam"].get_active() and not rows["amissl"].get_active(),
-              "YAM is refused beside AmiSSL 6 and pulls in nothing")
-        rows["amissl6"].set_active(False)
+        check(rows["yam"].get_active() and rows["amissl6"].get_active()
+              and rows["amissl"].get_active(),
+              "YAM is accepted beside AmiSSL 6")
+        for key in ("yam", "amissl6", "amissl"):
+            rows[key].set_active(False)
     window._leave_task()
 
 

@@ -1,4 +1,4 @@
-"""AmiSSL 5 and AmiSSL 6: two releases of one library, one per card."""
+"""AmiSSL 6 laid over AmiSSL 5, which stays on the card."""
 from __future__ import annotations
 
 import sys
@@ -31,13 +31,17 @@ class TheCatalogue(unittest.TestCase):
         self.assertTrue(self.v5.default)
         self.assertFalse(self.v6.default)
 
-    def test_they_do_one_job_and_are_exclusive(self):
-        self.assertEqual(self.v5.role, self.v6.role)
-        self.assertIn(self.v6.role, packages.EXCLUSIVE_ROLES)
+    def test_version_6_sits_on_version_5(self):
+        self.assertEqual(self.v6.requires, ("amissl",))
+        self.assertEqual(self.v6.role, "")
+        self.assertEqual(self.v6.startup, ())
+        self.assertEqual(self.v6.clashes, ())
+        self.assertEqual(self.v6.evidence,
+                         ("AmiSSL/Libs/AmiSSL/amissl_v41x.library",))
+        self.assertIn("on top of AmiSSL 5", self.v6.note)
+        self.assertIn("built for AmiSSL 5 keep working", self.v6.description)
 
-    def test_version_6_is_laid_out_and_started_like_version_5(self):
-        self.assertEqual(self.v6.startup, self.v5.startup)
-        self.assertEqual(self.v6.evidence, self.v5.evidence)
+    def test_version_6_is_laid_out_like_version_5(self):
         self.assertEqual(self.v6.download.items, self.v5.download.items)
         self.assertEqual(self.v6.download.cpu_items,
                          self.v5.download.cpu_items)
@@ -53,9 +57,21 @@ class TheCatalogue(unittest.TestCase):
                         any(path == item or path.startswith(item + "/")
                             for path in inside))
 
-    def test_each_keeps_its_drawer(self):
+    def test_the_pair_owns_the_drawer_and_moves_with_it(self):
         self.assertTrue(packages.owns_drawer("amissl", "AmiSSL"))
         self.assertTrue(packages.owns_drawer("amissl6", "AmiSSL"))
+
+    def test_an_unrelated_user_of_a_drawer_breaks_ownership(self):
+        shared = packages.top_drawers(self.v5)
+        other = mock.Mock(key="other", requires=(), role="")
+        with mock.patch.object(packages, "CATALOGUE",
+                               list(packages.CATALOGUE) + [other]), \
+                mock.patch.dict(packages.CATALOGUE_BY_KEY, {"other": other}), \
+                mock.patch.object(packages, "top_drawers",
+                                  side_effect=lambda p: shared
+                                  if p is other or p.key.startswith("amissl")
+                                  else set()):
+            self.assertFalse(packages.owns_drawer("amissl", "AmiSSL"))
 
     def test_it_is_fetched_into_the_one_drawer(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -77,43 +93,75 @@ class TheCatalogue(unittest.TestCase):
         self.assertIn(("AmiSSL/Certs"), [dest for _src, dest in pairs])
 
 
-class OnlyOne(unittest.TestCase):
-    def test_the_first_named_wins(self):
-        self.assertEqual(packages.settle_alternatives(["amissl6", "amissl"]),
-                         ["amissl6"])
+class OnTopOfVersion5(unittest.TestCase):
+    def test_choosing_6_brings_5_and_yam_is_accepted(self):
+        out = packages.expand(["amissl6", "yam"])
+        for key in ("amissl", "amissl6", "yam"):
+            self.assertIn(key, out)
+        self.assertEqual(packages.refused_pairs(["amissl6", "yam"]), [])
         self.assertEqual(packages.settle_alternatives(["amissl", "amissl6"]),
-                         ["amissl"])
+                         ["amissl", "amissl6"])
 
-    def test_a_saved_choice_of_version_5_stays(self):
-        self.assertEqual(packages.expand(["amissl"]), ["amissl"])
-
-    def test_the_builder_says_which_is_installed(self):
-        config = builder.BuildConfig(target="/tmp/x", machine_key="a500",
-                                     pi_model="pi4",
-                                     package_keys=["amissl6", "amissl"])
-        said = " ".join(config.concerns())
-        self.assertIn("cannot share a card; only AmiSSL 6 is installed", said)
-        self.assertNotIn("will carry two", said)
-
-
-class ThingsBuiltForVersion5(unittest.TestCase):
-    def test_yam_is_refused_with_version_6(self):
-        said = packages.refused_pairs(["amissl6", "yam"])
-        self.assertEqual(len(said), 1)
-        self.assertIn("AmiSSL 5", said[0])
-        self.assertEqual(packages.refused_pairs(["yam", "amissl6"]), said)
-
-    def test_yam_with_version_5_is_fine(self):
-        self.assertEqual(packages.refused_pairs(["yam"]), [])
-        self.assertEqual(packages.refused_pairs(["yam", "amissl"]), [])
-        self.assertEqual(packages.refused_pairs(["amissl6"]), [])
-
-    def test_the_build_refuses_the_pair(self):
+    def test_the_build_carries_both_without_comment(self):
         config = builder.BuildConfig(target="/tmp/x", machine_key="a1200",
                                      pi_model="pi4",
                                      package_keys=["amissl6", "yam"])
-        self.assertTrue(any("YAM" in p and "AmiSSL 6" in p
-                            for p in config.validate()))
+        self.assertFalse(any("AmiSSL" in p for p in config.validate()))
+        self.assertFalse(any("AmiSSL" in c for c in config.concerns()))
+
+
+class WhereBothCarryAFile(unittest.TestCase):
+    """The files AmiSSL 6 and AmiSSL 5 both put in the drawer."""
+
+    def lib(self, major, minor):
+        return (b"\x00\x00\x03\xf3" + b"\0" * 32
+                + f"amisslmaster.library {major}.{minor} (1.1.2020)".encode()
+                + b"\0")
+
+    def stage(self, tmp):
+        v5, v6 = (packages.CATALOGUE_BY_KEY[k] for k in ("amissl", "amissl6"))
+        overlays, credit = [], {}
+        for package, version in ((v5, (5, 20)), (v6, (6, 2))):
+            home = Path(tmp) / package.key
+            for name, data in (
+                    ("amisslmaster.library", self.lib(*version)),
+                    ("OpenSSL", b"\x00\x00$VER: OpenSSL %d.%d\x00" % version)):
+                (home / "f").mkdir(parents=True, exist_ok=True)
+                (home / "f" / name).write_bytes(data)
+                dest = "AmiSSL/Libs" if name.endswith("library") else "AmiSSL"
+                pair = (str(home / "f" / name), dest)
+                overlays.append(pair)
+                credit[pair] = package.key
+            (home / "Certs").mkdir()
+            (home / "Certs" / "a.0").write_bytes(b"cert")
+            pair = (str(home / "Certs"), "AmiSSL/Certs")
+            overlays.append(pair)
+            credit[pair] = package.key
+        return overlays, credit
+
+    def test_the_newer_copy_of_each_file_is_installed(self):
+        from pistorm_imager.core import compat
+        from pistorm_imager.core.util import Progress
+        with tempfile.TemporaryDirectory() as tmp:
+            overlays, credit = self.stage(tmp)
+            for order in (overlays, overlays[::-1]):
+                ordered = builder._layered_first(order, credit)
+                fixer = compat.Compatibility(Progress())
+                beaten = builder._settle_clashes(ordered, credit, fixer,
+                                                 Progress())
+                #  The older copy of each named file is the one dropped, so
+                #  both packages stay and each keeps the rest it carries.
+                self.assertEqual(
+                    {Path(src).parent.parent.name + "/" + Path(src).name
+                     for src, _dest in beaten},
+                    {"amissl/amisslmaster.library", "amissl/OpenSSL"})
+                kept = [p for p in ordered if p not in beaten]
+                self.assertTrue(any(credit[p] == "amissl" for p in kept))
+                self.assertTrue(any(credit[p] == "amissl6" for p in kept))
+                #  The certificates are a merged tree, where the first one
+                #  written is kept: AmiSSL 6's goes first.
+                trees = [credit[p] for p in kept if p[1] == "AmiSSL/Certs"]
+                self.assertEqual(trees, ["amissl6", "amissl"])
 
 
 if __name__ == "__main__":

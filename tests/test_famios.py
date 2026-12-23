@@ -227,6 +227,20 @@ class InstallTests(Base):
         self.assertFalse((self.system / "AmiSSL/Certs/ca.pem").exists())
         self.assertFalse((self.system / "SYS:AmiSSL").exists())
 
+    def test_amissl_6_keeps_its_master_and_both_libraries_are_left(self):
+        #  AmiSSL 6 is laid over AmiSSL 5; FamiOS copies only what is newer.
+        libs = self.system / "AmiSSL/Libs"
+        (libs / "AmiSSL").mkdir(parents=True)
+        (libs / "amisslmaster.library").write_bytes(_lib(6, 2, "six"))
+        (libs / "AmiSSL/amissl_v41x.library").write_bytes(_lib(6, 2, "six"))
+        (self.system / "AmiSSL/Certs").mkdir()
+        self.run_install(amissl_present=True,
+                         amissl_at=(self.system / "AmiSSL", "SYS:AmiSSL"))
+        self.assertIn(b"six", (libs / "amisslmaster.library").read_bytes())
+        self.assertIn(b"six",
+                      (libs / "AmiSSL/amissl_v41x.library").read_bytes())
+        self.assertTrue((libs / "AmiSSL/amissl_v362.library").exists())
+
     def test_amissl_on_another_volume(self):
         work = self.tmp / "work"
         work.mkdir()

@@ -2057,11 +2057,11 @@ def _install_amigaos(config: BuildConfig, handle, amiga: mbr.MbrPartition,
     #  reopening a finished volume would mean rebuilding its allocation state.
     fixer.stop_displacing()
     if spec is not None:
-        beaten = _settle_clashes(list(spec.overlays) + list(extra), credit,
-                                 fixer, progress)
+        ordered = _layered_first(list(spec.overlays) + list(extra), credit)
+        beaten = _settle_clashes(ordered, credit, fixer, progress)
         if spec.overlays or extra:
             spec = dataclasses.replace(
-                spec, overlays=[pair for pair in list(spec.overlays) + extra
+                spec, overlays=[pair for pair in ordered
                                 if pair not in beaten])
             _apply_overlays(volume, spec, fixer, progress, landings)
         _give_drawers_icons(volume, spec, config, progress)
@@ -3145,6 +3145,27 @@ def _drawer_exists(volume, destination: str) -> bool:
     return True
 
 
+def _layered_first(overlays: list[tuple[str, str]],
+                   credit: dict | None) -> list[tuple[str, str]]:
+    """``overlays`` with a package laid over another ahead of the one it sits on.
+
+    AmiSSL 6 carries the certificates and the same files as AmiSSL 5 in the
+    same drawer. A file that already exists is left as it is, so the first
+    package to write a merged tree wins; the one added on top goes first so
+    that its copies are the ones kept. Files with a version are settled
+    by ``_settle_clashes`` whatever the order.
+    """
+    def layered(key: str) -> bool:
+        package = packages.CATALOGUE_BY_KEY.get(key)
+        return package is not None and any(
+            packages.top_drawers(package) & packages.top_drawers(base)
+            for need in package.requires
+            if (base := packages.CATALOGUE_BY_KEY.get(need)) is not None)
+
+    return sorted(overlays,
+                  key=lambda pair: not layered((credit or {}).get(pair, "")))
+
+
 def _settle_clashes(overlays: list[tuple[str, str]], credit: dict | None,
                     fixer, progress: Progress) -> set[tuple[str, str]]:
     """When two packages carry the same file, keep the newer one.
@@ -3764,10 +3785,10 @@ def _install_content(config: BuildConfig, handle, amiga: mbr.MbrPartition,
         #  The drive and the disks have had their turn; what follows is the
         #  packages writing the very files those were refused for.
         fixer.stop_displacing()
-        beaten = _settle_clashes(list(spec.overlays), credit, fixer, progress)
-        if beaten:
-            spec = dataclasses.replace(
-                spec, overlays=[p for p in spec.overlays if p not in beaten])
+        ordered = _layered_first(list(spec.overlays), credit)
+        beaten = _settle_clashes(ordered, credit, fixer, progress)
+        spec = dataclasses.replace(
+            spec, overlays=[p for p in ordered if p not in beaten])
         landings: dict = {}
         _apply_overlays(volume, spec, fixer, progress, landings)
         if spec.bootable:
