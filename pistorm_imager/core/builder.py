@@ -1469,6 +1469,36 @@ def describe_target(config: BuildConfig) -> str:
 # ------------------------------------------------------------ build stages
 
 
+def _check_newest_stable(config: BuildConfig, releases):
+    """The newest stable Emu68, refused if a chosen package needs a newer one."""
+    match = next((r for r in releases
+                  if not r.prerelease and emu68.has_variant(r, config.variant)),
+                 None)
+    if match is None:
+        raise RuntimeError("no stable Emu68 release found for this board")
+    for label, wanted in config.emu68_needs():
+        if not emu68.at_least(match.tag, wanted):
+            raise RuntimeError(
+                f"{label} needs Emu68 "
+                f"{'.'.join(str(part) for part in wanted)} or newer, "
+                f"and the newest stable release is {match.tag}. "
+                f"Choose a newer release.")
+    return match
+
+
+def _check_emu68_before_writing(config: BuildConfig) -> None:
+    """Refuse an Emu68 that is too old before the card is touched.
+
+    Only the unpinned case needs the network: the newest stable release is
+    not known until it is asked for.
+    """
+    if (config.release_tag or config.emu68_prepared_dir
+            or config.emu68_archive or not config.install_emu68
+            or config.mode is BuildMode.REWRITE or not config.emu68_needs()):
+        return
+    _check_newest_stable(config, emu68.fetch_releases())
+
+
 def _prepare_emu68(config: BuildConfig, workdir: Path,
                    progress: Progress) -> tuple[list[Path], Path]:
     """Get the Emu68 files, adding Raspberry Pi firmware if the release omits it.
@@ -1497,17 +1527,7 @@ def _prepare_emu68(config: BuildConfig, workdir: Path,
             if match is None:
                 raise RuntimeError(f"release {config.release_tag} not found")
         else:
-            match = next((r for r in releases
-                          if not r.prerelease and emu68.has_variant(r, config.variant)), None)
-            if match is None:
-                raise RuntimeError("no stable Emu68 release found for this board")
-            for label, wanted in config.emu68_needs():
-                if not emu68.at_least(match.tag, wanted):
-                    raise RuntimeError(
-                        f"{label} needs Emu68 "
-                        f"{'.'.join(str(part) for part in wanted)} or newer, "
-                        f"and the newest stable release is {match.tag}. "
-                        f"Choose a newer release.")
+            match = _check_newest_stable(config, releases)
         progress.log(f"Emu68 {match.display()} for "
                      f"{emu68.VARIANTS_BY_KEY[config.variant].label}")
         #  So that whatever else ships with a release - the RTG driver, today -
@@ -4867,6 +4887,8 @@ def _run_build(config: BuildConfig, progress: Progress,
         problems = config.validate()
         if problems:
             raise RuntimeError("; ".join(problems))
+
+    _check_emu68_before_writing(config)
 
     if config.target_is_device:
         device = next((d for d in devices.list_devices(only_removable=False)

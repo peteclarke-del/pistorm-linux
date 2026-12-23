@@ -88,3 +88,22 @@ class NewestStableTooOld(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "needs Emu68 1.1"):
                 builder._prepare_emu68(cfg, Path(tempfile.gettempdir()),
                                        builder.Progress())
+
+
+class CheckedBeforeTheCardIsTouched(unittest.TestCase):
+    def test_too_old_stable_stops_the_build_before_any_device_work(self):
+        from unittest import mock
+        from pistorm_imager.core import devices, emu68
+        cfg = builder.BuildConfig(
+            target="/dev/sdz", target_is_device=True,
+            mode=builder.BuildMode.FRESH, pi_model="pi4",
+            package_keys=["neptune"], install_emu68=True, release_tag="")
+        old = mock.Mock(tag="v1.0.7", prerelease=False)
+        with mock.patch.object(emu68, "fetch_releases", return_value=[old]), \
+                mock.patch.object(emu68, "has_variant", return_value=True), \
+                mock.patch.object(builder.BuildConfig, "validate",
+                                  return_value=[]), \
+                mock.patch.object(devices, "unmount_all") as unmount:
+            with self.assertRaisesRegex(RuntimeError, "needs Emu68 1.1"):
+                builder.run_build(cfg, builder.Progress())
+        unmount.assert_not_called()
