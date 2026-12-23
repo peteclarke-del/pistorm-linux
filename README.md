@@ -2258,8 +2258,8 @@ AmigaOS has none of its own, the build leaves the installers staged and
 says so. Only one installer is run for each package: the one that
 installs, not an uninstaller, a settings backup or a copy in another language. Packages kept on another drive are not run by it and stay in
 `Storage/Install`. The choice is saved with the rest of the
-session and in saved jobs; a job saved before the choice existed has none, and
-now runs its staged installers on the first boot instead of leaving them.
+session and in saved jobs; a job saved without the choice runs its staged installers on the first boot
+instead of leaving them.
 
 ### The virus killer, and where the scanning actually happens
 
@@ -2352,7 +2352,7 @@ source, the catalogs and the manual - so the package was dropped rather than
 pointed somewhere hopeful, and a card built on ClassicWB keeps the working 4.16
 it came with.
 
-The 68k line has since been taken up again as **DOpus4NG** (`util/dopus/DOpus4NG.lha`,
+The 68k line continues as **DOpus4NG** (`util/dopus/DOpus4NG.lha`,
 GPL, 4.22, for a 68020 and AmigaOS 3.0 or newer). Its `DirectoryOpus` is a
 hunk executable, and it goes into `Programs/DOpus4NG` with its own `Libs`
 drawer, which the program searches before `LIBS:`. Split, Combine, Checksum and
@@ -3702,19 +3702,17 @@ to as well.
 ### A launcher for each drive, not one for all of them
 
 iGame keeps the drawers it scans in `collections.prefs` and its archive ships
-none, so installed cleanly it comes up with nothing to scan on a card whose drives
-are full. The build knows which drives it filled, so it says so.
+none, so installed cleanly it comes up with nothing to scan on a card whose
+drives are full. The build knows which drives it filled, so it says so.
 
-It used to say so in **one** list covering every drive, which put four hundred
-games and a few hundred demos in the same window. A demo is not a game, and
-scrolling past one to reach the other is nobody's idea of a launcher.
-
-Each content drive gets its own installation now, the way PiMiga does it. The
-first keeps the familiar name; every drive after it gets a launcher named for
-the drive, so a card with Games and Demos arrives with **iGame** and **iDemos**
-side by side, each scanning only its own. A second installation is the whole
-program again, not just a preferences file - a `collections.prefs` on its own is a
-launcher with nothing to launch it.
+One list covering every drive would put four hundred games and a few hundred
+demos in the same window, and a demo is not a game. So each content drive gets
+its own installation, the way PiMiga does it. The first keeps the familiar
+name; every drive after it gets a launcher named for the drive, so a card with
+Games and Demos arrives with **iGame** and **iDemos** side by side, each
+scanning only its own. A second installation is the whole program again, not
+just a preferences file: a `collections.prefs` on its own is a launcher with
+nothing to launch it.
 
 Nothing here names a drive. `Games`, `Demos` and the rest come from the
 partitions the user set up, so a drive called `Cracktros` arrives as
@@ -3724,9 +3722,8 @@ partitions the user set up, so a drive called `Cracktros` arrives as
 
 iGame keeps the drawers it scans in `collections.prefs`, one `[section]` for
 each list it holds, and its Aminet archive ships none. Installed cleanly it
-came up with **nothing to scan**: "Scan Collection" found nothing and the list stayed empty on a card whose drives
-were full of games. Found by booting a written card in an emulator and
-watching iGame open its repositories requester with nothing in it.
+has **nothing to scan**: "Scan Collection" finds nothing and the list stays
+empty on a card whose drives are full of games.
 
 iGame 3.0.0 holds several lists, which it calls collections, and its older
 `repos.prefs` is read only to migrate an existing `gameslist.csv`. The card
@@ -3737,7 +3734,7 @@ The build knows exactly which drives it filled, so it says so - one line per
 drive it put content on, naming the `WHDLoad` drawer inside only when that
 drawer is really there. Nothing is guessed: a drive this build did not fill is
 not named, because pointing iGame at a drawer that does not exist is precisely
-what the donor's own list used to do.
+what the donor's own list does.
 
 ### What a program needs comes with it
 
@@ -4130,10 +4127,10 @@ options the card in front of you actually sets.
 of 3.8, published free for AmigaOS 3 by its developers on GitHub
 (`amiga-mui/muidev`) and built for the 68020 up. So the package picks the
 archive by processor (`per_cpu`), and both keep MUI in a `MUI` drawer, so the
-assigns are the same. 3.8 was not enough. iGame's readme (2.6.1, and 3.0.0 still) says it needs
-"MUI 3.8 or higher", yet on an AmigaOS 3.2 card with 3.8 it stopped before
-opening its window: SnoopDos showed it load MUI and every class, read its
-settings and its repositories, then nothing. With MUI 5 on the same card it
+assigns are the same. 3.8 is not enough. iGame's readme asks for "MUI 3.8 or
+higher", yet on an AmigaOS 3.2 card with 3.8 it stopped before opening its
+window: SnoopDos showed it load MUI and every class, read its settings and its
+repositories, then nothing. With MUI 5 on the same card it
 opened. This was proven in FS-UAE on a 68040 with 256 MB, started as a
 Workbench double click (`WBRun`), on a System drive rebuilt by the app. MUI 5
 also bundles a newer `Urltext.mcc` (21.26) than the separate package (19.7),
@@ -4182,8 +4179,8 @@ Untricking works the other way, with one distinction that matters:
 A donor's copy of a program is whatever its author installed. PiMiga's iGame is
 v2.1 from June 2022, and it arrives with that person's `gameslist.csv` - an
 absolute path to every slave on *their* machine - their screenshots and their
-settings. Editing that list to match this card, which is what this tool used to
-do, is guessing at another program's database.
+settings. Editing that list to match this card would be guessing at another
+program's database.
 
 So iGame is installed standalone from its current Aminet release: nothing from a
 donor at all. The archive ships one binary per processor, and since Emu68 gives
@@ -4467,7 +4464,7 @@ it, whichever was ticked first. The sound driver and its mode file are placed
 only when AHI is on the card. Harald's firmware comes with the vendors'
 licences, which are kept beside it.
 
-Both Neptune and Harald follow the choice of when installers run. Installed now,
+Both Neptune and Harald follow the choice of when installers run. Installed at build time,
 the build copies what their installers would. Run on the first boot or left in
 `Storage/Install`, their archives are staged whole and `Install` then
 `Install-Harald` run in that order, writing their own startup lines.
