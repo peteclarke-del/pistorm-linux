@@ -411,6 +411,13 @@ class AWifiNetworkNeedsSomethingToJoinIt(unittest.TestCase):
         self.assertFalse([p for p in config.validate() if "WiFi" in p
                           and "uses it" in p])
 
+    def test_a_package_that_installs_the_wifi_device_drives_it(self):
+        for package in CATALOGUE:
+            items = package.download.items if package.download else ()
+            if any("wifipi.device" in src for src, _ in items):
+                with self.subTest(package.key):
+                    self.assertTrue(package.drives_wifi)
+
     def test_the_suggested_card_answers_it(self):
         for package in CATALOGUE:
             if package.drives_wifi:
