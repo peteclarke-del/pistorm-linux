@@ -4568,6 +4568,7 @@ class ImagerWindow(Adw.ApplicationWindow):
                     other = self.package_rows.get(needed)
                     if other is not None and needed != key:
                         other.set_active(True)
+                self._settle_exclusive(key, row)
             elif row is not None:
                 #  Whatever required it cannot work without it - unless the
                 #  AmigaOS being installed carries it (self._expand leaves
@@ -4608,6 +4609,29 @@ class ImagerWindow(Adw.ApplicationWindow):
                                     and self.package_rows[k].get_active()],
                                    beside=[k for k in self._chosen_packages()
                                            if k not in came])
+
+    def _settle_exclusive(self, key: str, row) -> None:
+        """Alternatives that cannot share a card, and pairs that are refused.
+
+        Choosing a second USB stack takes the first off; choosing a package
+        the card cannot carry beside what is already chosen puts it back off
+        and says why.
+        """
+        package = packages.CATALOGUE_BY_KEY.get(key)
+        if package is None:
+            return
+        if package.role in packages.EXCLUSIVE_ROLES:
+            for other_key, other_row in self.package_rows.items():
+                other = packages.CATALOGUE_BY_KEY.get(other_key)
+                if other_key != key and other_row.get_active() \
+                        and other is not None and other.role == package.role:
+                    other_row.set_active(False)
+                    self._toast(f"{package.label} replaces {other.label}: "
+                                f"only one {package.role} can be on a card")
+        said = packages.refused_pairs(self._chosen_packages())
+        if said:
+            row.set_active(False)
+            self._toast(said[0])
 
     def _expand(self, keys: Iterable[str]) -> list[str]:
         """``packages.expand`` for the AmigaOS being installed: what it
@@ -6466,7 +6490,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         #  about all over again.
         self._against_advice = set(config.against_advice or ())
         self._refresh_packages()
-        wanted = set(config.package_keys)
+        wanted = set(packages.settle_alternatives(config.package_keys))
         was = getattr(self, "_settling_packages", False)
         self._settling_packages = True
         try:
