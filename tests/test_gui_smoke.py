@@ -1383,6 +1383,12 @@ def on_activate(app: ImagerApplication) -> None:
         check(window.gather().package_keys.index("neptune")
               < window.gather().package_keys.index("harald"),
               "after Neptune, so its startup line follows Neptune's")
+        rows["poseidon"].set_active(True)
+        pump()
+        check(rows["neptune"].get_active() and rows["harald"].get_active()
+              and not rows["poseidon"].get_active(),
+              "Poseidon is refused beside Neptune and Harald, so the card "
+              "keeps a USB stack")
         rows["harald"].set_active(False)
         rows["neptune"].set_active(False)
         pump()
