@@ -71,6 +71,12 @@ class PngHasTwoDatatypes(unittest.TestCase):
     def test_other_formats_exclude_nothing(self):
         self.assertEqual(packages.CATALOGUE_BY_KEY["lumiavif"].role, "")
 
+    def test_each_wants_os_3_5_for_picture_datatype_v43(self):
+        for name, *_rest in packages.LUMI_FORMATS:
+            pkg = packages.CATALOGUE_BY_KEY[f"lumi{name.lower()}"]
+            self.assertEqual([a.below for a in pkg.os_advice], ["3.5"])
+            self.assertIn("V43", pkg.os_advice[0].why)
+
 
 if __name__ == "__main__":
     unittest.main()

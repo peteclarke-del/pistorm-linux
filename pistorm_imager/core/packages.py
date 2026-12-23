@@ -1029,8 +1029,9 @@ def _lumi(name: str, reads: str, version: str, note: str,
         evidence=(f"Classes/DataTypes/lumi{low}.datatype",),
         role=ROLE_PNG_DATATYPE if name == "PNG" else "",
         os_advice=(
-            OsAdvice(below='3.0',
-                     why='It needs AmigaOS 3.0 or newer.',
+            OsAdvice(below='3.5',
+                     why='It needs AmigaOS 3.5 or newer (picture.datatype '
+                         'V43).',
                      source=f'https://aminet.net/util/dtype/{drawer}.readme'),
         ),
     )
