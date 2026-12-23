@@ -153,5 +153,118 @@ class Amelinium(unittest.TestCase):
                              fits, cpu.value)
 
 
+class AmiNetXDuo(unittest.TestCase):
+    def setUp(self):
+        self.package = packages.CATALOGUE_BY_KEY["aminetxduo"]
+
+    def _archive(self):
+        files = {"AmiNetXDuo/ReadMe": b"r",
+                 "AmiNetXDuo/Docs/AmiNetXDuo.guide": b"g",
+                 "AmiNetXDuo/Docs/AmiNetXDuo.guide.info": b"i",
+                 "AmiNetXDuo/Icons/NetPrefs.info": b"p",
+                 "AmiNetXDuo/Icons/NetMeter.info": b"m",
+                 "AmiNetXDuo/Devs/Internet/protocols": b"p",
+                 "AmiNetXDuo/Devs/Networks/anxgenet.device": b"d",
+                 "AmiNetXDuo/Install-AmiNetXDuo": b"s",
+                 "AmiNetXDuo/Libs/bsdsocket.library": b"plain"}
+        for name in ("bsdsocket.library", "usergroup.library",
+                     "tls.library"):
+            files[f"AmiNetXDuo/Libs/fat/{name}"] = b"fat"
+        for name in (*packages.AMINETXDUO_COMMANDS, "UpdateAmiNetXDuo",
+                     "NetWireless", "NetWirelessPrefs"):
+            files[f"AmiNetXDuo/C/fat/{name}"] = b"c"
+            files[f"AmiNetXDuo/C/{name}"] = b"plain"
+        return files
+
+    def test_the_fast_build_of_the_libraries_is_placed(self):
+        placed = _placed("aminetxduo", self._archive())
+        for name in ("bsdsocket.library", "usergroup.library",
+                     "tls.library"):
+            self.assertIn((name, "Libs"), placed)
+        self.assertEqual(len([1 for name, destination in placed
+                              if name == "bsdsocket.library"]), 1)
+
+    def test_the_commands_are_placed_without_the_updater_and_wifi_tools(self):
+        placed = _placed("aminetxduo", self._archive())
+        in_c = {name for name, destination in placed if destination == "C"}
+        self.assertEqual(in_c, set(packages.AMINETXDUO_COMMANDS))
+        for left in ("UpdateAmiNetXDuo", "NetWireless", "NetWirelessPrefs"):
+            self.assertNotIn(left, in_c)
+
+    def test_the_settings_window_and_meter_get_their_icons(self):
+        placed = _placed("aminetxduo", self._archive())
+        self.assertIn(("NetPrefs", "Prefs"), placed)
+        self.assertIn(("NetPrefs.info", "Prefs"), placed)
+        self.assertIn(("NetMeter", "Utilities"), placed)
+        self.assertIn(("NetMeter.info", "Utilities"), placed)
+
+    def test_its_own_drivers_and_installer_are_left_in_the_archive(self):
+        names = [name for name, _d in _placed("aminetxduo", self._archive())]
+        self.assertNotIn("anxgenet.device", names)
+        self.assertNotIn("Install-AmiNetXDuo", names)
+
+    def test_the_boot_script_brings_up_every_interface_file(self):
+        script = next(w for w in self.package.download.write
+                      if w.name == "Network-Startup")
+        self.assertEqual(script.destination, "S")
+        self.assertIn("C:AddNetInterface DEVS:NetInterfaces/~(#?.info) QUIET",
+                      script.text)
+        self.assertEqual(self.package.startup[:2],
+                         ("IF EXISTS S:Network-Startup",
+                          "   Execute S:Network-Startup"))
+
+    def test_it_is_the_stack_and_only_one_stack_can_be(self):
+        self.assertEqual(self.package.role, packages.ROLE_TCP_IP_STACK)
+        self.assertFalse(self.package.default)
+        for rival in ("lwip", "roadshow"):
+            self.assertTrue(packages.refused_pairs(["aminetxduo", rival]),
+                            rival)
+
+    def test_it_says_it_is_untested_with_the_pi_devices(self):
+        self.assertIn("Experimental", self.package.note)
+        self.assertIn("not been run here", self.package.note)
+
+
+class PiNetworkFilesForAStackThatNeedsThePath(unittest.TestCase):
+    """AmiNetXDuo looks a bare driver name up in Devs: and the Pi's drivers
+    are in Devs/Networks, so its interface files name the path."""
+
+    def _files(self, chosen):
+        out = {}
+        for key in ("genet", "wifipi"):
+            for item in packages.CATALOGUE_BY_KEY[key].download.write:
+                if item.wanted(chosen):
+                    out.setdefault(key, []).append(item.text)
+        return out
+
+    def test_a_driver_is_named_by_its_path(self):
+        files = self._files(["genet", "wifipi", "aminetxduo"])
+        self.assertEqual(len(files["genet"]), 1)
+        self.assertEqual(len(files["wifipi"]), 1)
+        self.assertIn("DEVICE=DEVS:Networks/genet.device\n", files["genet"][0])
+        self.assertIn("DEVICE=DEVS:Networks/wifipi.device\n",
+                      files["wifipi"][0])
+        for text in (files["genet"][0], files["wifipi"][0]):
+            self.assertIn("CONFIGURE=DHCP\n", text)
+
+    def test_the_cable_wins_the_default_route(self):
+        genet = self._files(["genet", "aminetxduo"])["genet"][0]
+        self.assertIn("PRIORITY=10\n", genet)
+
+    def test_the_other_stacks_get_the_files_they_had(self):
+        for stack, text in (("roadshow", "device=genet.device\n"),
+                            ("lwip", "DEVICE=genet.device\n")):
+            files = self._files(["genet", stack])["genet"]
+            self.assertEqual(len(files), 1, stack)
+            self.assertIn(text, files[0], stack)
+
+    def test_not_with_leaves_a_file_out_when_any_named_is_chosen(self):
+        item = packages.Written("x", "d", "t", not_with=("a", "b"))
+        self.assertTrue(item.wanted([]))
+        self.assertTrue(item.wanted(["c"]))
+        self.assertFalse(item.wanted(["a"]))
+        self.assertFalse(item.wanted(["b", "c"]))
+
+
 if __name__ == "__main__":
     unittest.main()

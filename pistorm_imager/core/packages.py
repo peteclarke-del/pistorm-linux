@@ -140,6 +140,20 @@ AMELINIUM_LICENCES = (
     "libwebp-LICENSE.txt", "libwebp-PATENTS.txt", "mbedtls-LICENSE.txt",
     "videocodec-LICENSE.txt", "woff2-LICENSE.txt", "zlib-LICENSE.txt")
 
+#  The commands of AmiNetXDuo's full stack for a 68020 or better that go in
+#  C:. Left out: UpdateAmiNetXDuo, which fetches from the network, and the two
+#  tools for its own Wi-Fi driver and WirelessManager.
+AMINETXDUO_COMMANDS = (
+    "AddNetInterface", "AddNetRoute", "CheckNetConfig", "CheckNetDevice",
+    "ConfigureNetInterface", "CreateAmiNetXDuoStatusReport",
+    "DeleteNetRoute", "GetNetStatus", "NetCapture", "NetDevStats", "NetEnv",
+    "NetMeter", "NetPrefs", "NetSetup", "NetShutdown", "NetSwitch",
+    "NetTrace", "Offline", "Online", "RemoveNetInterface", "ShowNetServices",
+    "ShowNetStatus", "ShowTasks", "SyncReboot", "WatchTasks", "arp", "fetch",
+    "host", "hostname", "httpd", "iperf", "nc", "netstat", "nslookup",
+    "ping", "scp", "scp-runner", "sntp", "ssh", "telnet", "tftp",
+    "traceroute", "whois")
+
 #  The catalogue entry that provides Commodore's Installer.
 INSTALLER_KEY = "installer"
 
@@ -231,6 +245,10 @@ class Written:
     ``only_with`` names packages that must all be chosen for the file to be
     written: the same description in another stack's own format is written
     beside the first, each wanted by the stack it is for.
+
+    ``not_with`` names packages that each make the file wrong to write: a
+    file that names its driver by a bare name is found by one stack and not
+    by another, which needs the full path.
     """
 
     name: str
@@ -238,6 +256,7 @@ class Written:
     text: str
     unless: tuple[str, ...] = ()
     only_with: tuple[str, ...] = ()
+    not_with: tuple[str, ...] = ()
     #  Said in the log when the file is left out, because a file that is
     #  silently not written is the thing this project keeps finding.
     because: str = ""
@@ -245,6 +264,8 @@ class Written:
     def wanted(self, chosen: Iterable[str]) -> bool:
         installed = set(chosen)
         if not all(key in installed for key in self.only_with):
+            return False
+        if any(key in installed for key in self.not_with):
             return False
         if not self.unless:
             return True
@@ -2288,9 +2309,22 @@ CATALOGUE: list[Package] = [
                            #  The template for writing this one by hand is on
                            #  the card, in Storage/NetInterfaces.
                            unless=("lwip", "genet"),
+                           not_with=("aminetxduo",),
                            because="the stack installed here carries one "
                                    "interface at a time and the wired socket "
-                                   "is the faster of the two"),),
+                                   "is the faster of the two"),
+                   #  AmiNetXDuo looks a bare driver name up in Devs: and
+                   #  the driver is in Devs/Networks, so the file names the
+                   #  path. It brings up every interface in the drawer, the
+                   #  wired one first by its priority.
+                   Written("wifipi", "Devs/NetInterfaces",
+                           "; Written by the PiStorm imager.\n"
+                           "; The Pi's own WiFi, as installed by the"
+                           " network card package.\n"
+                           "DEVICE=DEVS:Networks/wifipi.device\n"
+                           "UNIT=0\n"
+                           "CONFIGURE=DHCP\n",
+                           only_with=("aminetxduo",))),
             source="the Emu68-tools release"),
         #  No wait for the link at boot. Emu68's WaitUntilConnected was run
         #  here before the stack, and booted where the WiFi cannot come up -
@@ -4249,8 +4283,9 @@ CATALOGUE: list[Package] = [
                            "arprequests=8\n"
                            "requiresinitdelay=no\n"
                            "copymode=fast\n",
-                           unless=("lwip",),
-                           because="lwip-amiga reads its own format, "
+                           not_with=("lwip", "aminetxduo"),
+                           because="lwip-amiga reads its own format and "
+                                   "AmiNetXDuo wants the driver's path, "
                                    "written instead"),
                    Written("genet", "Devs/NetInterfaces",
                            "; Written by the PiStorm imager.\n"
@@ -4259,7 +4294,20 @@ CATALOGUE: list[Package] = [
                            "DEVICE=genet.device\n"
                            "UNIT=0\n"
                            "ADDRESS=DHCP\n",
-                           only_with=("lwip",))),
+                           only_with=("lwip",)),
+                   #  The same keys Roadshow reads, the driver named by its
+                   #  path because AmiNetXDuo looks a bare name up in Devs:
+                   #  only. The priority keeps the default route on the
+                   #  cable where the Wi-Fi is on the card as well.
+                   Written("genet", "Devs/NetInterfaces",
+                           "; Written by the PiStorm imager.\n"
+                           "; The Pi's own Ethernet socket, as installed by "
+                           "the network card package.\n"
+                           "DEVICE=DEVS:Networks/genet.device\n"
+                           "UNIT=0\n"
+                           "CONFIGURE=DHCP\n"
+                           "PRIORITY=10\n",
+                           only_with=("aminetxduo",))),
             source=DRIVER_STACK_SOURCE),
         #  The socket is on the Pi: a Pi 3 has a 100 Mbit port on a different
         #  controller that this driver does not drive.
@@ -4331,6 +4379,76 @@ CATALOGUE: list[Package] = [
             Clash('roadshow',
                   why="lwip-amiga replaces bsdsocket.library, so Roadshow stops working, and it overwrites Roadshow's commands in C:.",
                   source='https://github.com/rondoval/emu68-driver-stack'),
+        ),
+    ),
+    Package(
+        "aminetxduo", "AmiNetXDuo (TCP/IP stack, experimental)",
+        "An open-source TCP/IP stack with IPv6, DHCPv6, encrypted "
+        "connections and .local names, on Eclipse ThreadX NetX Duo. It "
+        "installs its own bsdsocket.library, which is what the browsers, the "
+        "FTP clients and the IRC clients open, and brings ssh, scp, fetch, "
+        "ping, iperf and a set of network tools with it. It reaches the "
+        "network through SANA-II drivers, the Pi's own among them, and brings "
+        "up every interface described in Devs/NetInterfaces.",
+        category=Category.NETWORK,
+        #  The stack for a 68020 or better: the archive holds four builds and
+        #  the one for a fast processor is the one placed, with the drivers
+        #  left to the network card packages. Its own copies of the Pi's
+        #  drivers are not used, because the card packages install the ones
+        #  this tool already tests with Roadshow and lwip-amiga. The Wi-Fi
+        #  tools are the ones that drive its own Wi-Fi driver and
+        #  WirelessManager, and the updater fetches from the network.
+        download=Download(
+            "comm/net/AmiNetXDuo.lha",
+            (("AmiNetXDuo/Libs/fat/bsdsocket.library", "Libs"),
+             ("AmiNetXDuo/Libs/fat/usergroup.library", "Libs"),
+             ("AmiNetXDuo/Libs/fat/tls.library", "Libs"),
+             ("AmiNetXDuo/Devs/Internet", "Devs/Internet"),
+             ("AmiNetXDuo/ReadMe", "Internet/AmiNetXDuo"),
+             ("AmiNetXDuo/Docs/AmiNetXDuo.guide", "Internet/AmiNetXDuo"),
+             ("AmiNetXDuo/Docs/AmiNetXDuo.guide.info",
+              "Internet/AmiNetXDuo"),
+             #  The settings window and the meter, where Workbench looks for
+             #  such tools; the commands also stay in C:.
+             ("AmiNetXDuo/C/fat/NetPrefs", "Prefs"),
+             ("AmiNetXDuo/C/fat/NetMeter", "Utilities"))
+            + tuple((f"AmiNetXDuo/C/fat/{name}", "C")
+                    for name in AMINETXDUO_COMMANDS),
+            rename=(("AmiNetXDuo/Icons/NetPrefs.info", "Prefs",
+                     "NetPrefs.info"),
+                    ("AmiNetXDuo/Icons/NetMeter.info", "Utilities",
+                     "NetMeter.info")),
+            #  Its installer writes this file and a block in User-Startup
+            #  that runs it; both are written here the same way.
+            write=(Written("Network-Startup", "S",
+                           "; $VER: Network-Startup 1.0 (PiStorm imager)\n"
+                           "; Adds every interface configured in "
+                           "DEVS:NetInterfaces/.\n"
+                           "FailAt 30\n"
+                           "C:AddNetInterface DEVS:NetInterfaces/~(#?.info) "
+                           "QUIET\n"),),
+            source="https://aminet.net/comm/net/AmiNetXDuo.readme"),
+        startup=("IF EXISTS S:Network-Startup",
+                 "   Execute S:Network-Startup",
+                 "EndIF"),
+        #  One TCP/IP stack to a card: it replaces bsdsocket.library and the
+        #  network commands of the same names in C:, as lwip-amiga and
+        #  Roadshow do.
+        role=ROLE_TCP_IP_STACK,
+        needs_cpu=Cpu.M68020,
+        note="Experimental: its author calls this the first release, and "
+             "it has not been run here with the Pi's network devices. The "
+             "Pi's Ethernet and WiFi are described in its format, naming the "
+             "genet.device and wifipi.device of the network card packages as "
+             "SANA-II drivers; its own drivers for both, and its "
+             "WirelessManager, are not installed. Installing it replaces "
+             "bsdsocket.library and the commands of the same names in C:, "
+             "and there is no undo. Open source under the MIT licence.",
+        evidence=("Libs/bsdsocket.library", "C/AddNetInterface"),
+        os_advice=(
+            OsAdvice(below='2.4',
+                     why='It needs AmigaOS 2.04 or newer.',
+                     source='https://aminet.net/comm/net/AmiNetXDuo.readme'),
         ),
     ),
     Package(

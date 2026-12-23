@@ -781,7 +781,7 @@ class TheRaspberryPisOwnEthernetSocket(unittest.TestCase):
 
     def test_it_describes_itself_to_whatever_stack_is_installed(self):
         written = self.package.download.write
-        self.assertEqual([item.name for item in written], ["genet"] * 2)
+        self.assertEqual([item.name for item in written], ["genet"] * 3)
         text = written[0].text
         #  The keys the driver's own documentation gives for Roadshow.
         self.assertIn("device=genet.device", text)
