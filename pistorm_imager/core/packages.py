@@ -4554,7 +4554,30 @@ def installs_itself(package: Package) -> bool:
 
 #  The Installer options an icon may carry, passed on when it is run for the
 #  user rather than started from its icon.
-INSTALLER_TOOLTYPES = ("APPNAME", "MINUSER", "DEFUSER", "LANGUAGE")
+#  LANGUAGE is not among them: an icon made for one language would force it on
+#  every card, where Installer's own choice follows the system's.
+INSTALLER_TOOLTYPES = ("APPNAME", "MINUSER", "DEFUSER")
+
+#  Words in a script's name that say it is not the one that installs.
+NOT_AN_INSTALL = ("uninstall", "deinstall", "remove", "backup", "restore",
+                  "delete", "clean", "update", "upgrade")
+#  Languages an archive offers its installer in besides English.
+OTHER_LANGUAGES = ("deutsch", "german", "francais", "french", "italiano",
+                   "italian", "espanol", "spanish", "svenska", "swedish",
+                   "dansk", "danish", "norsk", "nederlands", "dutch",
+                   "polski", "polish", "suomi", "finnish", "cesky", "czech",
+                   "portugues", "russian", "magyar", "hungarian")
+
+
+def _installer_rank(installer: "StagedInstaller", language: str) -> tuple:
+    """Lower is better: which of a package's installers is the one to run."""
+    name = installer.script.lower()
+    words = f"{installer.drawer} {name}".lower()
+    return (any(word in name for word in NOT_AN_INSTALL),
+            "install" not in name,
+            language not in ("", "english") or any(
+                word in words for word in OTHER_LANGUAGES),
+            installer.drawer.count("/"), len(name))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -4573,10 +4596,12 @@ def staged_installers(credit: dict[tuple[str, str], str]
     ``credit`` is the build's map from each (source, destination) pair to the
     package that asked for it. An installer is what its archive says is one:
     an icon whose default tool is Installer, naming its script either by its
-    own name or by a ``SCRIPT=`` tool type. Nothing about a package is
+    own name or by a ``SCRIPT=`` tool type. Only one is taken from each
+    package, the one that installs; none if all of them remove or back up.
+    Nothing about a package is
     written down here, so a new one with an installer is found as it is.
     """
-    out: list[StagedInstaller] = []
+    found: list[tuple[StagedInstaller, str]] = []
     seen: set[tuple[str, str]] = set()
     staging = STAGING.lower()
     for (source, destination), key in credit.items():
@@ -4624,7 +4649,21 @@ def staged_installers(credit: dict[tuple[str, str], str]
                 for entry in types for name in INSTALLER_TOOLTYPES
                 if entry.upper().startswith(name + "=")
                 and entry.partition("=")[2].strip())
-            out.append(StagedInstaller(key, drawer, script, options))
+            language = next((entry.partition("=")[2].strip().lower()
+                             for entry in types
+                             if entry.upper().startswith("LANGUAGE=")), "")
+            found.append((StagedInstaller(key, drawer, script, options),
+                          language))
+    #  One installer to a package: its archive may carry an uninstaller, a
+    #  backup of its settings and a copy for each language as well.
+    best: dict[str, tuple[tuple, StagedInstaller]] = {}
+    for installer, language in found:
+        rank = _installer_rank(installer, language)
+        if installer.package not in best or rank < best[installer.package][0]:
+            best[installer.package] = (rank, installer)
+    out = [installer for installer, _language in found
+           if best[installer.package][1] is installer
+           and not best[installer.package][0][0]]
     return out
 
 
