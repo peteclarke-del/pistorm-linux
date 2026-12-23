@@ -24,7 +24,8 @@ from .. import APPLICATION_NAME, __version__  # noqa: E402
 from ..core import (amigacd, amigaos, boingbag, bootaddon, bootcfg,  # noqa: E402
                     builder, content, devices,
                     distributions,
-                    emu68, famios, firstboot, hdfcheck, jobs, kickstart, machines, packages,
+                    emu68, famios, firstboot, hdfcheck, jobs, jobshare, kickstart,
+                    machines, packages,
                     netconf, pimiga, prepare, presets, suggest)
 from ..core.util import (GIB, Progress, describe_size,  # noqa: E402
                          exact_size_text, human_size,  # noqa: E402
@@ -713,6 +714,8 @@ class ImagerWindow(Adw.ApplicationWindow):
         #  navigation and the platform's own styling with it.
         entries = (("Save settings…", "save-settings", self._on_save_settings),
                    ("Load settings…", "load-settings", self._on_load_settings),
+                   ("Export settings to share…", "export-settings",
+                    self._on_export_settings),
                    ("Forget saved setup", "forget-session", self._on_forget_session),
                    ("Inspect the target", "inspect-target", self._on_inspect),
                    ("Check for Application Updates…", "check-updates",
@@ -6333,6 +6336,27 @@ class ImagerWindow(Adw.ApplicationWindow):
 
         dialog.save(self, None, done)
 
+    def _on_export_settings(self, _button) -> None:
+        dialog = Gtk.FileDialog(title="Export settings to share",
+                                initial_name="pistorm-shared.json")
+
+        def done(dlg, result) -> None:
+            try:
+                file = dlg.save_finish(result)
+            except Exception:  # noqa: BLE001
+                return
+            try:
+                wanted = jobshare.export(self.gather(require_target=False),
+                                         file.get_path())
+            except Exception as error:  # noqa: BLE001
+                self._toast(f"Could not export: {error}")
+                return
+            self._toast("Exported without passwords or local paths"
+                        + (f"; whoever loads it supplies: {', '.join(wanted)}"
+                           if wanted else ""))
+
+        dialog.save(self, None, done)
+
     def _on_load_settings(self, _button) -> None:
         dialog = Gtk.FileDialog(title="Load settings")
 
@@ -6345,7 +6369,10 @@ class ImagerWindow(Adw.ApplicationWindow):
                 config, state, _reduced = jobs.load_session(file.get_path())
                 self._apply_saved(config, state)
                 self._take_up_loaded_setup(state)
-                self._toast("Settings loaded")
+                wanted = jobshare.needs_in(file.get_path())
+                self._toast("Settings loaded" + (
+                    f"; still to supply: {', '.join(wanted)}" if wanted
+                    else ""))
             except Exception as error:  # noqa: BLE001
                 self._toast(f"Could not load: {error}")
 
