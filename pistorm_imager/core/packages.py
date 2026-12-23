@@ -3170,6 +3170,47 @@ CATALOGUE: list[Package] = [
         ),
     ),
     Package(
+        "amiquake2", "AmiQuake II",
+        "Quake II on the Pi's HDMI: NovaCoder's port of Yamagi Quake II with "
+        "qbism's renderer. Brings the engine only; the game's own data "
+        "files are the player's to supply.",
+        category=Category.GAMES,
+        #  The RTG build, 3.09.  Its readme asks for an RTG screen in a
+        #  32-bit mode, a PiStorm with a Pi 4 or better and AHI.  The
+        #  source zip, the HTML manual of 121 files, a sample screenshot and the
+        #  empty save slots stay behind; the engine's licence and readme are
+        #  kept.  baseq2 is made with its settings file so that pak0.pak has
+        #  a drawer to go into.
+        download=Download(
+            "game/shoot/AmiQuake2_RTG.lha",
+            (("AmiQuake2/AmiQuake2", "Games/AmiQuake2"),
+             ("AmiQuake2/AmiQuake2.info", "Games/AmiQuake2"),
+             ("AmiQuake2/AmiQuake2.readme", "Games/AmiQuake2"),
+             ("AmiQuake2/q_console.txt", "Games/AmiQuake2"),
+             ("AmiQuake2/baseq2/config.cfg", "Games/AmiQuake2/baseq2"),
+             ("AmiQuake2/baseq2.info", "Games/AmiQuake2"),
+             ("AmiQuake2/baseq2/music/place_music_files_here.txt",
+              "Games/AmiQuake2/baseq2/music"),
+             ("AmiQuake2/docs/README.txt", "Games/AmiQuake2/docs"),
+             ("AmiQuake2/docs/LICENSE.txt", "Games/AmiQuake2/docs"),
+             ("AmiQuake2.info", "Games"))),
+        requires=("ahi", "picasso96"),
+        rtg_only=True,
+        needs_cpu=Cpu.M68040,
+        note="Installed into Games/AmiQuake2. The game's data is not "
+             "included: copy pak0.pak, and the other .pak files, from your "
+             "own copy of Quake II or its demo into "
+             "Games/AmiQuake2/baseq2. Its author asks for a 32-bit screen "
+             "mode, a Raspberry Pi 4 or better and AHI 4.18, since later "
+             "versions are too slow. Music needs the digital music packs, "
+             "which are not installed.",
+        os_advice=(
+            OsAdvice(below='3.1',
+                     why='It needs AmigaOS 3.1 or newer.',
+                     source='https://aminet.net/game/shoot/AmiQuake2_RTG.readme'),
+        ),
+    ),
+    Package(
         "quake_shareware", "Quake shareware episode",
         "Dimension of the Doomed: the first episode of Quake as id Software "
         "released it free, version 1.06, fetched from id's archive with its "
