@@ -163,14 +163,17 @@ class SoftwareThatClashes(unittest.TestCase):
                 self.assertIn(clash.other, packages.CATALOGUE_BY_KEY, where)
                 self.assertNotEqual(clash.other, package.key, where)
                 self.assertTrue(clash.why.endswith("."), where)
-                self.assertTrue(clash.source.startswith("https://"), where)
+                #  A reason found by building the card and watching it
+                #  fail has no page to point at.
+                if clash.source:
+                    self.assertTrue(clash.source.startswith("https://"),
+                                    where)
 
-    def test_the_build_says_it_once_with_the_reason(self):
+    def test_two_stacks_are_said_once_and_the_first_is_kept(self):
         made = config(package_keys=["roadshow", "lwip"])
-        said = made.advised_against()
+        said = [c for c in made.concerns() if "cannot share a card" in c]
         self.assertEqual(len(said), 1, said)
-        self.assertTrue(any("not advised" in c and "bsdsocket" in c
-                            for c in made.concerns()))
+        self.assertIn("cannot share a card; only Roadshow", said[0])
 
     def test_a_suggestion_never_holds_a_clash(self):
         for machine in machines.MACHINES:
