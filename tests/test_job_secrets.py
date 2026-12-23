@@ -142,5 +142,20 @@ class ExportingAJob(unittest.TestCase):
         self.assertEqual(json.loads(out.getvalue())["config"]["target"], "")
 
 
+class TheJobTemplate(unittest.TestCase):
+    def test_it_loads_cleanly_and_is_the_default(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["job-template"]), 0)
+        loaded = jobs.from_dict(json.loads(out.getvalue()))
+        self.assertEqual(loaded, builder.BuildConfig())
+
+    def test_it_has_a_value_for_every_setting(self):
+        import dataclasses
+        data = jobshare.template()["config"]
+        names = {f.name for f in dataclasses.fields(builder.BuildConfig)}
+        self.assertEqual(set(data), names)
+
+
 if __name__ == "__main__":
     unittest.main()

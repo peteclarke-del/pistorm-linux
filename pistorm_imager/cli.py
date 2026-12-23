@@ -223,6 +223,11 @@ def cmd_export_job(args) -> int:
     return 0
 
 
+def cmd_job_template(_args) -> int:
+    print(json.dumps(jobshare.template(), indent=2))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="pistorm-imager",
@@ -282,6 +287,10 @@ def main(argv: list[str] | None = None) -> int:
     export_parser.add_argument("-o", "--output",
                                help="file to write (default: standard output)")
     export_parser.set_defaults(func=cmd_export_job)
+
+    template_parser = sub.add_parser(
+        "job-template", help="print a job with every setting at its default")
+    template_parser.set_defaults(func=cmd_job_template)
 
     args = parser.parse_args(argv)
     return args.func(args)

@@ -94,3 +94,8 @@ def needs_in(path: str | Path) -> list[str]:
     """What an exported job says its loader must supply; empty for any other."""
     payload = json.loads(Path(path).read_text(encoding="utf-8"))
     return [str(item) for item in payload.get(NEEDS_KEY) or []]
+
+
+def template() -> dict:
+    """A job with every setting at its default."""
+    return jobs.to_dict(builder.BuildConfig(), secrets=True)
