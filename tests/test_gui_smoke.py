@@ -3155,6 +3155,19 @@ def _task_rules_checks(window) -> None:
         check("CD image" not in asked,
               f"{task.name} does not ask for a CD image: {asked}")
         window.quick_system_source.set_selected(FRESH_SOURCES.index("adf"))
+    #  Updating leaves the drives alone, whatever an earlier task left on.
+    window._start_task(_b.Task.DRIVE_IMAGE)
+    window.expand_row.set_active(True)
+    window.repair_row.set_active(True)
+    window.patch_display_row.set_active(True)
+    window._start_task(_b.Task.UPDATE)
+    window._sync_visibility()
+    config = window.gather(require_target=False)
+    check(not (config.expand_to_fill or config.repair_rdb
+               or config.patch_display),
+          "Update does not grow, repair or adapt the drives")
+    check(not window.display_group.get_visible(),
+          "Update does not offer to adapt the display")
     window._start_task(_b.Task.NEW_CARD)
     window.adf_row.set_path("")
     check(any("floppy" in m for m in window._missing_choices()),

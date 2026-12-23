@@ -3582,9 +3582,10 @@ class ImagerWindow(Adw.ApplicationWindow):
         #  or a drive imported onto a card this build partitions. A Workbench
         #  installed from floppies has never been watched on anything.
         self.display_group.set_visible(
-            mode not in builder.FILLS_DRIVES
-            or any(row.spec().content_hdf for row in self.partition_rows)
-            or bool(self.quick_hdf.path))
+            mode is not builder.BuildMode.CUSTOMISE
+            and (mode not in builder.FILLS_DRIVES
+                 or any(row.spec().content_hdf for row in self.partition_rows)
+                 or bool(self.quick_hdf.path)))
         #  Only a card that imports a drive can have the clash this settles.
         self.replace_older_row.set_visible(
             show_packages
@@ -5556,8 +5557,12 @@ class ImagerWindow(Adw.ApplicationWindow):
                            getattr(self, "export_rows", {}).items()
                            if row.get_active()],
             export_dir=getattr(getattr(self, "export_dir", None), "path", "") or "",
-            repair_rdb=self.repair_row.get_active(),
-            patch_display=self.patch_display_row.get_active(),
+            #  Updating the boot partition leaves the drives alone, and has
+            #  no page on which to see these.
+            repair_rdb=(self.repair_row.get_active()
+                        and mode is not builder.BuildMode.CUSTOMISE),
+            patch_display=(self.patch_display_row.get_active()
+                           and mode is not builder.BuildMode.CUSTOMISE),
             boot_size=boot_size,
             boot_only=self.boot_only_row.get_active(),
             amiga_only=self.amiga_only_row.get_active(),
@@ -5677,7 +5682,8 @@ class ImagerWindow(Adw.ApplicationWindow):
             wifi_password=self.psk_row.get_text(),
             wifi_country=self.country_row.get_text().strip() or "GB",
             expand_to_fill=(self.expand_row.get_active()
-                            and mode is not builder.BuildMode.FRESH),
+                            and mode not in (builder.BuildMode.FRESH,
+                                             builder.BuildMode.CUSTOMISE)),
             extra_partitions=[row.spec() for row in self.extra_rows],
         )
 
