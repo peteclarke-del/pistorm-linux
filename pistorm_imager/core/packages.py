@@ -349,6 +349,10 @@ class Download:
     #  ships its libraries for the 68020 to 68040 and for the 68060 this way,
     #  and its installer asks which to copy.
     cpu_items: tuple[tuple[str, str, str], ...] = ()
+    #  ``rename`` entries for the machine's processor, as ``(a machines.Cpu
+    #  value, path inside the archive, destination, name on the card)``: the
+    #  icon of a per-processor drawer that is placed under another name.
+    cpu_rename: tuple[tuple[str, str, str, str], ...] = ()
     #  A publisher that keeps only its newest few builds under one release:
     #  ``path`` is then that release's GitHub API address and this is a
     #  regular expression for the file wanted from it. The newest file that
@@ -410,8 +414,13 @@ class Download:
             chosen = tuple((inside, destination)
                            for value, inside, destination in self.cpu_items
                            if value == pick)
+            named = tuple((inside, destination, name)
+                          for value, inside, destination, name
+                          in self.cpu_rename if value == pick)
             return dataclasses.replace(self, items=self.items + chosen,
-                                       cpu_items=()).for_cpu(cpu)
+                                       rename=self.rename + named,
+                                       cpu_items=(),
+                                       cpu_rename=()).for_cpu(cpu)
         if not self.per_cpu:
             return self
         for value, path in self.per_cpu:
@@ -2853,10 +2862,15 @@ CATALOGUE: list[Package] = [
              #  notices travel with the binaries.
              ("LICENSES", "Programs/MintVID/LICENSES"),
              ("PiStorm/ReadMe-PiStorm", "Programs/MintVID"),
-             ("PiStorm/Libs/berryvp.library", "Libs"),
-             ("MintVID040.info", "Programs/MintVID.info")),
+             ("PiStorm/Libs/berryvp.library", "Libs")),
             cpu_items=tuple(
                 (cpu.value, f"MintVID{build}", "Programs/MintVID")
+                for cpu, build in ((Cpu.M68030, "030"), (Cpu.M68040, "040"),
+                                   (Cpu.M68060, "060"))),
+            #  The drawer's icon sits beside the drawer, under the name the
+            #  drawer has on the card.
+            cpu_rename=tuple(
+                (cpu.value, f"MintVID{build}.info", "Programs", "MintVID.info")
                 for cpu, build in ((Cpu.M68030, "030"), (Cpu.M68040, "040"),
                                    (Cpu.M68060, "060")))),
         #  Online features, YouTube and IPTV over HTTPS, go through AmiSSL 5.
@@ -5228,6 +5242,11 @@ def _icons_for(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
             continue
         icon = path.with_name(path.name + ".info")
         if not icon.is_file():
+            continue
+        #  A drawer placed under another name, whose icon is already supplied
+        #  under that name, does not also get its own inside it.
+        parent, _, leaf = destination.rpartition("/")
+        if path.is_dir() and f"{parent}/{leaf}.info".lower() in placed:
             continue
         #  A drawer placed *as* a destination - "AWeb_APL" copied to
         #  "Programs/AWeb_APL" - has its icon one level up, beside the drawer.
