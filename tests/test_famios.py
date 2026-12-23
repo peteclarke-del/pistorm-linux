@@ -221,7 +221,8 @@ class InstallTests(Base):
         result = self.run_install(amissl_at=(work, "Work:AmiSSL"))
         self.assertTrue((work / "Libs/amisslmaster.library").exists())
         self.assertFalse((self.system / "AmiSSL").exists())
-        self.assertEqual([n for n, _ in result.blocks], ["FamiOS"])
+        blocks = dict(result.blocks)
+        self.assertIn('Assign AmiSSL: "Work:AmiSSL"', blocks["AmiSSL"])
         self.assertEqual(result.amissl, "Work:AmiSSL")
 
     def test_wifi_icon_follows_the_probe(self):

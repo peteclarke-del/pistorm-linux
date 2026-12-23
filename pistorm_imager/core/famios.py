@@ -283,10 +283,10 @@ def install(installer: Installer, system: Path, cpu: Cpu, *,
 
     ``user_startup_before`` is what S:User-Startup holds apart from FamiOS's
     blocks, kept as the copy Remove FamiOS goes back to when the tree has no
-    file of its own yet. ``amissl_present`` says another package puts AmiSSL
-    in SYS:AmiSSL, which is then used as it is. ``amissl_at`` names a folder
-    on another volume and what the Amiga calls it (for example ``Work:``'s
-    AmiSSL drawer). ``wifi`` overrides the probe that decides whether
+    file of its own yet. ``amissl_present`` says an AmiSSL: assign already exists, so
+    none is written. ``amissl_at`` only picks the location: a folder on
+    another volume and what the Amiga calls it (for example ``Work:``'s
+    AmiSSL drawer), used in the assign when one is written. ``wifi`` overrides the probe that decides whether
     AmiWifi starts at boot.
     """
     log = progress.log if progress is not None else (lambda text: None)
@@ -428,14 +428,12 @@ def _install_amissl(source: Path, staging, cpu: Cpu, present: bool,
     ssl = source / "AmiSSL"
     if not ssl.is_dir():
         return
-    existing = at is not None or present \
-        or staging.find("AmiSSL") is not None
     if at is not None:
         base, assign, prefix = _Staging(at[0]), at[1], ""
     else:
         base, assign, prefix = staging, "SYS:AmiSSL", "AmiSSL"
     result.amissl = assign
-    if not existing:
+    if not present:
         result.blocks.append(("AmiSSL", [f'Assign AmiSSL: "{assign}"',
                                          "Assign LIBS: AmiSSL:Libs ADD"]))
 
