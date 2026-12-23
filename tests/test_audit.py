@@ -44,5 +44,23 @@ class SuggestedRtg(unittest.TestCase):
             self.assertNotIn("fblit", got, display)
 
 
+class UnverifiedEmu68(unittest.TestCase):
+    def config(self, tag):
+        return builder.BuildConfig(
+            target="t.img", mode=builder.BuildMode.FRESH, pi_model="pi4",
+            package_keys=["neptune", "genet"], boot_addons=["agapistorm"],
+            install_emu68=True, release_tag=tag)
+
+    def test_empty_tag_is_said(self):
+        said = self.config("").concerns()
+        self.assertTrue(any("No Emu68 release is chosen" in c
+                            and "Neptune" in c for c in said), said)
+
+    def test_a_chosen_tag_is_not(self):
+        said = self.config("v1.1.0-beta").concerns()
+        self.assertFalse(any("No Emu68 release is chosen" in c
+                             for c in said))
+
+
 if __name__ == "__main__":
     unittest.main()

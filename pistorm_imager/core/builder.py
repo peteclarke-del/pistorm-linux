@@ -418,6 +418,7 @@ class BuildConfig:
         for label, reasons in self.advised_against().items():
             if label not in left_out:
                 said.append(f"{label} is not advised: " + " ".join(reasons))
+        said.extend(self.unverified_emu68_concerns())
         said.extend(self.boot_option_concerns())
         #  Floppies chosen, and the drive they would go on filled from
         #  somewhere else: the drive wins and the install is skipped. That is
@@ -972,6 +973,34 @@ class BuildConfig:
                         "demos that take over the machine put their own "
                         "vectors at address 0 and will crash.")
         return said
+
+    def unverified_emu68_concerns(self) -> list[str]:
+        """Choices that need a newer Emu68 than the newest stable may be.
+
+        With no release chosen the newest stable is fetched when the card is
+        built, and nothing here can say which that is: every version gate
+        lets such a card through. It is said, rather than guessed at.
+        """
+        if self.release_tag or not self.install_emu68 \
+                or not self.runs_emu68():
+            return []
+        needing = []
+        for key in packages.expand(self.package_keys or [],
+                                   self.os_release()):
+            package = packages.CATALOGUE_BY_KEY.get(key)
+            if package is not None and package.min_emu68:
+                needing.append((package.label, package.min_emu68))
+        for addon in self.chosen_addons():
+            if addon.min_emu68:
+                needing.append((addon.label, addon.min_emu68))
+        if not needing:
+            return []
+        names = ", ".join(f"{label} (Emu68 "
+                          f"{'.'.join(str(part) for part in wanted)})"
+                          for label, wanted in needing)
+        return [f"No Emu68 release is chosen, so the newest stable one is "
+                f"used, which may be older than {names} needs. Choose a "
+                f"release to have that checked."]
 
     def runs_emu68(self) -> bool:
         """Whether the card runs under Emu68 - a PiStorm, not any other CPU."""
