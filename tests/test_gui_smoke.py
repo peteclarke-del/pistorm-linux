@@ -3127,6 +3127,8 @@ def on_activate(app: ImagerApplication) -> None:
               and not window.bottom_bar.get_visible(),
               "leaving a task lands on the first screen, with no bar")
 
+        _task_rules_checks(window)
+
     except Exception as error:  # noqa: BLE001
         import traceback
         traceback.print_exc()
@@ -3134,6 +3136,30 @@ def on_activate(app: ImagerApplication) -> None:
 
     finally:
         app.quit()
+
+
+def _task_rules_checks(window) -> None:
+    """What each task asks for, and what it leaves alone."""
+    _b = builder
+    #  A task that never shows the System step does not ask for a system.
+    window._leave_task()
+    for task in (_b.Task.BOOT_CARD, _b.Task.UPDATE):
+        window._start_task(task)
+        window.adf_row.set_path("")
+        window.quick_system_source.set_selected(FRESH_SOURCES.index("adf"))
+        asked = " ".join(window._missing_choices())
+        check("floppy" not in asked and "CD image" not in asked,
+              f"{task.name} does not ask for Workbench disks: {asked}")
+        window.quick_system_source.set_selected(FRESH_SOURCES.index("cd"))
+        asked = " ".join(window._missing_choices())
+        check("CD image" not in asked,
+              f"{task.name} does not ask for a CD image: {asked}")
+        window.quick_system_source.set_selected(FRESH_SOURCES.index("adf"))
+    window._start_task(_b.Task.NEW_CARD)
+    window.adf_row.set_path("")
+    check(any("floppy" in m for m in window._missing_choices()),
+          "a new card still asks for Workbench disks")
+    window._leave_task()
 
 
 def main() -> int:

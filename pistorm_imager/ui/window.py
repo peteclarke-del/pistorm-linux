@@ -2006,6 +2006,10 @@ class ImagerWindow(Adw.ApplicationWindow):
         #  A CD carries the whole operating system, so a build taking one
         #  wants no floppies at all - and asking for them anyway is what kept
         #  Apply switched off with a 3.9 disc chosen and nothing missing.
+        #  A task that never shows the System step has no system to ask
+        #  for: the choice it was left on by an earlier task is not its own.
+        if not self._task_asks_for_a_system():
+            return missing
         if self._system_source() == "cd":
             if not config.os_cd:
                 missing.append(f"an AmigaOS {amigacd.release_names()} CD "
@@ -2037,6 +2041,14 @@ class ImagerWindow(Adw.ApplicationWindow):
                                        + ", ".join(r.label for r in gaps)
                                        + " disk")
         return missing
+
+    def _task_asks_for_a_system(self) -> bool:
+        """Whether the task in hand fills a drive, and so asks for AmigaOS."""
+        task = self._task
+        if task is None:
+            return True
+        return task.fills_drives and (task is not builder.Task.REBUILD
+                                      or self._rewrite_boots())
 
     def _hand_edited_partitions(self):
         """The partitions if they have been edited, else None.
@@ -3643,8 +3655,7 @@ class ImagerWindow(Adw.ApplicationWindow):
                                     if task is builder.Task.SPLIT
                                     else "SD card")
         self._drives_target_changed()
-        fills = task.fills_drives and (task is not builder.Task.REBUILD
-                                       or self._rewrite_boots())
+        fills = self._task_asks_for_a_system()
         self.group_primary.set_visible(fills)
         self.os_cd_group.set_visible(fills and self._system_source() == "cd")
         #  The floppy group's rows follow whether floppies are wanted; with
