@@ -46,6 +46,8 @@ build adds up to, what is still needed, and Write once nothing is.
 | **Update an existing card** | Target, Machine, Emu68, Review | Touches only the boot partition: another Emu68, another Kickstart, the HDMI mode, WiFi. |
 | **Export drives as .hdf** | Export | Reads the Amiga drives back out of a card or an image. |
 
+Update an existing card leaves the Amiga drives alone.
+
 **The build holds the same rules, whatever reached it.** A job carries its
 task, and the combinations no task makes are refused in every mode, not only a
 new card's: a drive image with "Emu68 only" left on used to be silently not
@@ -1654,7 +1656,9 @@ Three different things, and the tool now keeps them apart.
 **Refused** - it cannot work, so nothing is written. A card whose system drive
 brings no Workbench and no floppies to fill it in stops at a Shell saying
 `C:Version: Unknown command`; the drives adding up to more than the card holds;
-a bootable drive told to be filled two ways at once.
+a bootable drive told to be filled two ways at once. A write with no Emu68
+release pinned is refused, before the card is touched, when the newest stable
+release is too old for the options chosen.
 
 **Warned about** - it will build, and probably is not what was meant. These are
 said in the summary where the setup is accepted, and again in the log before
@@ -1668,7 +1672,8 @@ anything is written, and then the build goes ahead:
 * nothing at all going onto the Amiga drives
 * software chosen whose archive nobody can fetch on your behalf
 
-**Allowed silently** - everything else.
+**Allowed silently** - everything else. An RTG display may be chosen without a
+PiStorm, for a machine with an RTG card of its own.
 
 ## A boot script is not an operating system
 
@@ -1999,7 +2004,7 @@ does - installs AmigaOS from the floppies or the CD, copies a folder into it,
 adds the software - against the table that is already there. The task has no
 Drives or Emu68 step, because there is no layout to choose and no boot
 partition to write, and only the drive the Amiga boots from is offered a
-system and software.
+system and software. It takes no PiMiga folder and no drive image.
 
 **Nothing outside the drive can change.** That rests on more than every writer
 underneath getting its arithmetic right: the card is handed to the build
