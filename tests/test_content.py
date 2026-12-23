@@ -11,8 +11,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from pistorm_imager.core import (amigainfo, amigaos, compat, content,  # noqa: E402
-                                 machines, netconf, packages, rdb)
+from pistorm_imager.core import (amigainfo, amigaos, compat, content, netconf,  # noqa: E402
+                                 machines, packages, rdb)
 from pistorm_imager.core.util import Progress  # noqa: E402
 
 
@@ -923,9 +923,9 @@ class AStackThatCanActuallyBeFetched(unittest.TestCase):
 
     def test_the_settings_file_lands_under_the_name_the_stack_looks_for(self):
         #  The archive ships it as a .default, which the stack never reads.
-        inside, destination, name = self.package.download.rename[0]
-        self.assertEqual(inside, "ENVARC/netstack.prefs.default")
-        self.assertEqual((destination, name),
+        made = self.package.download.made[0]
+        self.assertEqual(made.inside, "ENVARC/netstack.prefs.default")
+        self.assertEqual((made.destination, made.name),
                          ("Prefs/Env-Archive", "netstack.prefs"))
 
     def test_the_boot_line_is_the_one_its_own_installer_writes(self):
@@ -1040,6 +1040,9 @@ class RoadshowsRealLayout(unittest.TestCase):
         (dist / "Workbench/C/NetShutdown").write_bytes(b"x")
         (dist / "Workbench/S/Network-Startup").write_bytes(b"x")
         (dist / "Workbench/S/User-Startup").write_bytes(b";BEGIN Roadshow")
+        (dist / "Workbench/Devs/Internet/hosts").write_bytes(b"x")
+        (dist / "Workbench/Devs/Internet/routes").write_bytes(b"#")
+        (dist / "Workbench/Devs/Internet/name_resolution").write_bytes(b"#")
         (dist / "Install_Roadshow").write_bytes(b"x")
         (dist / "Documentation").mkdir()
 
@@ -1050,7 +1053,8 @@ class RoadshowsRealLayout(unittest.TestCase):
         placed = {Path(s).name: d for s, d in self._placed()}
         self.assertEqual(placed["C"], "C")
         self.assertEqual(placed["Libs"], "Libs")
-        self.assertEqual(placed["Devs"], "Devs")
+        self.assertEqual(placed["hosts"], "Devs/Internet")
+        self.assertNotIn("routes", placed)
 
     def test_the_socket_library_is_the_one_from_the_stack(self):
         """The whole point: Roadshow's own, not the donor's dead stub."""

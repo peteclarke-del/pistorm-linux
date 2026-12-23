@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from pistorm_imager.core import netconf, packages                  # noqa: E402
+from pistorm_imager.core import builder, jobs, netconf, packages   # noqa: E402
 from pistorm_imager.core.util import Progress                      # noqa: E402
 
 STATIC = dict(mode=netconf.STATIC, address="192.168.1.50",
@@ -207,6 +207,157 @@ class EachStacksInterfaceFiles(_Cache):
                 text = self.written("genet", [stack, "genet"])[
                     "Devs/NetInterfaces/genet"]
                 self.assertIn(dhcp, text)
+
+
+class TheFilesTheStackAddsTo(_Cache):
+    def archive(self, **files):
+        root = Path(self.tmp.name) / "archive"
+        for name, text in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        return root
+
+    def made(self, key, root, **given):
+        values = netconf.settings(**given)
+        pairs = packages._made(packages.CATALOGUE_BY_KEY[key], root,
+                               Progress(), [key], values)
+        return {f"{dest}/{Path(src).name}": Path(src).read_text("latin-1")
+                for src, dest in pairs}
+
+    def test_roadshow_routes_and_resolver(self):
+        root = self.archive(**{
+            "Workbench/Devs/Internet/routes": "# routes\n",
+            "Workbench/Devs/Internet/name_resolution": "# resolver\n"})
+        files = self.made("roadshow", root, **STATIC)
+        self.assertEqual(files["Devs/Internet/routes"],
+                         "# routes\n\n# Written by the PiStorm imager.\n"
+                         "default 192.168.1.1\n")
+        resolver = files["Devs/Internet/name_resolution"]
+        self.assertTrue(resolver.startswith("# resolver\n"))
+        self.assertIn("nameserver 9.9.9.9\nnameserver 1.1.1.1\n", resolver)
+        self.assertNotIn("bigbox", resolver)
+
+    def test_roadshow_files_are_the_archives_when_nothing_is_set(self):
+        root = self.archive(**{
+            "Workbench/Devs/Internet/routes": "# routes\n",
+            "Workbench/Devs/Internet/name_resolution": "# resolver"})
+        files = self.made("roadshow", root)
+        self.assertEqual(files["Devs/Internet/routes"], "# routes\n")
+        self.assertEqual(files["Devs/Internet/name_resolution"], "# resolver")
+
+    def test_roadshows_own_copies_are_not_placed_beside_them(self):
+        skipped = packages.CATALOGUE_BY_KEY["roadshow"].download.skip
+        self.assertIn("Devs/Internet/routes", skipped)
+        self.assertIn("Devs/Internet/name_resolution", skipped)
+
+    def test_lwip_prefs_carry_the_name_and_the_servers(self):
+        root = self.archive(**{"ENVARC/netstack.prefs.default": "; doc\n"})
+        text = self.made("lwip", root, **STATIC)[
+            "Prefs/Env-Archive/netstack.prefs"]
+        self.assertTrue(text.startswith("; doc\n"))
+        self.assertIn("HOSTNAME = bigbox\nDNS1 = 9.9.9.9\nDNS2 = 1.1.1.1\n",
+                      text)
+
+    def test_lwip_prefs_are_the_archives_when_nothing_is_set(self):
+        root = self.archive(**{"ENVARC/netstack.prefs.default": "; doc\n"})
+        self.assertEqual(
+            self.made("lwip", root)["Prefs/Env-Archive/netstack.prefs"],
+            "; doc\n")
+
+    def test_aminetxduo_resolver_is_written_only_when_there_is_something(self):
+        chosen = ["aminetxduo"]
+        self.assertNotIn("Devs/Internet/name_resolution",
+                         self.written("aminetxduo", chosen))
+        files = self.written("aminetxduo", chosen, **STATIC)
+        text = files["Devs/Internet/name_resolution"]
+        self.assertIn("hostname bigbox\nnameserver 9.9.9.9\n", text)
+
+    def test_a_nested_skip_leaves_the_rest_of_the_drawer(self):
+        root = Path(self.tmp.name) / "drawer"
+        (root / "Internet").mkdir(parents=True)
+        for name in ("routes", "hosts"):
+            (root / "Internet" / name).write_text("x")
+        (root / "Other").write_text("x")
+        pairs = packages._drawer(root, "Devs", {"devs/internet/routes"})
+        self.assertEqual(sorted((Path(s).name, d) for s, d in pairs),
+                         [("Other", "Devs"), ("hosts", "Devs/Internet")])
+
+
+class TheJobCarriesTheNetwork(unittest.TestCase):
+    def config(self, **given):
+        return builder.BuildConfig(
+            target="/tmp/card.img", variant="pistorm", machine_key="a1200",
+            pi_model="pi4", package_keys=given.pop("keys", ["roadshow"]),
+            **given)
+
+    def test_the_default_is_dhcp_with_nothing_filled(self):
+        config = builder.BuildConfig()
+        self.assertEqual(config.net_mode, netconf.DHCP)
+        for name in ("net_address", "net_netmask", "net_gateway", "net_dns1",
+                     "net_dns2", "net_hostname"):
+            self.assertEqual(getattr(config, name), "")
+        self.assertEqual(config.network_settings(), netconf.settings())
+
+    def test_it_survives_a_save_and_a_load(self):
+        config = self.config(net_mode=netconf.STATIC,
+                             net_address="192.168.1.50",
+                             net_netmask="255.255.255.0",
+                             net_gateway="192.168.1.1", net_dns1="9.9.9.9",
+                             net_dns2="1.1.1.1", net_hostname="bigbox")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = jobs.save(config, Path(tmp) / "job.json")
+            loaded = jobs.load(path)
+        self.assertEqual(loaded, config)
+        self.assertEqual(loaded.network_settings(), config.network_settings())
+
+    def test_a_job_from_before_the_settings_loads_as_dhcp(self):
+        payload = jobs.to_dict(self.config())
+        for name in [n for n in payload["config"] if n.startswith("net_")]:
+            del payload["config"][name]
+        self.assertEqual(jobs.from_dict(payload).net_mode, netconf.DHCP)
+
+    def test_static_without_an_address_is_refused_when_a_stack_is_chosen(self):
+        config = self.config(net_mode=netconf.STATIC)
+        said = " ".join(config.validate())
+        self.assertIn("needs an IP address", said)
+        self.assertIn("needs a netmask", said)
+
+    def test_the_settings_do_not_matter_where_no_stack_is_chosen(self):
+        config = self.config(keys=[], net_mode=netconf.STATIC)
+        self.assertEqual(config.network_problems(), [])
+
+    def test_a_gateway_off_the_subnet_is_refused(self):
+        config = self.config(net_mode=netconf.STATIC,
+                             net_address="192.168.1.50",
+                             net_netmask="255.255.255.0",
+                             net_gateway="10.0.0.1")
+        self.assertIn("not in the network", " ".join(config.validate()))
+
+    def test_a_fit_static_setup_adds_nothing_to_the_problems(self):
+        config = self.config(net_mode=netconf.STATIC,
+                             net_address="192.168.1.50",
+                             net_netmask="255.255.255.0",
+                             net_gateway="192.168.1.1", net_hostname="amiga")
+        self.assertEqual(config.network_problems(), [])
+
+    def test_a_stack_the_job_gets_by_dependency_counts(self):
+        config = self.config(keys=["genet"], net_mode=netconf.STATIC)
+        self.assertTrue(config.has_network_stack())
+        self.assertTrue(config.network_problems())
+
+    def test_the_build_passes_the_settings_to_the_packages(self):
+        config = self.config(net_dns1="9.9.9.9")
+        seen = {}
+
+        def fake(keys, **kw):
+            seen.update(kw["network"])
+            return []
+
+        with unittest.mock.patch.object(packages, "overlays_by_package",
+                                        fake):
+            builder._package_overlays(config, [], Progress())
+        self.assertEqual(seen[netconf.NAMESERVERS], "nameserver 9.9.9.9\n")
 
 
 if __name__ == "__main__":

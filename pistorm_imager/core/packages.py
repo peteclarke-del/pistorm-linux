@@ -287,8 +287,10 @@ class Made:
     inside: str
     name: str
     destination: str
-    #  Given the file in the archive and everything chosen for the card.
-    make: Callable[[Path, frozenset[str]], bytes]
+    #  Given the file in the archive and everything chosen for the card -
+    #  and, where ``with_settings`` is set, the placeholder values too.
+    make: Callable[..., bytes]
+    with_settings: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2393,7 +2395,26 @@ CATALOGUE: list[Package] = [
                                  "(Download, then Demoversion)",
                           #  Roadshow's own S/User-Startup is four lines meant
                           #  to be added to the card's, not to replace it.
-                          skip=("S/User-Startup",)),
+                          #  The routes and name_resolution files are made
+                          #  from the archive's, with the gateway and DNS
+                          #  servers that were set added.
+                          skip=("S/User-Startup", "Devs/Internet/routes",
+                                "Devs/Internet/name_resolution"),
+                          made=(Made("Workbench/Devs/Internet/routes",
+                                     "routes", "Devs/Internet",
+                                     lambda source, _chosen, values:
+                                     netconf.appended(
+                                         source.read_bytes(),
+                                         values.get(netconf.ROUTES, "")),
+                                     with_settings=True),
+                                Made("Workbench/Devs/Internet/"
+                                     "name_resolution",
+                                     "name_resolution", "Devs/Internet",
+                                     lambda source, _chosen, values:
+                                     netconf.appended(
+                                         source.read_bytes(),
+                                         values.get(netconf.NAMESERVERS, "")),
+                                     with_settings=True))),
         #  Two TCP/IP stacks on one card is not a preference: the second one
         #  replaces the first one's bsdsocket.library and eight of its
         #  commands, and there is no undo.
@@ -4389,9 +4410,14 @@ CATALOGUE: list[Package] = [
              #  picked up by the boot line that globs Devs/NetInterfaces.
              ("Storage/NetInterfaces/genet", "Storage/NetInterfaces")),
             #  The stack-wide settings file, under the name the stack looks
-            #  for rather than the name the archive ships it as.
-            rename=(("ENVARC/netstack.prefs.default", "Prefs/Env-Archive",
-                     "netstack.prefs"),),
+            #  for rather than the name the archive ships it as, with the
+            #  host name and DNS servers from the network settings.
+            made=(Made("ENVARC/netstack.prefs.default", "netstack.prefs",
+                       "Prefs/Env-Archive",
+                       lambda source, _chosen, values: netconf.appended(
+                           source.read_bytes(),
+                           values.get(netconf.PREFS_LWIP, ""), ";"),
+                       with_settings=True),),
             #  The boot script the archive's own installer writes, word for
             #  word: every interface file in the drawer, brought up quietly.
             write=(Written("Network-Startup", "S",
@@ -5091,13 +5117,16 @@ def _stage(package: Package, kind: str, destination: str, name: str,
 
 
 def _made(package: Package, root: Path, progress: Progress,
-          chosen: Iterable[str] = ()) -> list[tuple[str, str]]:
+          chosen: Iterable[str] = (),
+          settings: dict[str, str] | None = None) -> list[tuple[str, str]]:
     """The files made from the archive's own, for ``Download.made``."""
     out: list[tuple[str, str]] = []
     for item in package.download.made:
         source = inside_archive(root, item.inside)
         try:
-            data = item.make(source, frozenset(chosen))
+            data = (item.make(source, frozenset(chosen), dict(settings or {}))
+                    if item.with_settings
+                    else item.make(source, frozenset(chosen)))
         except (OSError, ValueError) as error:
             progress.log(f"  {package.label}: {item.destination}/{item.name} "
                          f"not written - {error}")
@@ -5296,11 +5325,22 @@ def _drawer(drawer: Path, target: str,
     all - is never placed whole: the package adds its lines through the
     startup mechanism instead.
     """
-    inside = [f"{target}/{e.name}".lower() for e in drawer.iterdir()]
-    if not any(name in skip for name in inside):
+    def inside(entry: Path) -> bool:
+        name = f"{target}/{entry.name}".lower()
+        return name in skip or any(s.startswith(name + "/") for s in skip)
+
+    if not any(inside(entry) for entry in drawer.iterdir()):
         return [(str(drawer), target)]
-    return [(str(entry), target) for entry in sorted(drawer.iterdir())
-            if f"{target}/{entry.name}".lower() not in skip]
+    out: list[tuple[str, str]] = []
+    for entry in sorted(drawer.iterdir()):
+        name = f"{target}/{entry.name}".lower()
+        if name in skip:
+            continue
+        if entry.is_dir() and inside(entry):
+            out += _drawer(entry, f"{target}/{entry.name}", skip)
+        else:
+            out.append((str(entry), target))
+    return out
 
 
 def inside_archive(root: Path, named: str) -> Path:
@@ -5344,7 +5384,8 @@ def fetch(package: Package, progress: Progress,
         return []
     if download.merge:
         return (_merged(package, root, progress)
-                + _written(package, progress, chosen, settings))
+                + _written(package, progress, chosen, settings)
+                + _made(package, root, progress, chosen, settings))
     #  Placed whole - the archive is the program, and goes where `stage` says.
     #  This used to be chosen on `items` alone, so a package that placed its
     #  files by `rename` or wrote its own returned here instead, and its whole
@@ -5356,7 +5397,7 @@ def fetch(package: Package, progress: Progress,
         whole = [(str(source), download.stage)]
         return whole + _named_icons(package, whole, progress)
     out: list[tuple[str, str]] = _written(package, progress, chosen, settings)
-    out += _made(package, root, progress, chosen)
+    out += _made(package, root, progress, chosen, settings)
     for inside, destination, newname, entries in download.tooltypes:
         source = inside_archive(root, inside)
         if not source.exists():
@@ -5938,7 +5979,8 @@ def overlays_by_package(keys: list[str],
                         insisted: Iterable[str] = (),
                         release: tuple[int, ...] | None = None,
                         emu68: bool | None = None,
-                        own_installers: bool = False
+                        own_installers: bool = False,
+                        network: dict[str, str] | None = None
                         ) -> list[tuple[str, list[tuple[str, str]]]]:
     """Turn chosen packages into (source, destination) pairs to copy.
 
@@ -5969,7 +6011,7 @@ def overlays_by_package(keys: list[str],
     #  them anyway - and so is what each needs, which came with the choice.
     overruled = set(expand(list(insisted)))
     #  Once for the card, not per package: it reads the host's time zone.
-    settings = hardware_settings(pi)
+    settings = {**hardware_settings(pi), **(network or {})}
     for key in wanted:
         package = CATALOGUE_BY_KEY.get(key)
         if package is None or (key not in overruled and not package.suits(

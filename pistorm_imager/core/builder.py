@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING
 
 from . import (amigacd, amigafs, amigainfo, amigaos, bootaddon, bootcfg, compat,
                content, devices, emu68, firstboot, hdfcheck, imgsrc,
-               kickstart, mbr, packages, pfs3, postwrite, rdb)
+               kickstart, mbr, netconf, packages, pfs3, postwrite, rdb)
 from .fat32 import Fat32
 from .util import (MIB, Progress, align_up, copy_stream, human_size,
                    require_tool, run)
@@ -369,6 +369,18 @@ class BuildConfig:
     wifi_ssid: str = ""
     wifi_password: str = ""
     wifi_country: str = "GB"
+    #  The Amiga's own network, for whichever TCP/IP stack is on the card:
+    #  ``dhcp`` or ``static``, and the address, mask and gateway of a static
+    #  one. The name servers and host name apply to either. One setting for
+    #  the card, because a stack that carries one interface cannot be given
+    #  two addresses.
+    net_mode: str = netconf.DHCP
+    net_address: str = ""
+    net_netmask: str = ""
+    net_gateway: str = ""
+    net_dns1: str = ""
+    net_dns2: str = ""
+    net_hostname: str = ""
 
     #  Output shape: a whole SD card, or just an Amiga hard disk image
     output_hdf: bool = False
@@ -841,6 +853,31 @@ class BuildConfig:
             if port.value == self.usb_port:
                 return port
         return None
+
+    def has_network_stack(self) -> bool:
+        """Whether a TCP/IP stack is among the chosen packages."""
+        return any(packages.CATALOGUE_BY_KEY[key].role
+                   == packages.ROLE_TCP_IP_STACK
+                   for key in packages.expand(self.package_keys)
+                   if key in packages.CATALOGUE_BY_KEY)
+
+    def network_problems(self) -> list[str]:
+        """What is wrong with the network settings, when they are in use."""
+        if not self.has_network_stack():
+            return []
+        return netconf.problems(
+            self.net_mode, self.net_address.strip(), self.net_netmask.strip(),
+            self.net_gateway.strip(),
+            (self.net_dns1.strip(), self.net_dns2.strip()),
+            self.net_hostname.strip())
+
+    def network_settings(self) -> dict[str, str]:
+        """The placeholders the network settings fill in a stack's files."""
+        return netconf.settings(
+            self.net_mode, self.net_address.strip(), self.net_netmask.strip(),
+            self.net_gateway.strip(),
+            (self.net_dns1.strip(), self.net_dns2.strip()),
+            self.net_hostname.strip())
 
     def startup_settings(self) -> dict[str, str]:
         """The startup-line placeholders the hardware fills in.
@@ -1348,6 +1385,7 @@ class BuildConfig:
                 )
         if self.wifi_ssid and not self.wifi_password:
             problems.append("A WiFi network was given without a password.")
+        problems += self.network_problems()
         #  A kernel built for a later Emu68 than the release it is laid over.
         kernel = emu68.KERNELS_BY_KEY.get(self.kernel_key)
         if kernel is not None and self.install_emu68 and self.release_tag \
@@ -2977,7 +3015,8 @@ def _package_overlays(config: "BuildConfig", existing: list[tuple[str, str]],
         emu68_tag=config.release_tag, kernel=config.driver_flavour(),
         machine=config.machine(), insisted=config.against_advice or (),
         release=config.os_release(), emu68=config.runs_emu68(),
-        own_installers=config.installers != firstboot.NOW)
+        own_installers=config.installers != firstboot.NOW,
+        network=config.network_settings())
     resolved = [pair for _key, pairs in by_package for pair in pairs]
 
     def credited(pairs: list[tuple[str, str]],
