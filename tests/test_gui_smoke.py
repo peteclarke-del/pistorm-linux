@@ -3168,6 +3168,18 @@ def _task_rules_checks(window) -> None:
           "Update does not grow, repair or adapt the drives")
     check(not window.display_group.get_visible(),
           "Update does not offer to adapt the display")
+    #  Emu68 is on when Update starts, whatever the task before left.
+    for first in (_b.Task.REBUILD, _b.Task.AMIGA_DRIVE):
+        window._start_task(first)
+        window._start_task(_b.Task.UPDATE)
+        check(window.install_emu_row.get_active(),
+              f"Update starts with Emu68 on after {first.name}")
+    window.install_emu_row.set_active(False)
+    window.target_row.set_selected(1)
+    window.file_row.set_path(str(SCRATCH / "update.img"))
+    window._update_summary()
+    check("keeping the Emu68" in window.summary.get_text(),
+          "Update says it keeps the Emu68 already on the card")
     window._start_task(_b.Task.NEW_CARD)
     window.adf_row.set_path("")
     check(any("floppy" in m for m in window._missing_choices()),

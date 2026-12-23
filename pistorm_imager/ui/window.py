@@ -848,8 +848,11 @@ class ImagerWindow(Adw.ApplicationWindow):
                             lambda entry: entry[1] is task.mode)
             self.boot_only_row.set_active(task is builder.Task.BOOT_CARD)
             self.amiga_only_row.set_active(task is builder.Task.AMIGA_DRIVE)
-            if task.emu68 is not None:
-                self.install_emu_row.set_active(task.emu68)
+            #  Where the task leaves it to the user, it starts on: a switch
+            #  left off by the last task would hide the Emu68 choices, and
+            #  skip the very thing Update is for.
+            self.install_emu_row.set_active(
+                True if task.emu68 is None else task.emu68)
             #  A task that writes Emu68 is for a PiStorm, whatever the
             #  processor row was last left saying.
             if task.writes_boot_partition and task is not builder.Task.EXPORT:
@@ -5245,6 +5248,8 @@ class ImagerWindow(Adw.ApplicationWindow):
             count = len(concerns)
             note = (f"  ·  {count} thing{'s' if count > 1 else ''} worth "
                     f"checking on the Review step")
+        if task is builder.Task.UPDATE and not config.install_emu68:
+            what += " (keeping the Emu68 already on it)"
         self.summary.set_text(f"{what} → {target}{note}")
         self.write_button.set_sensitive(True)
 
