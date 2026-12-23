@@ -3244,6 +3244,19 @@ def _task_rules_checks(window) -> None:
     window.adf_row.set_path("")
     check(any("floppy" in m for m in window._missing_choices()),
           "a new card still asks for Workbench disks")
+    #  A machine with no Amiga hardware is watched on the Pi's HDMI.
+    window._start_task(_b.Task.NEW_CARD)
+    keys = [m.key for m in machines.MACHINES]
+    window.quick_display.set_selected(
+        list(machines.Display).index(machines.Display.NATIVE))
+    window.quick_machine.set_selected(keys.index("raspi"))
+    check(window._display() is machines.Display.RTG_HDMI
+          and not window.quick_display.get_sensitive(),
+          "a bare Raspberry Pi is set to the Pi's HDMI and cannot change it")
+    window.quick_machine.set_selected(keys.index("a500"))
+    check(window.quick_display.get_sensitive(),
+          "the display can be chosen again on an Amiga")
+    window._leave_task()
     #  A package that needs one library is refused beside its rival.
     window._leave_task()
     window._start_task(_b.Task.NEW_CARD)

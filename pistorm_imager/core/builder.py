@@ -951,6 +951,14 @@ class BuildConfig:
                 and not self.output_hdf:
             problems.append("This card would have a boot partition with no "
                             "Emu68 on it, and could not start.")
+        from . import machines                              # noqa: PLC0415
+        if self.machine_key and self.machine().chipset \
+                is machines.Chipset.NONE:
+            display = self.package_screen()[1]
+            if not display.uses_rtg or display.uses_native:
+                problems.append(
+                    "A Raspberry Pi on its own has no Amiga video, so the "
+                    "only display is the Pi's HDMI (RTG).")
         return problems
 
     def boot_option_concerns(self) -> list[str]:

@@ -192,3 +192,13 @@ class SuggestedCardsCanGetOnline(unittest.TestCase):
         self.assertTrue(set(packages.to_get_online(
             machines.MACHINES_BY_KEY["a1200"], machines.Display.RTG_HDMI,
             pi=machines.Pi.PI4, emu68_tag="v1.1")) <= set(out))
+
+
+class ABareRaspberryPiHasOnlyHdmi(unittest.TestCase):
+    def test_native_video_on_a_machine_with_no_chipset_is_refused(self):
+        cfg = builder.BuildConfig(
+            target="/tmp/x.img", machine_key="raspi",
+            package_display="native", package_chipset="none")
+        self.assertTrue(any("HDMI" in p for p in cfg.validate()))
+        cfg.package_display = "rtg"
+        self.assertFalse(any("HDMI" in p for p in cfg.validate()))

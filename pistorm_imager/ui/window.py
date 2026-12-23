@@ -1693,11 +1693,24 @@ class ImagerWindow(Adw.ApplicationWindow):
         self._sync_visibility()
         self._on_layout_changed()
 
+    def _fit_display_to_machine(self, machine: machines.Machine) -> None:
+        """A machine with no Amiga hardware can only be watched on the Pi's
+        HDMI, and has no processor to choose."""
+        bare = machine.chipset is machines.Chipset.NONE
+        if bare:
+            self.quick_display.set_selected(
+                list(machines.Display).index(machines.Display.RTG_HDMI))
+            self.quick_accelerator.set_selected(
+                list(machines.Accelerator).index(machines.Accelerator.PISTORM))
+        self.quick_display.set_sensitive(not bare)
+        self.quick_accelerator.set_sensitive(not bare)
+
     def _on_machine_changed(self) -> None:
         if not self._ready:
             return
-        self._derive_boot_rows()
         machine = self._machine()
+        self._fit_display_to_machine(machine)
+        self._derive_boot_rows()
         self.quick_machine_hint.set_subtitle(
             f"{machine.board_label} - {machine.chipset.value} chipset "
             f"({machine.chipset.native_colours})")
