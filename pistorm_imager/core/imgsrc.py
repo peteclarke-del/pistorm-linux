@@ -106,9 +106,9 @@ def _xz_expanded_size(path: Path) -> int | None:
         return None
     for line in result.stdout.splitlines():
         fields = line.split("\t")
-        if fields[0] == "totals" and len(fields) > 5:
+        if fields[0] == "totals" and len(fields) > 4:
             try:
-                return int(fields[5])
+                return int(fields[4])
             except ValueError:
                 return None
     return None
