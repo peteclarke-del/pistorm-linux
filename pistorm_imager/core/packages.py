@@ -5367,6 +5367,23 @@ def suggested(machine: Machine, display: Display, *,
             #  Nor anything advised against on the AmigaOS being installed:
             #  a suggestion is not the place to overrule the advice.
             and not p.os_reasons(release)]
+    #  A package that can only be downloaded by hand is no use in a set the
+    #  card is built from: where another one with the same job can be
+    #  fetched, that one is suggested, as it is for getting online.
+    online = to_get_online(machine, display, pi=pi, cpu=cpu,
+                           emu68_tag=emu68_tag, emu68=emu68) \
+        if networking else []
+    for key in list(picked):
+        package = CATALOGUE_BY_KEY[key]
+        if package.download is None or not package.download.manual \
+                or not package.role:
+            continue
+        instead = [k for k in online
+                   if CATALOGUE_BY_KEY[k].role == package.role]
+        if instead:
+            picked.remove(key)
+            picked += [k for k in instead if k not in picked]
+    picked += [k for k in online if k not in picked]
     #  Nor two that clash: what the display holds on to (Picasso96 on an RTG
     #  screen) stays, then the first in the catalogue, and anything
     #  clashing with what is already in the set - or with what it brings -

@@ -177,3 +177,18 @@ class ARequiredLibraryAndItsRival(unittest.TestCase):
 
     def test_two_chosen_by_hand_are_still_settled_quietly(self):
         self.assertEqual(packages.refused_pairs(["amissl", "amissl6"]), [])
+
+
+class SuggestedCardsCanGetOnline(unittest.TestCase):
+    def test_the_suggested_stack_is_one_that_can_be_fetched(self):
+        from pistorm_imager.core import machines
+        out = packages.suggested(
+            machines.MACHINES_BY_KEY["a1200"], machines.Display.RTG_HDMI,
+            networking=True, pi=machines.Pi.PI4, emu68_tag="v1.1")
+        stacks = [k for k in out if packages.CATALOGUE_BY_KEY[k].role
+                  == packages.ROLE_TCP_IP_STACK]
+        self.assertEqual(len(stacks), 1)
+        self.assertFalse(packages.CATALOGUE_BY_KEY[stacks[0]].download.manual)
+        self.assertTrue(set(packages.to_get_online(
+            machines.MACHINES_BY_KEY["a1200"], machines.Display.RTG_HDMI,
+            pi=machines.Pi.PI4, emu68_tag="v1.1")) <= set(out))
