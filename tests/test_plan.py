@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from pistorm_imager.core import (bootcfg, builder, devices, emu68,  # noqa: E402
+from pistorm_imager.core import (bootcfg, builder, devices, emu68, firstboot,  # noqa: E402
                                  mbr, packages, plan, rdb)
 from pistorm_imager.core.util import MIB  # noqa: E402
 
@@ -59,10 +59,12 @@ def fresh(**changes):
 
 class NothingIsDone(Scratch):
     def test_a_plan_writes_unmounts_and_downloads_nothing(self):
-        config = fresh(wifi_ssid="Home", wifi_password="hunter2")
+        keys = [p.key for p in packages.CATALOGUE if p.default]
+        config = fresh(package_keys=keys, wifi_ssid="Home",
+                       wifi_password="hunter2")
         with nothing_happens():
             made = plan.build_plan(config)
-        self.assertTrue(made.partitions and made.boot_files)
+        self.assertTrue(made.partitions and made.packages)
         self.assertFalse(Path(config.target).exists())
 
     def test_a_card_is_only_measured_not_opened_for_writing(self):
@@ -161,6 +163,105 @@ class FreshCard(Scratch):
         self.assertIsNotNone(made.companion)
         self.assertEqual(made.companion.target, "/nonexistent/drives.img")
         self.assertEqual([p.table for p in made.companion.partitions], ["RDB"])
+
+
+class Software(Scratch):
+    def keys(self, *wanted):
+        return [p.key for p in packages.CATALOGUE if p.key in wanted] \
+            or [p.key for p in packages.CATALOGUE if p.default][:4]
+
+    def test_what_a_package_needs_comes_with_it(self):
+        chosen = next(p for p in packages.CATALOGUE if p.requires
+                      and p.download and p.suits(
+                          *builder.BuildConfig().package_screen()))
+        made = plan.build_plan(fresh(package_keys=[chosen.key]))
+        listed = [p.key for p in made.packages]
+        for need in packages.expand([chosen.key]):
+            if need in listed:
+                self.assertIn(need, listed)
+        mine = next(p for p in made.packages if p.key == chosen.key)
+        self.assertEqual(mine.why, "chosen")
+        others = [p for p in made.packages if p.key != chosen.key]
+        self.assertTrue(all(p.why.startswith("needed by") for p in others
+                            if p.key in packages.expand([chosen.key])))
+
+    def test_every_package_lists_its_version_and_its_files(self):
+        keys = [p.key for p in packages.CATALOGUE if p.default]
+        made = plan.build_plan(fresh(package_keys=keys))
+        self.assertTrue(all(p.version for p in made.packages))
+        placed = [f.path for files in made.drives.values() for f in files]
+        self.assertTrue(any(p.startswith("C/") for p in placed))
+
+    def test_a_kind_of_software_kept_on_another_drive_is_listed_there(self):
+        keyed = next(p for p in packages.CATALOGUE
+                     if p.download and p.download.places_files
+                     and p.category is not packages.Category.SYSTEM
+                     and p.suits(*builder.BuildConfig().package_screen()))
+        config = fresh(
+            package_keys=[keyed.key],
+            amiga_partitions=[
+                builder.AmigaPartitionSpec("DH0", GIB, "FFS-INTL", True, 0),
+                builder.AmigaPartitionSpec(
+                    "DH1", None, "FFS-INTL", False, -128,
+                    software=[keyed.category.value])])
+        made = plan.build_plan(config)
+        self.assertIn(keyed.key, [p.key for p in made.packages])
+        self.assertEqual(
+            next(p.drive for p in made.packages if p.key == keyed.key), "DH1")
+
+    def test_written_files_follow_what_is_chosen(self):
+        item = next((p, w) for p in packages.CATALOGUE if p.download
+                    for w in p.download.write
+                    if not (w.unless or w.only_with or w.not_with or w.when)
+                    and not packages.PLACEHOLDER.search(w.text)
+                    and p.suits(*builder.BuildConfig().package_screen()))
+        package, written = item
+        made = plan.build_plan(fresh(package_keys=[package.key]))
+        placed = [f for files in made.drives.values() for f in files]
+        self.assertTrue(any(f.path.endswith(written.name)
+                            and f.source == "written by this tool"
+                            for f in placed))
+
+    def test_an_archive_that_is_unpacked_whole_is_not_opened(self):
+        staged = next(p for p in packages.CATALOGUE
+                      if p.download and not p.download.places_files
+                      and p.download.stage
+                      and p.suits(*builder.BuildConfig().package_screen()))
+        with nothing_happens():
+            made = plan.build_plan(fresh(package_keys=[staged.key]))
+        self.assertTrue(any(staged.label in line and "files inside" in line
+                            for line in made.unknown))
+
+    def test_installers_are_queued_for_the_first_boot_or_left(self):
+        needs = next(p for p in packages.CATALOGUE
+                     if p.download and packages.installs_itself(p)
+                     and not p.run_by_hand
+                     and p.suits(*builder.BuildConfig().package_screen()))
+        for choice, queued in ((firstboot.FIRST_BOOT, True),
+                               (firstboot.LEAVE, False)):
+            config = fresh(package_keys=[needs.key, packages.INSTALLER_KEY],
+                           installers=choice)
+            made = plan.build_plan(config)
+            text = "\n".join(made.first_boot)
+            if queued:
+                self.assertIn(needs.label, text)
+                self.assertIn("WBStartup", text)
+            else:
+                self.assertIn("Storage/Install", text)
+                self.assertNotIn("WBStartup", text)
+
+
+class EveryPackage(unittest.TestCase):
+    def test_each_one_can_be_planned_alone_with_what_it_needs(self):
+        for package in packages.CATALOGUE:
+            config = fresh(package_keys=[package.key])
+            with nothing_happens():
+                made = plan.build_plan(config)
+            listed = [p.key for p in made.packages]
+            self.assertEqual(listed, config.installed_package_keys(),
+                             package.key)
+            self.assertEqual(
+                len(listed), len(set(listed)), package.key)
 
 
 class AnHdfAndAnImage(Scratch):

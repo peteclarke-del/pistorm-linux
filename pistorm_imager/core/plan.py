@@ -12,7 +12,8 @@ import dataclasses
 import zipfile
 from pathlib import Path
 
-from . import bootcfg, builder, emu68, imgsrc, mbr, rdb
+from . import (bootcfg, builder, emu68, firstboot, imgsrc, mbr, rdb,
+               packages)
 from .util import MIB, align_up, human_size
 
 #  Said wherever a setting depends on the Emu68 release, which a dry run does
@@ -353,6 +354,199 @@ def _boot(config: builder.BuildConfig, plan: Plan) -> None:
         plan.unknown.append(RELEASE_UNREAD)
 
 
+def _system(config: builder.BuildConfig, plan: Plan) -> None:
+    """What puts an operating system and its content on the drives."""
+    boot = _boot_drive(config)
+    for spec in config.amiga_partitions:
+        drive = spec.name + ":"
+        if spec.content_hdf:
+            plan.drives.setdefault(drive, []).append(PlannedFile(
+                "(everything)", Path(spec.content_hdf).name,
+                "files read out of the drive image"
+                + (f", partition {spec.content_hdf_partition}"
+                   if spec.content_hdf_partition else "")))
+        if spec.content_folder:
+            plan.drives.setdefault(drive, []).append(PlannedFile(
+                "(everything)", spec.content_folder, "copied from the folder"))
+    if config.install_amigaos and not any(
+            spec.bootable and (spec.content_hdf or spec.content_folder)
+            for spec in config.amiga_partitions):
+        if config.os_cd:
+            origin, how = Path(config.os_cd).name, "installed from the disc"
+        else:
+            origin = config.adf_folder or "(no folder chosen)"
+            how = ("installed from the floppy images"
+                   + (f", release {config.adf_version}"
+                      if config.adf_version else ""))
+        plan.drives.setdefault(boot + ":", []).insert(0, PlannedFile(
+            "AmigaOS", origin, how))
+        plan.unknown.append("The files AmigaOS installs, which the disc or "
+                            "the disks decide.")
+
+
+def _version(download: packages.Download | None) -> str:
+    """What the catalogue says about the release of a package, without asking
+    its publisher: the name of the archive, or how the newest is picked."""
+    if download is None:
+        return "no download"
+    if download.asset:
+        return "newest build matching " + download.asset
+    if download.manual:
+        return "from a copy in the cache, " + (download.filename or "by hand")
+    return download.filename
+
+
+def _boot_drive(config: builder.BuildConfig) -> str:
+    for spec in config.amiga_partitions:
+        if spec.bootable:
+            return spec.name
+    return config.amiga_partitions[0].name if config.amiga_partitions else "SYS"
+
+
+def _package_files(config: builder.BuildConfig, package: packages.Package,
+                   chosen: list[str], settings: dict[str, str]
+                   ) -> tuple[list[tuple[str, PlannedFile]], list[str]]:
+    """The files one package places, each with the destination it lands in,
+    and what is only known from inside the archive."""
+    if config.installers != firstboot.NOW:
+        package = packages.for_own_installer(package)
+    download = package.archive(config.cpu(), config.driver_flavour())
+    if download is None:
+        return [], []
+    source = download.filename or download.path
+    out: list[tuple[str, PlannedFile]] = []
+    unknown: list[str] = []
+
+    def put(destination: str, name: str, origin: str, note: str = "") -> None:
+        out.append((destination, PlannedFile(
+            f"{destination.strip('/')}/{name}".strip("/"), origin, note)))
+
+    if download.merge:
+        put("", "(by drawer)", source,
+            "the archive's own drawers go to the card's")
+        unknown.append(f"{package.label}: the files inside {source}.")
+    elif not download.places_files:
+        put(download.stage, "(whole archive)", source,
+            "unpacked as it is")
+        unknown.append(f"{package.label}: the files inside {source}.")
+    placed = list(download.items)
+    placed += [(inside, destination)
+               for inside, destination, models in download.pi_items
+               if config.pi() in models]
+    placed += [(inside, destination)
+               for inside, destination, needs in download.with_items
+               if needs in chosen]
+    for inside, destination in placed:
+        put(destination, Path(inside).name, f"{source}: {inside}")
+    for inside, destination, name in download.rename:
+        put(destination, name, f"{source}: {inside}")
+    for _inside, destination, name, _tool in download.retool:
+        put(destination, name, source, "icon set to open its file")
+    for _inside, destination, name, _types in download.tooltypes:
+        put(destination, name, source, "icon with tool types set")
+    for made in download.made:
+        put(made.destination, made.name, f"{source}: {made.inside}",
+            "made for this card")
+    for item in download.write:
+        if not item.wanted(chosen):
+            continue
+        if item.when and not settings.get(item.when):
+            continue
+        text = packages.PLACEHOLDER.sub(
+            lambda found: settings.get(found.group(1), found.group(0)),
+            item.text)
+        if packages.PLACEHOLDER.search(text):
+            continue
+        put(item.destination, item.name, "written by this tool")
+    return out, unknown
+
+
+def _software(config: builder.BuildConfig, plan: Plan) -> None:
+    """The packages that reach the card and the files each puts on a drive."""
+    asked = packages.expand(config.package_keys or [], config.os_release())
+    keys = config.installed_package_keys()
+    plan.left_out = [packages.CATALOGUE_BY_KEY[k].label for k in asked
+                     if k not in keys and k in packages.CATALOGUE_BY_KEY]
+    if not keys:
+        return
+    settings = {**packages.hardware_settings(config.pi()),
+                **config.network_settings()}
+    homes = builder.software_homes(config)
+    boot = _boot_drive(config)
+    named = set(config.package_keys or [])
+    found: dict[str, list[tuple[str, PlannedFile]]] = {}
+    credit: dict[tuple[str, str], str] = {}
+    for key in keys:
+        files, unknown = _package_files(
+            config, packages.CATALOGUE_BY_KEY[key], keys, settings)
+        found[key] = files
+        plan.unknown += unknown
+        for destination, entry in files:
+            credit[(f"{key}/{entry.path}", destination)] = key
+    #  The same rule the build applies when it keeps a kind of software on
+    #  another drive.
+    home_of = builder._homes_by_package(list(credit), credit, homes)
+    for key in keys:
+        package = packages.CATALOGUE_BY_KEY[key]
+        needed_by = [packages.CATALOGUE_BY_KEY[o].label for o in keys
+                     if o != key and key in packages.expand([o])]
+        why = "chosen" if key in named else "needed by " + ", ".join(
+            needed_by or ["another package"])
+        home = home_of.get(key)
+        plan.packages.append(PlannedPackage(
+            key, package.label,
+            _version(package.archive(config.cpu(), config.driver_flavour())),
+            why, home or boot))
+        for destination, entry in found[key]:
+            away = home and not packages.in_amigaos(destination)
+            plan.drives.setdefault((home if away else boot) + ":",
+                                   []).append(entry)
+        if package.content_menu or package.kickstart_drawer \
+                or package.per_content_drive:
+            plan.unknown.append(f"{package.label}: the games and ROMs it "
+                                f"lists, which depend on the content chosen.")
+    lines = sum(len(packages.CATALOGUE_BY_KEY[k].startup) for k in keys)
+    if lines:
+        plan.drives.setdefault(boot + ":", []).append(PlannedFile(
+            "S/User-Startup", "packages", f"{lines} startup line(s) added"))
+    plan.drives.setdefault(boot + ":", []).append(PlannedFile(
+        builder.MANIFEST_PATH, "this tool", "lists what the build added"))
+
+
+def _first_boot(config: builder.BuildConfig, plan: Plan) -> None:
+    """The installers that run on the Amiga's first boot, in order."""
+    if not config.package_keys:
+        return
+    keys = config.installed_package_keys()
+    by_hand = {p.key for p in packages.CATALOGUE if p.run_by_hand}
+    queue = []
+    for key in keys:
+        package = packages.CATALOGUE_BY_KEY[key]
+        if config.installers != firstboot.NOW:
+            package = packages.for_own_installer(package)
+        if key not in by_hand and packages.installs_itself(package):
+            queue.append(package.label)
+    if not queue:
+        return
+    if not firstboot.runs_installers(config.installers):
+        plan.first_boot.append("Left in Storage/Install, to run by hand: "
+                               + ", ".join(queue))
+        return
+    present = packages.INSTALLER_KEY in keys or packages.CATALOGUE_BY_KEY[
+        packages.INSTALLER_KEY].provided_by(config.os_release())
+    if not present:
+        plan.first_boot.append(
+            "Left in Storage/Install, to run by hand, because Commodore's "
+            "Installer is neither selected nor part of this AmigaOS: "
+            + ", ".join(queue))
+        return
+    plan.first_boot += [f"{n}. {label}" for n, label in enumerate(queue, 1)]
+    plan.first_boot.append("Each runs from the FirstBoot project in WBStartup, "
+                           "which removes itself afterwards.")
+    plan.unknown.append("Which script each installer runs, and any that "
+                        "turn out to have none, which are left for you.")
+
+
 def build_plan(config: builder.BuildConfig,
                target_size: int | None = None) -> Plan:
     """The plan for ``config``. Nothing is written, unmounted or fetched.
@@ -382,4 +576,8 @@ def build_plan(config: builder.BuildConfig,
     _partitions(config, plan.target_size, plan)
     if task is None or task.writes_boot_partition:
         _boot(config, plan)
+    if task is None or task.fills_drives:
+        _system(config, plan)
+        _software(config, plan)
+        _first_boot(config, plan)
     return plan
