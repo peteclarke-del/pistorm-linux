@@ -1094,6 +1094,14 @@ CATALOGUE: list[Package] = [
         content_words=("game", "demo", "whdload"),
         needed_for_content=True,
         evidence=("C/WHDLoad",),
+        clashes=(
+            Clash('mcp',
+                  why="WHDLoad's FAQ says MCP 1.30's ScreenManager makes WHDLoad's OpenScreenTags call crash, and to disable the ScreenManager in MCP.",
+                  source='https://whdload.de/whdload/WHDLoad_usr.lha'),
+            Clash('picasso96',
+                  why="WHDLoad's bug list says that with Picasso96 the monitor driver's FakeNativeModes must be NO, or there are graphics errors and maybe crashes.",
+                  source='https://whdload.de/whdload/WHDLoad_usr.lha'),
+        ),
         os_advice=(
             OsAdvice(below='2.0',
                      why='It needs AmigaOS 2.0 or newer.',
@@ -1531,9 +1539,6 @@ CATALOGUE: list[Package] = [
                      source='https://discmaster.textfiles.com/file/2003/AACD%2021.iso/AACD/Magazine/OS3.9/FAQ/compatibility.html'),
         ),
         clashes=(
-            Clash('newicons',
-                  why="MCP's own notes say its QuickDraw must be off when NewIcons' NoIconBorder is on.",
-                  source='https://aminet.net/util/cdity/MCP130.lha'),
             Clash('magicmenu',
                   why='MCP\'s guide says its "Force NewLook-Menus" cannot be used with MagicMenu.',
                   source='https://aminet.net/util/cdity/MCP130.lha'),
@@ -1640,6 +1645,9 @@ CATALOGUE: list[Package] = [
                   source='https://aminet.net/util/wb/VisualPrefs.readme'),
             Clash('birdie',
                   why='They work together only with VisualPrefs\' "Don\'t optimize border rendering" on and the background pen set to 0, and VisualPrefs must start before IPrefs, Birdie after.',
+                  source='https://aminet.net/util/wb/VisualPrefs.readme'),
+            Clash('dopus5',
+                  why='Its guide says Directory Opus can lock up at boot or when Workbench reopens, and to revert to the old semaphore system with the Special environment variable.',
                   source='https://aminet.net/util/wb/VisualPrefs.readme'),
         ),
     ),
@@ -1765,6 +1773,11 @@ CATALOGUE: list[Package] = [
                      why='It needs AmigaOS 2.0 or newer.',
                      source='https://aminet.net/util/misc/PowerWindows.readme'),
         ),
+        clashes=(
+            Clash('magicmenu',
+                  why='Its guide says shadows are sometimes not transparent with MagicMenu unless the MagicMenu_SH option is set, and that the program must be named MagicMenu.',
+                  source='https://aminet.net/util/misc/PowerWindows.lha'),
+        ),
     ),
     Package(
         "deficons", "DefIcons",
@@ -1788,6 +1801,11 @@ CATALOGUE: list[Package] = [
             OsAdvice(below='3.2',
                      why='It needs AmigaOS 3.5 or newer.',
                      source='https://aminet.net/util/wb/DefIcons44.readme'),
+        ),
+        clashes=(
+            Clash('scalos',
+                  why='NewIcons\' guide says DefIcons will probably not work under a Workbench replacement such as Scalos.',
+                  source='https://aminet.net/util/wb/NewIcons46.lha'),
         ),
     ),
     Package(
@@ -2104,6 +2122,9 @@ CATALOGUE: list[Package] = [
             Clash('picasso96',
                   why="PeterK's icon.library manual says never to install FBlit with a Picasso96 driver: Picasso96 already does FBlit's job, and FBlit does nothing for an RTG screen.",
                   source='https://aminet.net/util/libs/IconLib_46.4.lha'),
+            Clash('birdie',
+                  why="Its guide says FBlit with Birdie raises stack use enough to crash some software, which a stack-raising tool such as StackAttack deals with.",
+                  source='https://aminet.net/util/boot/fblit.lha'),
         ),
     ),
     Package(
@@ -2112,6 +2133,9 @@ CATALOGUE: list[Package] = [
         category=Category.SPEED,
         native_only=True,
         download=Download("util/boot/FText.lha", (("FText", "C"),)),
+        #  Its readme says it works only with FBlit v3 or newer running, and
+        #  to start it after FBlit.
+        requires=("fblit",),
         startup=("C:FText >NIL:",),
         default=True,
         chipsets=(Chipset.OCS, Chipset.ECS, Chipset.AGA),
@@ -5528,6 +5552,10 @@ def suggested(machine: Machine, display: Display, *,
     for key in held_first(picked, machine.chipset, display):
         #  What a package needs a job done for is met by the set's own
         #  package for it, not by the recommended one.
-        if not CATALOGUE_BY_KEY[key].clash_reasons(expand(out, have=picked)):
+        #  Nor what it brings in with it: FText brings FBlit, which a
+        #  Picasso96 already in the set rules out.
+        held = expand(out, have=picked)
+        if not any(CATALOGUE_BY_KEY[k].clash_reasons(held)
+                   for k in expand([key], have=picked)):
             out.append(key)
     return out
