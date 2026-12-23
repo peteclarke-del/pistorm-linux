@@ -1533,7 +1533,7 @@ class TestFullBuild(_Scratch):
         (emu68_dir / "config.txt").write_text("kernel=placeholder\n")
 
         target = folder / "card.img"
-        builder.run_build(builder.BuildConfig(
+        builder.run_build(builder.BuildConfig(pfs3_binary=self.pfs3(),
             mode=builder.BuildMode.HDF, target=str(target),
             image_size=512 * MIB, boot_size=96 * MIB,
             hdf_image=str(hdf), emu68_prepared_dir=str(emu68_dir),
@@ -1608,7 +1608,7 @@ class TestFullBuild(_Scratch):
         self.make_hdf(hdf, 400 * MIB)
         target = folder / "card.img"
         with self.assertRaises(RuntimeError) as caught:
-            builder.run_build(builder.BuildConfig(
+            builder.run_build(builder.BuildConfig(pfs3_binary=self.pfs3(),
                 mode=builder.BuildMode.HDF, target=str(target),
                 image_size=300 * MIB, boot_size=96 * MIB,
                 hdf_image=str(hdf), emu68_prepared_dir=EMU68), QUIET)

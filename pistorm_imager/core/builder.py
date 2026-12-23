@@ -1095,16 +1095,24 @@ class BuildConfig:
             return amigacd.FAMIOS.key in (self.os_cd_options or [])
         return amigacd.FAMIOS.key in release.chosen(self.os_cd_options)
 
-    def _hdf_has_handlers(self) -> bool:
-        """True when the chosen .hdf already carries file system handlers."""
-        if self.mode is not BuildMode.HDF or not self.hdf_image \
-                or not Path(self.hdf_image).is_file():
-            return False
+    def _hdf_pfs3_lacking(self) -> list[str] | None:
+        """Drives of the chosen .hdf that use PFS3 with no handler to mount
+        them, or None when the image cannot be read and the drive layout
+        is the config's own."""
+        if not self.hdf_image or not Path(self.hdf_image).is_file():
+            return None
         try:
             info = inspect_hdf(self.hdf_image)
         except Exception:  # noqa: BLE001
-            return False
-        return bool(info.table and info.table.filesystems)
+            return None
+        if info.table is None:
+            return ["the image"] if info.bare_dostype is not None \
+                and rdb.dostype_name(info.bare_dostype).startswith(
+                    ("PFS", "PDS")) else []
+        have = {f.dostype for f in info.table.filesystems}
+        return [p.drive_name for p in info.table.partitions
+                if rdb.dostype_name(p.dostype).startswith(("PFS", "PDS"))
+                and p.dostype not in have]
 
     def validate(self) -> list[str]:
         """Return a list of problems; an empty list means the config is usable."""
@@ -1179,12 +1187,16 @@ class BuildConfig:
         #  mount unless the RDB carries the handler, and a boot drive without
         #  one does not boot.
         if self.mode in (BuildMode.FRESH, BuildMode.HDF) \
-                and not self.pfs3_binary and not self._hdf_has_handlers():
+                and not self.pfs3_binary:
             wanted = list(self.amiga_partitions)
             if self.mode is BuildMode.FRESH and self.expand_to_fill:
                 wanted += list(self.extra_partitions or [])
             lacking = [p.name for p in wanted
                        if p.dostype.upper().startswith(("PFS", "PDS"))]
+            if self.mode is BuildMode.HDF:
+                from_image = self._hdf_pfs3_lacking()
+                if from_image is not None:
+                    lacking = from_image
             if lacking:
                 problems.append(
                     f"{', '.join(lacking)} would use PFS3, and no PFS3 "
