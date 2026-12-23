@@ -291,6 +291,35 @@ Emu68 to bring its library and stops at the check above. That a real PiStorm
 passes it rests on Emu68 answering to `68040.library`, which was read out of
 its kernel rather than seen on hardware.
 
+### FamiOS on top of 3.2
+
+[FamiOS](https://www.radicadesign.com/famios/) is a desktop layer for 3.2 whose
+author's licence allows installing and using it, and redistributing it only as
+the complete, unmodified official package, free of charge. So nothing of it is
+kept in this project. When the switch is on, the build downloads the author's
+offline installer into the same cache as the other downloads, logs its build
+stamp and sha256, and writes the stamp and the start of the sha256 into
+`S:PiStorm-Installed`, because the
+archive is replaced in place and a card should be traceable to the files it was
+built from. The switch is followed by a second one that accepts the licence and
+disclaimer, as the real installer asks, and a build that asks for FamiOS does not start
+without it.
+
+FamiOS's installer copies files, makes drawers, appends a few lines to its own
+lists and adds a block to `S:User-Startup`; it patches no system file. The build
+does the same on the staged tree, after the disc and its updates and before any
+software is laid on, so the first boot comes up with it installed: `SYS:FamiOS`
+with the preferences and `User-Startup` backups that Remove FamiOS goes back to,
+`SYS:Home`, the fonts, AmiMate and its start-up icons, and AmiSSL. The
+start-up blocks are written with the packages' lines, in the form the Installer
+writes them, `;BEGIN FamiOS` to `;END FamiOS`, which is what the remover looks
+for. AmiSSL follows the installer's rule of copying only what is newer, and uses
+the `AmiSSL:` location of the catalogue's AmiSSL when that is chosen too.
+
+It needs a 68030 or better, so it is offered on a PiStorm, where Emu68 counts as
+a 68040, and on a 68030 or 68060 accelerator, and is not shown on a stock 68000
+or 68020. 64 MB of fast RAM and an RTG screen are recommended.
+
 ### Neither 3.5 nor 3.9 is one tree, and the two discs differ
 
 | | 3.5 disc | 3.9 disc |
