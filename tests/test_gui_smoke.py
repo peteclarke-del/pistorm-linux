@@ -3177,6 +3177,24 @@ def _task_rules_checks(window) -> None:
     window._start_task(_b.Task.NEW_CARD)
     check(window.quick_primary.get_visible(),
           "a new card still offers what to build around")
+    #  Declining an alternative after advice puts back what it displaced.
+    window._start_task(_b.Task.NEW_CARD)
+    rows = window.package_rows
+    for first, second in (("neptune", "poseidon"), ("warppng", "lumipng")):
+        if first not in rows or second not in rows:
+            continue
+        window._leave_task()
+        window._start_task(_b.Task.NEW_CARD)
+        rows[second].set_active(False)
+        rows[first].set_active(True)
+        rows[second].set_active(True)
+        check(rows[first].get_active() is False
+              and rows[second].get_active(),
+              f"{second} takes {first} off")
+        window._answer_advice(leave=[second])
+        check(rows[first].get_active() and not rows[second].get_active(),
+              f"leaving {second} off puts {first} back")
+        rows[first].set_active(False)
     #  Emu68 is on when Update starts, whatever the task before left.
     for first in (_b.Task.REBUILD, _b.Task.AMIGA_DRIVE):
         window._start_task(first)

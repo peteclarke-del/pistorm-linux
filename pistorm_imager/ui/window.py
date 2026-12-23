@@ -2436,6 +2436,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         #  Ticked although the user was told it does not suit, or is a poor
         #  choice on the AmigaOS chosen - their decision, kept and saved.
         self._against_advice: set[str] = set()
+        self._displaced: dict[str, list[str]] = {}
         #  Ticked packages a later change made unsuitable, waiting to be
         #  asked about when the Software page is next in front of somebody.
         self._advice_pending: set[str] = set()
@@ -4666,6 +4667,9 @@ class ImagerWindow(Adw.ApplicationWindow):
                 if other_key != key and other_row.get_active() \
                         and other is not None and other.role == package.role:
                     other_row.set_active(False)
+                    #  Remembered, so declining the newcomer after advice
+                    #  puts back what it displaced.
+                    self._displaced.setdefault(key, []).append(other_key)
                     self._toast(f"{package.label} replaces {other.label}: "
                                 f"only one {package.role} can be on a card")
         said = packages.refused_pairs(self._chosen_packages())
@@ -4796,8 +4800,21 @@ class ImagerWindow(Adw.ApplicationWindow):
             labels = [packages.CATALOGUE_BY_KEY[key].label for key in install]
             self._toast(f"{', '.join(labels)} will be installed against "
                         f"advice")
+        for key in install:
+            self._displaced.pop(key, None)
         for key in leave:
             self.package_rows[key].set_active(False)
+            #  An alternative that was taken off to make room for this one
+            #  goes back: leaving the newcomer off must not leave neither.
+            was = getattr(self, "_settling_packages", False)
+            self._settling_packages = True
+            try:
+                for old_key in self._displaced.pop(key, []):
+                    row = self.package_rows.get(old_key)
+                    if row is not None and not row.get_active():
+                        row.set_active(True)
+            finally:
+                self._settling_packages = was
         #  Whatever the display needs is held on again, should anything
         #  above have taken it off: a switch that is locked must never be
         #  locked off.
