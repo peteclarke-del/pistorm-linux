@@ -2666,10 +2666,11 @@ def _first_boot_runner(config: "BuildConfig",
         return []
     found = packages.staged_installers(
         {pair: key for pair, key in credit.items() if pair not in away})
+    by_hand = {p.key for p in packages.CATALOGUE if p.run_by_hand}
     jobs = [firstboot.Job(packages.CATALOGUE_BY_KEY[i.package].label
                           if i.package in packages.CATALOGUE_BY_KEY
                           else i.package, i.drawer, i.script, i.options)
-            for i in found]
+            for i in found if i.package not in by_hand]
     if config.famios_staged and config.installers == firstboot.FIRST_BOOT:
         jobs.append(firstboot.Job("FamiOS", config.famios_staged, "Install"))
     if not jobs:

@@ -183,6 +183,18 @@ class Build(unittest.TestCase):
             if expected:
                 self.assertGreater(text.index("FamiOS"), text.index("Pkg"))
 
+    def test_a_package_run_by_hand_is_not_queued(self):
+        self.assertTrue(packages.CATALOGUE_BY_KEY["picasso96"].run_by_hand)
+        drawer = Path(self.tmp.name) / "Picasso96"
+        drawer.mkdir()
+        (drawer / "InstallPicasso96").write_text("(set x 1)\n")
+        (drawer / "InstallPicasso96.info").write_bytes(_installer_icon())
+        self.credit[(str(drawer), packages.STAGING + "/Picasso96")] = \
+            "picasso96"
+        text = Path(self.runner()[0][0]).read_text()
+        self.assertIn("Pkg", text)
+        self.assertNotIn("Picasso96", text)
+
     def test_nothing_staged_adds_nothing(self):
         config = builder.BuildConfig()
         self.assertEqual(
