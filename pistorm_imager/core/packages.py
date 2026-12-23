@@ -504,6 +504,9 @@ class Package:
     #  whether or not the user thought to tick it.
     requires: tuple[str, ...] = ()
     note: str = ""
+    #  Its archive is staged in Storage/Install but holds no Installer icon
+    #  for the first-boot runner to start, so whoever wants it runs it.
+    run_by_hand: bool = False
     #  What job this does, where two packages doing it are alternatives
     #  rather than companions. Ticking one while the other is on is worth a
     #  question - it is rarely what anybody means, and the two patch the same
@@ -1038,6 +1041,7 @@ CATALOGUE: list[Package] = [
              "Installation script, in Storage/Install, mounts it as the "
              "console and can make it the default - which changes how every "
              "Shell on the card behaves, so it is left for you to decide.",
+        run_by_hand=True,
     ),
     Package(
         "blazewcp", "BlazeWCP",
@@ -1391,8 +1395,8 @@ CATALOGUE: list[Package] = [
         category=Category.LOOK,
         download=Download("util/boot/ToolsDaemon22.lha",
                           stage=STAGING + "/ToolsDaemon"),
-        note="Its patch script is staged in Storage/Install and run on the "
-             "first boot, unless you chose otherwise.",
+        note="Its patch script is staged in Storage/Install, to run by hand.",
+        run_by_hand=True,
         os_advice=(
             OsAdvice(on=('3.5', '3.9'),
                      why='It does not work with the workbench.library of 3.5 BoingBag 2 and later.',
@@ -2027,6 +2031,7 @@ CATALOGUE: list[Package] = [
              "and settings, with Emu68's VideoCore driver as the board. The "
              "full archive is still in Storage/Install if you want the "
              "datatypes and painting-program drivers as well.",
+        run_by_hand=True,
         default=True,
         evidence=("Libs/Picasso96",),
         os_advice=(

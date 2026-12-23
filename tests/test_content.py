@@ -5951,3 +5951,18 @@ class ASettingOnlyTheHardwareKnows(unittest.TestCase):
              builder._package_startup_lines(config, credit={})
              if "AddUSBHardware" not in line],
             "a line with a gap in it must never be written")
+
+
+class PackagesWithoutAnInstallerIconSayTheyAreRunByHand(unittest.TestCase):
+    def test_the_flagged_ones_are_staged_installers(self):
+        flagged = {p.key for p in packages.CATALOGUE if p.run_by_hand}
+        self.assertEqual(flagged, {"kingcon", "toolsdaemon", "picasso96"})
+        for key in flagged:
+            self.assertTrue(packages.installs_itself(
+                packages.CATALOGUE_BY_KEY[key]), key)
+
+    def test_the_first_boot_lines_make_no_hedge(self):
+        from pistorm_imager.core import firstboot
+        for line in (firstboot.SAYS[firstboot.NOW],
+                     firstboot.SAYS[firstboot.FIRST_BOOT]):
+            self.assertNotIn("otherwise", line)

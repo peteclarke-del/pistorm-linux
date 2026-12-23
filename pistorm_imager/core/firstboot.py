@@ -34,12 +34,12 @@ DEFAULT = NOW
 #  What each choice means for a package with an installer of its own, as the
 #  package list says it.
 SAYS = {
-    NOW: "Staged in Storage/Install; its installer runs on the first boot "
-         "if it has one, otherwise run it by hand",
+    NOW: "Staged in Storage/Install; its installer runs on the first boot",
     FIRST_BOOT: "Staged in Storage/Install; its installer runs on the first "
-                "boot if it has one, otherwise run it by hand",
+                "boot",
     LEAVE: "Its installer is left in Storage/Install, to run by hand",
 }
+SAYS_BY_HAND = "Its installer is left in Storage/Install, to run by hand"
 SAYS_ELSEWHERE = ("Kept on another drive, so its installer is left in "
                   "Storage/Install, to run by hand")
 SAYS_INSTALLED = "Installed while the card is built"

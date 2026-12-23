@@ -2730,6 +2730,8 @@ class ImagerWindow(Adw.ApplicationWindow):
             kept = {kind for row in getattr(self, "partition_rows", [])
                     for spec in [row.spec()] if not spec.bootable
                     for kind in spec.software}
+            if package.run_by_hand:
+                return firstboot.SAYS_BY_HAND
             if package.category.value in kept \
                     and firstboot.runs_installers(self._installers_choice()):
                 return firstboot.SAYS_ELSEWHERE
@@ -2741,6 +2743,9 @@ class ImagerWindow(Adw.ApplicationWindow):
     def _installers_changed(self) -> None:
         self._show_famios_when()
         self._update_summary()
+        selected = getattr(self, "_described_software", None)
+        if selected in getattr(self, "package_rows", {}):
+            self._describe_software(selected)
 
     def _show_famios_when(self) -> None:
         """Keep the FamiOS switch in step with the installers choice."""
@@ -2757,6 +2762,7 @@ class ImagerWindow(Adw.ApplicationWindow):
 
     def _describe_software(self, key: str) -> None:
         """Say what a package is, and what it is tied to, in the details strip."""
+        self._described_software = key
         package = packages.CATALOGUE_BY_KEY[key]
         row = self.package_rows[key]
         text = (f"<b>{GLib.markup_escape_text(package.label)}</b>  "
