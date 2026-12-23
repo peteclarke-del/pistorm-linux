@@ -2250,9 +2250,14 @@ every one has finished it removes itself, its icon and its record. The
 installers found are the ones the archives say they are: an icon whose default
 tool is Installer, naming its script by its own name or by a `SCRIPT=` tool
 type, so a package added to the catalogue is picked up without being listed.
-If `Installer` is not on the system the runner says so and removes itself,
-leaving the scripts where they were. The choice is saved with the rest of the
-session and in saved jobs.
+Each installer's result is tested after it runs (the script sets `FailAt 21`,
+so one that fails does not stop the ones after it). If `Installer` is not on
+the system the runner says so and stays, leaving the scripts where they were
+to be offered on a later boot; the build warns when the Installer package is
+not ticked. Packages kept on another drive are not run by it and stay in
+`Storage/Install`. The script has not been run under an emulator. The choice is saved with the rest of the
+session and in saved jobs; a job saved before the choice existed has none, and
+now runs its staged installers on the first boot instead of leaving them.
 
 ### The virus killer, and where the scanning actually happens
 

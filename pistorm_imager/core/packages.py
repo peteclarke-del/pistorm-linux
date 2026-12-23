@@ -110,6 +110,8 @@ SYSTEM_DRAWERS = ("C", "L", "S", "Libs", "Devs", "Prefs", "Locale", "Rexxc",
 #  The job of a TCP/IP stack: the bsdsocket.library every network program
 #  opens.  Two packages do it, and a card wants one of them.
 ROLE_TCP_IP_STACK = "TCP/IP stack"
+#  The catalogue entry that provides Commodore's Installer.
+INSTALLER_KEY = "installer"
 
 #  Where a network interface's description goes - one file per device a
 #  stack is to bring up.  A package that writes one is a network interface.
