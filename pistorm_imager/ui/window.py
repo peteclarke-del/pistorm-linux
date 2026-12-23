@@ -262,6 +262,8 @@ KEPT_ACROSS_QUICK_SETUP = (
 #  from its chipset and its display; these are the ones only a person can.
 KEPT_BOOT_OPTIONS = (
     "overclock", "cm4_external_antenna", "swap_df0_with_df1", "sd_unit0_rw",
+    "swap_df0_with_df2", "swap_df0_with_df3", "cs_dist", "checksum_rom",
+    "copy_rom", "one_slot",
     "sd_clock", "sd_low_speed", "sd_verbose",
     "hdmi_force_hotplug", "boot_delay", "gpu_mem", "total_mem", "limit_2g",
     "z2_ram_size", "unicam_extra",
@@ -3162,8 +3164,38 @@ class ImagerWindow(Adw.ApplicationWindow):
                      "the result without waiting, which only worked because "
                      "the real chipset was slower")
         group.add(self.blitwait_row)
+        self.cs_dist_row = Adw.SpinRow.new_with_range(
+            0, bootcfg.CS_DIST_RANGE[1], 1)
+        self.cs_dist_row.set_title("Chip RAM slowdown distance")
+        self.cs_dist_row.set_subtitle(
+            "Slow only every n-th instruction, from 1 to 8, and only while "
+            "the chip RAM slowdown is on. 0 leaves the Emu68 default")
+        group.add(self.cs_dist_row)
+        self.checksum_row = Adw.SwitchRow(
+            title="Recalculate the Kickstart checksum",
+            subtitle="For a patched Kickstart whose own checksum no longer "
+                     "matches")
+        group.add(self.checksum_row)
+        self.copy_rom_row = Adw.ComboRow(
+            title="Copy the Amiga's own ROM to fast RAM",
+            subtitle="The size of ROM to copy, in KB",
+            model=combo(["Off"] + [str(size) for size
+                                   in bootcfg.COPY_ROM_SIZES]))
+        group.add(self.copy_rom_row)
+        #  DF0: changes places with one drive, so the three are one choice
+        #  shown as three switches: turning one on turns the others off.
         self.swapdf_row = Adw.SwitchRow(title="Swap DF0: with DF1:")
-        group.add(self.swapdf_row)
+        self.swapdf2_row = Adw.SwitchRow(title="Swap DF0: with DF2:")
+        self.swapdf3_row = Adw.SwitchRow(title="Swap DF0: with DF3:")
+        self._swap_rows = (self.swapdf_row, self.swapdf2_row, self.swapdf3_row)
+        for row in self._swap_rows:
+            row.connect("notify::active", self._on_swap_toggled)
+            group.add(row)
+        self.one_slot_row = Adw.SwitchRow(
+            title="One-slot bus protocol",
+            subtitle="PiStorm32-lite and PiStorm16 only. Slower writes to "
+                     "the chipset and to chip RAM")
+        group.add(self.one_slot_row)
         #  Kept, because an add-on can hold this switch on and has to be able
         #  to give the row its own words back afterwards.
         self._unit0_subtitle = ("Exposes the partition table and boot "
@@ -3868,7 +3900,22 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.group_kickstart.set_visible(task.writes_boot_partition
                                          or task.fills_drives)
 
+    def _on_swap_toggled(self, row, _param) -> None:
+        if row.get_active():
+            for other in self._swap_rows:
+                if other is not row:
+                    other.set_active(False)
+
+    def _sync_one_slot(self) -> None:
+        """Offer one-slot mode only for the build of Emu68 that reads it."""
+        variant = emu68.VARIANTS[self.variant_row.get_selected()]
+        fits = variant.key == bootcfg.ONE_SLOT_VARIANT
+        self.one_slot_row.set_sensitive(fits)
+        if not fits:
+            self.one_slot_row.set_active(False)
+
     def _on_variant_changed(self) -> None:
+        self._sync_one_slot()
         if not self._ready:
             return
         variant = emu68.VARIANTS[self.variant_row.get_selected()]
@@ -5753,6 +5800,14 @@ class ImagerWindow(Adw.ApplicationWindow):
             dbf_slowdown=self.dbf_row.get_active(),
             blitwait=self.blitwait_row.get_active(),
             swap_df0_with_df1=self.swapdf_row.get_active(),
+            swap_df0_with_df2=self.swapdf2_row.get_active(),
+            swap_df0_with_df3=self.swapdf3_row.get_active(),
+            cs_dist=int(self.cs_dist_row.get_value()) or None,
+            checksum_rom=self.checksum_row.get_active(),
+            copy_rom=([None] + list(bootcfg.COPY_ROM_SIZES))[
+                self.copy_rom_row.get_selected()],
+            one_slot=(self.one_slot_row.get_active()
+                      and self.one_slot_row.get_sensitive()),
             #  The switch, which an add-on holds on while it is chosen - so
             #  reading the switch is reading the answer either way. The builder
             #  applies the same rule, for a build driven from a saved job or
@@ -6722,6 +6777,15 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.dbf_row.set_active(options.dbf_slowdown)
         self.blitwait_row.set_active(options.blitwait)
         self.swapdf_row.set_active(options.swap_df0_with_df1)
+        self.swapdf2_row.set_active(options.swap_df0_with_df2)
+        self.swapdf3_row.set_active(options.swap_df0_with_df3)
+        self.cs_dist_row.set_value(options.cs_dist or 0)
+        self.checksum_row.set_active(options.checksum_rom)
+        self.copy_rom_row.set_selected(
+            ([None] + list(bootcfg.COPY_ROM_SIZES)).index(options.copy_rom)
+            if options.copy_rom in bootcfg.COPY_ROM_SIZES else 0)
+        self.one_slot_row.set_active(options.one_slot)
+        self._sync_one_slot()
         self.unit0_row.set_active(options.sd_unit0_rw)
         self.sd_clock_row.set_value(options.sd_clock or 0)
         self.sd_low_row.set_active(options.sd_low_speed)

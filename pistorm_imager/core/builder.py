@@ -1067,6 +1067,11 @@ class BuildConfig:
             said.append("The vector base is moved to fast RAM: games and "
                         "demos that take over the machine put their own "
                         "vectors at address 0 and will crash.")
+        if options.cs_dist is not None and not options.chip_slowdown:
+            said.append("The chip slowdown distance is set and the chip "
+                        "slowdown is off: the distance does nothing until "
+                        "the slowdown is switched on, for instance from "
+                        "EmuControl.")
         return said
 
     def installed_package_keys(self) -> list[str]:
@@ -1394,6 +1399,11 @@ class BuildConfig:
         problems += self._software_problems()
         problems += packages.refused_pairs(self.package_keys or [])
         problems += self.boot_options.problems()
+        if self.boot_options.one_slot and self.install_emu68 \
+                and self.variant != bootcfg.ONE_SLOT_VARIANT:
+            problems.append(
+                "One-slot mode is for the PiStorm32-lite and PiStorm16 "
+                "build of Emu68; the classic PiStorm does not read it.")
         left_out = self.unsuited_packages()
         if left_out:
             problems.append(

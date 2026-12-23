@@ -2013,3 +2013,72 @@ class SdCardDriverOptions(unittest.TestCase):
         config = builder.BuildConfig(
             target="x.img", boot_options=bootcfg.BootOptions(sd_verbose=7))
         self.assertTrue(any("verbosity" in p for p in config.validate()))
+
+
+class CompatibilityOptions(unittest.TestCase):
+    """cs_dist, checksum_rom, copy_rom, the floppy swaps and one_slot."""
+
+    def test_each_is_written_as_the_word_emu68_reads(self):
+        options = bootcfg.BootOptions(
+            chip_slowdown=True, cs_dist=4, checksum_rom=True, copy_rom=512,
+            swap_df0_with_df2=True, one_slot=True)
+        self.assertEqual(
+            options.cmdline(),
+            "swap_df0_with_df2 chip_slowdown cs_dist=4 checksum_rom "
+            "copy_rom=512 one_slot")
+
+    def test_the_other_floppy_swap_is_spelled_the_same_way(self):
+        self.assertEqual(
+            bootcfg.BootOptions(swap_df0_with_df3=True).cmdline(),
+            "swap_df0_with_df3")
+
+    def test_nothing_is_written_by_default(self):
+        self.assertEqual(bootcfg.BootOptions().cmdline(), "")
+
+    def test_they_stay_on_the_cmdline_on_a_release_with_overlays(self):
+        modern = SettingsEmu68MovedIntoOverlays.MODERN
+        options = bootcfg.BootOptions(cs_dist=2, copy_rom=256,
+                                      checksum_rom=True, one_slot=True)
+        self.assertEqual(options.cmdline(overlays=modern),
+                         "cs_dist=2 checksum_rom copy_rom=256 one_slot")
+        self.assertEqual(options.overlay_lines(modern, "emmc"), [])
+
+    def test_ranges_are_held(self):
+        for value in (1, 8):
+            self.assertEqual(bootcfg.BootOptions(cs_dist=value).problems(), [])
+        for value in (0, 9, -1):
+            self.assertTrue(bootcfg.BootOptions(cs_dist=value).problems())
+        for size in bootcfg.COPY_ROM_SIZES:
+            self.assertEqual(bootcfg.BootOptions(copy_rom=size).problems(), [])
+        for size in (0, 128, 1000, 4096):
+            self.assertTrue(bootcfg.BootOptions(copy_rom=size).problems())
+
+    def test_the_floppy_swaps_exclude_each_other(self):
+        pairs = [("swap_df0_with_df1", "swap_df0_with_df2"),
+                 ("swap_df0_with_df1", "swap_df0_with_df3"),
+                 ("swap_df0_with_df2", "swap_df0_with_df3")]
+        for first, second in pairs:
+            with self.subTest(first, second=second):
+                options = bootcfg.BootOptions(**{first: True, second: True})
+                self.assertTrue(options.problems())
+        for name in bootcfg.FLOPPY_SWAPS:
+            self.assertEqual(bootcfg.BootOptions(**{name: True}).problems(), [])
+
+    def test_one_slot_is_for_the_pistorm32_lite_build_only(self):
+        options = bootcfg.BootOptions(one_slot=True)
+        lite = builder.BuildConfig(target="x.img", boot_options=options,
+                                   variant="pistorm32lite")
+        classic = builder.BuildConfig(target="x.img", boot_options=options,
+                                      variant="pistorm")
+        refused = lambda config: any("One-slot" in p for p in config.validate())
+        self.assertFalse(refused(lite))
+        self.assertTrue(refused(classic))
+
+    def test_a_distance_with_no_slowdown_is_said_not_refused(self):
+        config = builder.BuildConfig(
+            target="x.img", boot_options=bootcfg.BootOptions(cs_dist=3))
+        self.assertTrue(any("distance" in c
+                            for c in config.boot_option_concerns()))
+        config.boot_options.chip_slowdown = True
+        self.assertFalse(any("distance" in c
+                             for c in config.boot_option_concerns()))

@@ -1167,6 +1167,24 @@ The clock has no effect when the card is held at low speed, so a job that asks
 for both is refused. A clock outside 1 to 208 MHz and a log level outside 0 to
 2 are refused too.
 
+### Compatibility switches
+
+Six more cmdline.txt words are rows on the Options page. Emu68 1.1 still
+reads all of them from `cmdline.txt`, so they are written there on every
+release.
+
+| Setting | Written as | Notes |
+| --- | --- | --- |
+| Chip RAM slowdown distance | `cs_dist=1` to `cs_dist=8` | Slows every n-th instruction. Does nothing while the chip RAM slowdown is off, which the build says before it writes |
+| Recalculate the Kickstart checksum | `checksum_rom` | For a patched Kickstart whose checksum is wrong |
+| Copy the Amiga's own ROM | `copy_rom=256`, `512`, `1024` or `2048` | The size in KB. Any other size is refused |
+| Swap DF0: with DF1:, DF2: or DF3: | `swap_df0_with_df1`, `swap_df0_with_df2`, `swap_df0_with_df3` | One at a time. The rows turn each other off, and a job that asks for two is refused |
+| One-slot bus protocol | `one_slot` | PiStorm32-lite and PiStorm16 only |
+
+`one_slot` is read only by the Emu68 build for those boards. The row is
+disabled while another build is chosen on the Source page, and a job or command
+line that sets it for the classic PiStorm is refused.
+
 ### The RTG driver comes from the release the card boots
 
 `VideoCore.card` is published twice. Emu68-tools v1.1 carries VideoCore 1.3

@@ -188,6 +188,19 @@ SD_CMDLINE_PREFIX = {"sdhc": "sd", "emmc": "emmc"}
 SD_CLOCK_RANGE = (1, 208)
 SD_VERBOSE_RANGE = (0, 2)
 
+#  ``cs_dist`` slows every n-th translated instruction; ``copy_rom`` is the
+#  size in KB of the Amiga's own ROM to copy into fast memory (Emu68
+#  docs/Options.md).
+CS_DIST_RANGE = (1, 8)
+COPY_ROM_SIZES = (256, 512, 1024, 2048)
+
+#  The floppy swaps, which are mutually exclusive: DF0: can change places with
+#  one other drive.
+FLOPPY_SWAPS = ("swap_df0_with_df1", "swap_df0_with_df2", "swap_df0_with_df3")
+
+#  The Emu68 build that takes ``one_slot``: the FPGA PiStorm boards.
+ONE_SLOT_VARIANT = "pistorm32lite"
+
 
 #  Settings that Emu68 1.1 took out of cmdline.txt and gave to a device tree
 #  overlay.  These are not merely deprecated: the words are gone from the 1.1
@@ -274,7 +287,20 @@ class BootOptions:
     limit_2g: bool = False
     z2_ram_size: int | None = None
     swap_df0_with_df1: bool = False
+    swap_df0_with_df2: bool = False
+    swap_df0_with_df3: bool = False
     chip_slowdown: bool = False
+    #  Slow every n-th instruction instead of every one, 1 to 8.  Only has an
+    #  effect while chip_slowdown is on.
+    cs_dist: int | None = None
+    #  Recalculate the checksum of the mapped Kickstart, for a patched ROM
+    #  whose own checksum is wrong.
+    checksum_rom: bool = False
+    #  Copy the Amiga's own ROM, this many KB of it, into fast memory.
+    copy_rom: int | None = None
+    #  PiStorm32-lite only: one chipset slot on the bus, which makes writes to
+    #  the chipset and to chip RAM slower.
+    one_slot: bool = False
     #  Emu68's other two timing brakes.  A PiStorm runs the 68k far faster than
     #  any real Amiga, and OCS and ECS era software that times itself against
     #  the hardware - a DBF delay loop, a blitter it never waits for - breaks
@@ -372,6 +398,19 @@ class BootOptions:
         if self.sd_low_speed and self.sd_clock is not None:
             out.append("An SD card clock speed has no effect with the SD "
                        "card held at low speed. Choose one.")
+        low, high = CS_DIST_RANGE
+        if self.cs_dist is not None and not low <= self.cs_dist <= high:
+            out.append(f"The chip slowdown distance is {self.cs_dist}; it "
+                       f"has to be between {low} and {high}.")
+        if self.copy_rom is not None and self.copy_rom not in COPY_ROM_SIZES:
+            sizes = ", ".join(str(size) for size in COPY_ROM_SIZES)
+            out.append(f"Copying the ROM takes a size of {sizes} KB, not "
+                       f"{self.copy_rom}.")
+        swaps = [name for name in FLOPPY_SWAPS if getattr(self, name)]
+        if len(swaps) > 1:
+            out.append("DF0: can be swapped with one drive only, not with "
+                       + " and ".join(name[-3:].upper() + ":"
+                                      for name in swaps) + ".")
         return out
 
     def overlay_lines(self, available: frozenset[str] = frozenset(),
@@ -504,10 +543,19 @@ class BootOptions:
             parts.append("limit_2g")
         if self.z2_ram_size is not None and not moved("z2_ram_size"):
             parts.append(f"z2_ram_size={self.z2_ram_size}")
-        if self.swap_df0_with_df1:
-            parts.append("swap_df0_with_df1")
+        for swap in FLOPPY_SWAPS:
+            if getattr(self, swap):
+                parts.append(swap)
         if self.chip_slowdown:
             parts.append("chip_slowdown")
+        if self.cs_dist is not None:
+            parts.append(f"cs_dist={self.cs_dist}")
+        if self.checksum_rom:
+            parts.append("checksum_rom")
+        if self.copy_rom is not None:
+            parts.append(f"copy_rom={self.copy_rom}")
+        if self.one_slot:
+            parts.append("one_slot")
         if self.dbf_slowdown:
             parts.append("dbf_slowdown")
         if self.blitwait:
