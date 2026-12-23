@@ -2919,9 +2919,9 @@ CATALOGUE: list[Package] = [
         "source: listers, buttons, filetypes, FTP and archive browsing. It can "
         "replace the Workbench desktop, though it is not set to.",
         category=Category.FILES,
-        #  5.91, the last 68k build anybody has published.  Opus 4 is not here
-        #  because there is no 68k build of it to fetch: Aminet's 4.18.22 is
-        #  the AmigaOS 4 port, which is why it was dropped.  Opus 5 is one
+        #  5.91, the last 68k build anybody has published.  Opus 4 is the
+        #  separate "dopus4ng" package: Aminet's 4.18.22 is the AmigaOS 4
+        #  port, but the 4.2x line continues the 68k original.  Opus 5 is one
         #  drawer that assigns DOPUS5: to itself when it starts and opens its
         #  library from there, so nothing has to go into the system drawers.
         download=Download("util/dopus/Dopus5_91_os3.lha",
@@ -2930,6 +2930,35 @@ CATALOGUE: list[Package] = [
         note="Installed into Programs/Dopus5. It is not started at boot; drag "
              "DirectoryOpus into WBStartup to have it run every time.",
         evidence=("Programs/Dopus5/DirectoryOpus",),
+    ),
+    Package(
+        "dopus4ng", "Directory Opus 4",
+        "The classic two-pane Directory Opus 4, continued for AmigaOS 3: "
+        "listers, buttons, filetypes, a viewer, and Compare, Diff and CRC "
+        "commands. It is lighter than Opus 5, and the two keep separate "
+        "configurations.",
+        category=Category.FILES,
+        #  GPL, continued by the community from the released source. The
+        #  program opens its dopus.library from its own Libs drawer before
+        #  LIBS:, so the drawer goes whole and nothing joins the system
+        #  drawers; only the command line tools its readme names go to C:.
+        #  Combine is not C:Join, which stays as it is.
+        download=Download("util/dopus/DOpus4NG.lha",
+                          (("DOpus4NG", "Programs/DOpus4NG"),
+                           ("DOpus4NG/C/DOpusRT", "C"),
+                           ("DOpus4NG/C/Split", "C"),
+                           ("DOpus4NG/C/Combine", "C"),
+                           ("DOpus4NG/C/Checksum", "C"))),
+        needs_cpu=Cpu.M68020,
+        note="Version 4.22, installed into Programs/DOpus4NG. It is not "
+             "started at boot, and it does not take Opus 5's place: both can "
+             "be on a card. Keep a copy of any DirectoryOpus.CFG you bring.",
+        evidence=("Programs/DOpus4NG/DirectoryOpus",),
+        os_advice=(
+            OsAdvice(below='3.0',
+                     why='It needs AmigaOS 3.0 or newer.',
+                     source='https://aminet.net/util/dopus/DOpus4NG.readme'),
+        ),
     ),
     Package(
         "scout", "Scout",

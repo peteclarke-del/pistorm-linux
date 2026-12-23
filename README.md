@@ -2347,9 +2347,17 @@ ppc-amigaos >= 4.0.0`** - the AmigaOS 4 port. Its `DirectoryOpus` begins
 `\x7fELF`. It went onto every card built with it and could never have run, and
 worse, the entry that replaced ClassicWB's own working 68k Opus 4.16 with it
 made those cards worse than leaving them alone. Nothing on Aminet carries a 68k
-build of Opus 4 - what is there is the MorphOS port, the GPL source, the
-catalogs and the manual - so the package is gone rather than pointed somewhere
-hopeful, and a card built on ClassicWB keeps the working 4.16 it came with.
+build of Opus 4 under that name - what is there is the MorphOS port, the GPL
+source, the catalogs and the manual - so the package was dropped rather than
+pointed somewhere hopeful, and a card built on ClassicWB keeps the working 4.16
+it came with.
+
+The 68k line has since been taken up again as **DOpus4NG** (`util/dopus/DOpus4NG.lha`,
+GPL, 4.22, for a 68020 and AmigaOS 3.0 or newer). Its `DirectoryOpus` is a
+hunk executable, and it goes into `Programs/DOpus4NG` with its own `Libs`
+drawer, which the program searches before `LIBS:`. Split, Combine, Checksum and
+DOpusRT go into `C:`. It keeps its configuration apart from Opus 5's, so the
+two are independent choices and can share a card; neither is started at boot.
 
 Removing one package is not the fix, though, because the same thing arrives
 quietly in other archives: iGame ships `iGame.OS4` and `iGame.MOS` beside the
@@ -3193,7 +3201,7 @@ The new entries, and what was learned fitting them:
 | Group | Added |
 | --- | --- |
 | Games | ScummVM with four freeware adventures (Lure of the Temptress, Beneath a Steel Sky, Flight of the Amazon Queen, Drascula); ADoom and AmiQuake with id's shareware episodes; WHDLoad's Kickstart images |
-| Files and archives | XAD with its 7-Zip and RAR3 clients, XFD, MUIUnArc, LZX, UnZip 6.0, fat95, Directory Opus 5 |
+| Files and archives | XAD with its 7-Zip and RAR3 clients, XFD, MUIUnArc, LZX, UnZip 6.0, fat95, Directory Opus 4 and 5 |
 | Internet | YAM, smb2fs network drives, AmiTimeKeeper network time, OpenURL, and AmiSSL installed rather than staged |
 | Pictures, music and video | AmigaAMP, RiVA, Frogger NG, WarpJPEG, WarpPNG and akGIF datatypes |
 | Tools | Scout |
