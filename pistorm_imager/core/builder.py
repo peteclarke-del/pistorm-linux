@@ -1186,8 +1186,10 @@ class BuildConfig:
         #  PFS3 is not in the ROM: a partition formatted with it does not
         #  mount unless the RDB carries the handler, and a boot drive without
         #  one does not boot.
+        #  The build fetches pfs3aio when it has to, so only a machine that
+        #  cannot (no cached copy, nothing to unpack the archive) is refused.
         if self.mode in (BuildMode.FRESH, BuildMode.HDF) \
-                and not self.pfs3_binary:
+                and not self.pfs3_binary and not _pfs3_fetchable():
             wanted = list(self.amiga_partitions)
             if self.mode is BuildMode.FRESH and self.expand_to_fill:
                 wanted += list(self.extra_partitions or [])
@@ -1564,6 +1566,64 @@ def _check_emu68_before_writing(config: BuildConfig) -> None:
             or config.mode is BuildMode.REWRITE or not config.emu68_needs()):
         return
     _check_newest_stable(config, emu68.fetch_releases())
+
+
+def _pfs3_fetchable() -> bool:
+    from . import presets                                     # noqa: PLC0415
+    return presets.cached_pfs3_handler() is not None or pfs3_fetch_possible()
+
+
+def _image_lacks_pfs3(config: BuildConfig) -> bool:
+    """Whether the extra PFS3 drives to add to a prepared image have no
+    handler in that image's own RDB."""
+    wanted = {rdb.parse_dostype(s.dostype) for s in config.extra_partitions or []
+              if s.dostype.upper().startswith(("PFS", "PDS"))}
+    if not config.expand_to_fill or not wanted or not config.source_image:
+        return False
+    try:
+        with open(config.source_image, "rb") as handle:
+            located = find_rdb(handle)
+    except OSError:
+        return False
+    if located is None:
+        return False
+    return bool(wanted - {f.dostype for f in located[1].filesystems})
+
+
+def _pfs3_lacking(config: BuildConfig) -> bool:
+    """Whether the card being built has PFS3 drives and no handler for them."""
+    if config.pfs3_binary or config.boot_only:
+        return False
+    if config.mode is BuildMode.IMAGE:
+        return _image_lacks_pfs3(config)
+    if config.mode not in (BuildMode.FRESH, BuildMode.HDF):
+        return False
+    if config.mode is BuildMode.HDF:
+        return bool(config._hdf_pfs3_lacking())  # noqa: SLF001
+    wanted = list(config.amiga_partitions)
+    if config.expand_to_fill:
+        wanted += list(config.extra_partitions or [])
+    return any(p.dostype.upper().startswith(("PFS", "PDS")) for p in wanted)
+
+
+def pfs3_fetch_possible() -> bool:
+    """Whether a missing PFS3 handler can be fetched: Aminet's archives are
+    LhA, so an unpacker has to be installed."""
+    return packages._extractor() is not None  # noqa: SLF001
+
+
+def ensure_pfs3_handler(config: BuildConfig, progress: Progress) -> None:
+    """Give a card that needs a PFS3 handler one, before it is touched.
+
+    A handler cached by an earlier build is used as it is; otherwise pfs3aio
+    is fetched from Aminet. Fails with a clear error when that cannot be done.
+    """
+    if not _pfs3_lacking(config):
+        return
+    from . import presets                                     # noqa: PLC0415
+    cached = presets.cached_pfs3_handler()
+    config.pfs3_binary = str(cached if cached is not None
+                             else presets.fetch_pfs3_handler(progress))
 
 
 def _prepare_emu68(config: BuildConfig, workdir: Path,
@@ -4958,6 +5018,9 @@ def _run_build(config: BuildConfig, progress: Progress,
         problems = config.validate()
         if problems:
             raise RuntimeError("; ".join(problems))
+        #  The drives half is the one that needs the handler, and it runs
+        #  second: fetch it first so a failure leaves the boot card untouched.
+        ensure_pfs3_handler(config, progress)
         progress.step(f"The boot card: {config.target}")
         progress.log(f"Writing the Pi's boot card to {config.target}, then "
                      f"the Amiga drives to {config.drives_target}")
@@ -4984,6 +5047,7 @@ def _run_build(config: BuildConfig, progress: Progress,
             raise RuntimeError("; ".join(problems))
 
     _check_emu68_before_writing(config)
+    ensure_pfs3_handler(config, progress)
 
     if config.target_is_device:
         device = next((d for d in devices.list_devices(only_removable=False)

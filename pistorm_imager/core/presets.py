@@ -89,6 +89,48 @@ def cached_pfs3_handler() -> Path | None:
     return cache if cache.is_file() and cache.stat().st_size > 0 else None
 
 
+#  Toni Wilen's PFS3 All-In-One, fetched from Aminet when a card needs a PFS3
+#  handler and none can be found.  Not part of the package catalogue: it is
+#  embedded in the RDB, not copied onto a drive.
+PFS3AIO_PACKAGE = packages.Package(
+    "pfs3aio", "PFS3 handler", "PFS3 All-In-One file system handler.",
+    download=packages.Download("disk/misc/pfs3aio.lha"))
+
+
+def fetch_pfs3_handler(progress) -> Path:
+    """Download pfs3aio from Aminet, check it, cache it and return the path.
+
+    Raises RuntimeError when the file cannot be had or is not a handler.
+    """
+    advice = ("Point to a pfs3aio file, or choose FFS-INTL for the drives.")
+    archive = packages.download_archive(PFS3AIO_PACKAGE, progress)
+    root = packages.unpack(archive, progress) if archive else None
+    found = root / "pfs3aio" if root else None
+    if found is None or not found.is_file():
+        found = next((p for p in root.rglob("pfs3aio") if p.is_file()), None) \
+            if root else None
+    if found is None:
+        raise RuntimeError(f"pfs3aio could not be fetched from Aminet "
+                           f"(disk/misc/pfs3aio.lha). {advice}")
+    data = _read_handler(found)
+    version = builder.handler_version(data) if data else 0
+    if not version:
+        raise RuntimeError(f"The pfs3aio file fetched from Aminet is not a "
+                           f"usable handler. {advice}")
+    path = _cache_handler(data)
+    progress.log(f"PFS3 handler: pfs3aio {version >> 16}.{version & 0xFFFF} "
+                 f"fetched from Aminet")
+    return path
+
+
+def pfs3_missing() -> str:
+    """What happens to a card whose PFS3 drives have no handler found."""
+    if builder.pfs3_fetch_possible():
+        return "none found; pfs3aio is fetched from Aminet when the card is built"
+    return ("none found, and pfs3aio cannot be fetched from Aminet without "
+            "7z or lha installed")
+
+
 def find_pfs3_handler(extra_folders: list[str] | None = None) -> tuple[Path, str] | None:
     """Locate a PFS3 handler, returning (path, where it came from).
 
@@ -391,9 +433,7 @@ def describe(config: builder.BuildConfig, detected: Detected) -> str:
         #  The RDB is the image's, but the handler still has to be in it or
         #  nothing mounts, and the repair pass puts one there.
         if pfs3 and not config.pfs3_binary:
-            lines.append("PFS3 handler: NOT FOUND - the PFS3 partitions will "
-                         "not mount until one is supplied, or added from "
-                         "HDToolBox")
+            lines.append(f"PFS3 handler: {pfs3_missing()}")
         elif pfs3:
             lines.append(f"PFS3 handler: found "
                          f"({Path(config.pfs3_binary).name})")
@@ -442,8 +482,7 @@ def describe(config: builder.BuildConfig, detected: Detected) -> str:
         origin = detected.pfs3_source or Path(config.pfs3_binary).name
         lines.append(f"PFS3 handler: found ({origin})")
     elif has_pfs3:
-        lines.append("PFS3 handler: NOT FOUND - the PFS3 partitions will not "
-                     "mount until one is supplied, or added from HDToolBox")
+        lines.append(f"PFS3 handler: {pfs3_missing()}")
     return "\n".join(lines)
 
 

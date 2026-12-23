@@ -1794,8 +1794,8 @@ class ImagerWindow(Adw.ApplicationWindow):
                 f"will not mount.")
         elif not found.pfs3_donor and not self.quick_donor.path:
             self.quick_donor.set_subtitle(
-                "None found. PFS3 partitions will not mount without one - "
-                "choose an .hdf or card image that contains PFS3.")
+                f"{presets.pfs3_missing().capitalize()}. Or choose an .hdf "
+                f"or card image that contains PFS3.")
         self._quick_preview()
         return False
 
@@ -5954,6 +5954,7 @@ class ImagerWindow(Adw.ApplicationWindow):
                        staging: Path) -> None:
         try:
             config = prepare.stage_user_only_inputs(config, staging, progress)
+            config = prepare.stage_pfs3(config, progress)
             staged = prepare.stage_emu68(config, progress)
             if staged is not None:
                 config = dataclasses.replace(config, emu68_prepared_dir=str(staged))
