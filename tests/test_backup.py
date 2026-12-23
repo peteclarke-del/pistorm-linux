@@ -235,5 +235,123 @@ class BackingUp(WorkingInAFolder):
                           fmt=FORMATS[0], progress=Progress())
 
 
+class RestoringABackup(WorkingInAFolder):
+    def setUp(self):
+        super().setUp()
+        self.made = backup.backup(str(self.card), str(self.folder / "b"),
+                                  fmt=FORMATS[0], progress=Progress())
+        self.target = self.folder / "target.img"
+
+    def restore(self, **given):
+        options = dict(progress=Progress())
+        options.update(given)
+        backup.restore(str(self.made), str(self.target), **options)
+
+    def test_a_backup_is_written_back_as_it_was(self):
+        self.restore()
+        self.assertEqual(self.target.read_bytes(), self.card.read_bytes())
+
+    def test_a_used_only_backup_restores_to_its_extent(self):
+        self.made = backup.backup(str(self.card), str(self.folder / "u"),
+                                  fmt=FORMATS[0], used_only=True,
+                                  progress=Progress())
+        self.restore()
+        self.assertEqual(self.target.read_bytes(),
+                         self.card.read_bytes()[:EXTENT])
+
+    def test_it_writes_into_a_card_sized_file_without_changing_its_size(self):
+        self.target.write_bytes(b"\xff" * CARD)
+        self.restore()
+        self.assertEqual(self.target.stat().st_size, CARD)
+        self.assertEqual(self.target.read_bytes(), self.card.read_bytes())
+
+    def test_a_changed_backup_is_refused_before_anything_is_written(self):
+        self.target.write_bytes(b"precious")
+        data = bytearray(self.made.read_bytes())
+        data[len(data) // 2] ^= 0xFF
+        self.made.write_bytes(bytes(data))
+        with self.assertRaisesRegex(backup.ChecksumError, "does not match"):
+            self.restore()
+        self.assertEqual(self.target.read_bytes(), b"precious")
+
+    def test_a_changed_backup_never_reaches_a_card(self):
+        self.made.write_bytes(self.made.read_bytes() + b"x")
+        with unittest.mock.patch.object(devices, "claim_for_writing") as claim:
+            with self.assertRaises(backup.ChecksumError):
+                self.restore(is_device=True, confirmed=True)
+        claim.assert_not_called()
+
+    def test_a_backup_with_no_checksum_file_is_refused(self):
+        backup.sidecar(self.made).unlink()
+        with self.assertRaisesRegex(backup.ChecksumError, "no usable"):
+            self.restore()
+        self.assertFalse(self.target.exists())
+
+    def test_the_check_can_be_waived_by_name(self):
+        backup.sidecar(self.made).unlink()
+        self.restore(skip_checksum=True)
+        self.assertEqual(self.target.read_bytes(), self.card.read_bytes())
+
+    def test_a_target_smaller_than_the_extent_is_refused(self):
+        self.made = backup.backup(str(self.card), str(self.folder / "u"),
+                                  fmt=FORMATS[0], used_only=True,
+                                  progress=Progress())
+        self.target.write_bytes(b"\xaa" * (EXTENT - 512))
+        with self.assertRaisesRegex(RuntimeError, "smaller than"):
+            self.restore()
+        self.assertEqual(self.target.read_bytes(), b"\xaa" * (EXTENT - 512))
+
+    def test_a_target_as_big_as_the_extent_is_accepted(self):
+        self.made = backup.backup(str(self.card), str(self.folder / "u"),
+                                  fmt=FORMATS[0], used_only=True,
+                                  progress=Progress())
+        self.target.write_bytes(bytes(EXTENT))
+        self.restore()
+        self.assertEqual(self.target.read_bytes(),
+                         self.card.read_bytes()[:EXTENT])
+
+    def test_a_card_too_small_is_refused_before_it_is_claimed(self):
+        with unittest.mock.patch.object(devices, "device_size",
+                                        return_value=EXTENT - 1), \
+                unittest.mock.patch.object(devices,
+                                           "claim_for_writing") as claim:
+            with self.assertRaisesRegex(RuntimeError, "smaller than"):
+                self.restore(is_device=True, confirmed=True)
+        claim.assert_not_called()
+
+    def test_a_card_is_not_written_until_it_is_confirmed(self):
+        self.target.write_bytes(b"\0" * CARD)
+        with unittest.mock.patch.object(devices, "claim_for_writing") as claim:
+            with self.assertRaisesRegex(RuntimeError, "confirmed"):
+                self.restore(is_device=True)
+        claim.assert_not_called()
+        self.assertEqual(self.target.read_bytes(), bytes(CARD))
+
+    def test_a_confirmed_card_is_claimed_like_a_build_target(self):
+        self.target.write_bytes(b"\0" * CARD)
+        with unittest.mock.patch.object(devices, "claim_for_writing") as claim:
+            self.restore(is_device=True, confirmed=True)
+        claim.assert_called_once()
+        self.assertEqual(claim.call_args.args[0], str(self.target))
+        self.assertEqual(self.target.read_bytes(), self.card.read_bytes())
+
+    def test_a_cancel_removes_a_file_the_restore_made(self):
+        with self.assertRaises(Cancelled):
+            self.restore(progress=cancel_after(3))
+        self.assertFalse(self.target.exists())
+
+    def test_a_cancel_leaves_an_existing_target_in_place(self):
+        self.target.write_bytes(bytes(CARD))
+        with self.assertRaises(Cancelled):
+            self.restore(progress=cancel_after(3))
+        self.assertEqual(self.target.stat().st_size, CARD)
+
+    def test_the_backup_itself_is_never_changed(self):
+        before = (self.made.read_bytes(), backup.sidecar(self.made).read_text())
+        self.restore()
+        self.assertEqual(before, (self.made.read_bytes(),
+                                  backup.sidecar(self.made).read_text()))
+
+
 if __name__ == "__main__":
     unittest.main()

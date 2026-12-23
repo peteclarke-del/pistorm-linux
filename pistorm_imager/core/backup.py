@@ -11,6 +11,7 @@ partition table - the MBR, or the Rigid Disk Block of a bare drive image.
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import io
 import os
@@ -20,7 +21,7 @@ from pathlib import Path
 from typing import BinaryIO, Iterator
 
 from . import devices, imgsrc, mbr, rdb
-from .util import MIB, Progress, human_size
+from .util import MIB, Cancelled, Progress, human_size, write_all
 
 FORMATS = ("xz", "zst")
 SUFFIXES = {"xz": ".img.xz", "zst": ".img.zst"}
@@ -273,3 +274,109 @@ def backup(source: str, destination: str, *, fmt: str = "xz",
     progress.log(f"{out.name}: {human_size(out.stat().st_size)}, "
                  f"SHA-256 {digest}")
     return out
+
+
+# ----------------------------------------------------------------- restore
+
+@dataclasses.dataclass
+class BackupInfo:
+    path: Path
+    extent: int | None          # bytes to be written, None when unknown
+    expanded: int | None        # the whole image, None when unknown
+
+    @property
+    def required(self) -> int | None:
+        return self.extent or self.expanded
+
+
+def inspect_backup(path: str | Path) -> BackupInfo:
+    """How much of a card a backup needs: its used extent, from its table."""
+    source = imgsrc.inspect(path)
+    stream, proc = imgsrc.open_stream(source)
+    try:
+        head = stream.read(HEAD)
+    finally:
+        stream.close()
+        if proc is not None:
+            proc.kill()
+            proc.wait()
+    return BackupInfo(Path(path), used_extent(head, source.write_size),
+                      source.write_size)
+
+
+def target_capacity(target: str, is_device: bool) -> int:
+    """Bytes the target can hold: a card's size, or an image file's."""
+    path = Path(target)
+    if not is_device and not path.exists():
+        return 0
+    return devices.device_size(target)
+
+
+def restore(image: str, target: str, *, is_device: bool = False,
+            skip_checksum: bool = False, confirmed: bool = False,
+            progress: Progress) -> None:
+    """Write a backup to a card, or to an image file standing in for one.
+
+    The order is the safety: the checksum, then the size, then - for a card -
+    the confirmation and the same checks as writing a build, and only then
+    the first write.
+    """
+    if not skip_checksum:
+        verify(image, progress)
+    info = inspect_backup(image)
+    needed = info.required
+    if is_device:
+        capacity = target_capacity(target, True)
+    elif Path(target).exists():
+        capacity = Path(target).stat().st_size
+    else:
+        capacity = None                       # made, at the size it needs
+    if needed and capacity is not None and capacity < needed:
+        raise RuntimeError(
+            f"{target} is {human_size(capacity)}, smaller than the "
+            f"{human_size(needed)} this backup occupies.")
+    if is_device:
+        if not confirmed:
+            raise RuntimeError(f"Writing to {target} erases it, and has not "
+                               f"been confirmed.")
+        devices.claim_for_writing(target, progress.log)
+
+    source = imgsrc.inspect(image)
+    stream, proc = imgsrc.open_stream(source)
+    created = not is_device and not Path(target).exists()
+    try:
+        if created:
+            Path(target).parent.mkdir(parents=True, exist_ok=True)
+        with open(target, "wb" if created else "r+b") as handle:
+            progress.step(f"Writing {target}")
+            done = 0
+            while True:
+                progress.check_cancelled()
+                block = stream.read(CHUNK)
+                if not block:
+                    break
+                write_all(handle, block)
+                done += len(block)
+                if needed:
+                    progress.fraction(done / needed)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if proc is not None and proc.wait() != 0:
+            raise RuntimeError("The decompressor failed; the backup is "
+                               "damaged.")
+    except BaseException:
+        if created:
+            Path(target).unlink(missing_ok=True)
+        raise
+    finally:
+        stream.close()
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    progress.fraction(1.0)
+    progress.step("Done")
+    progress.log(f"{human_size(done)} written to {target}")
+
+
+__all__ = ["backup", "restore", "used_extent", "verify", "ChecksumError",
+           "Cancelled"]
