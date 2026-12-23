@@ -1348,6 +1348,48 @@ def on_activate(app: ImagerApplication) -> None:
               f"and no socket is claimed ({config.usb_port!r})")
         check(not window.usb_group.get_visible(),
               "and the question goes away with the software that asked it")
+
+        #  Neptune is the other stack. Ticking it brings the same driver and
+        #  asks the same question, and the two never share a card.
+        rows["neptune"].set_active(True)
+        pump()
+        check(rows["xhcidriver"].get_active() and rows["mui"].get_active(),
+              "Neptune brings the host controller driver and MUI too")
+        check(window.usb_group.get_visible(),
+              "and asks which socket as well")
+        check(any(line.startswith("C:USBStart >NIL: xhci.device ")
+                  and "{" not in line for line in
+                  builder._package_startup_lines(window.gather(), credit={})),
+              "its one startup line names the unit")
+        rows["poseidon"].set_active(True)
+        pump()
+        check(rows["poseidon"].get_active() and not rows["neptune"].get_active(),
+              "ticking Poseidon takes Neptune off, one stack to a card")
+        rows["harald"].set_active(True)
+        pump()
+        check(not rows["harald"].get_active(),
+              "Harald is refused beside Poseidon, which has no Bluetooth class")
+        rows["neptune"].set_active(True)
+        pump()
+        check(rows["neptune"].get_active() and not rows["poseidon"].get_active(),
+              "choosing Neptune instead takes Poseidon off")
+        rows["harald"].set_active(True)
+        pump()
+        check(rows["harald"].get_active() and rows["neptune"].get_active(),
+              "and Harald is then allowed beside it")
+        check(window.gather().package_keys.index("neptune")
+              < window.gather().package_keys.index("harald"),
+              "after Neptune, so its startup line follows Neptune's")
+        rows["harald"].set_active(False)
+        rows["neptune"].set_active(False)
+        pump()
+        rows["harald"].set_active(True)
+        pump()
+        check(rows["harald"].get_active() and not rows["neptune"].get_active()
+              and not rows["xhcidriver"].get_active(),
+              "Harald alone needs no USB stack for the Pi's own chip")
+        rows["harald"].set_active(False)
+        pump()
         check(not any("AddUSBHardware" in line for line in
                       builder._package_startup_lines(config, credit={})),
               "and nothing attaches a stack that is not there")
