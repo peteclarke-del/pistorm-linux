@@ -563,6 +563,7 @@ class NiceToHaves(unittest.TestCase):
         for category, expected in ((packages.Category.MEDIA,
                                     {"amplifier", "hippoplayer",
                                      "digibooster", "ahi", "amigaamp", "lumiamp",
+                                     "mintvid",
                                      "riva", "frogger", "warpjpeg",
                                      "warppng", "akgif", "lumipng",
                                      "lumiavif", "lumiwebp", "lumitiff",

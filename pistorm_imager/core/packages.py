@@ -2823,6 +2823,54 @@ CATALOGUE: list[Package] = [
              "settings. Start it with DISPLAY=HICOLOR on an RTG screen.",
     ),
     Package(
+        "mintvid", "MintVID",
+        "A video player for accelerated 68k Amigas and the PiStorm: "
+        "Cinepak, MPEG-1 and 2, MPEG-4, WMV, DV and H.264 from files, HTTP "
+        "and HLS streams, IPTV lists and YouTube, on a native screen or "
+        "through RTG. On a PiStorm it can decode H.264 on the Pi's "
+        "VideoCore.",
+        category=Category.MEDIA,
+        #  One archive with a build per processor, each in a drawer of its
+        #  own holding the player, both GUIs, the decoder and the YouTube and
+        #  IPTV browsers.  The drawer for the card's processor is placed as
+        #  Programs/MintVID, so a card never carries three copies.  The
+        #  68040 drawer is the one its readme names for Emu68, and the only
+        #  one with mrberry, the VideoCore player.  The 68020 drawer is
+        #  untested by its author and left behind; the player asks for a
+        #  68030.  berryvp.library is mrberry's helper and sits in LIBS:.
+        download=Download(
+            "gfx/show/MintVID.lha",
+            (("MintVID.readme", "Programs/MintVID"),
+             ("CHANGELOG.txt", "Programs/MintVID"),
+             #  MIT for MintVID and for the PiStorm player, GPL-2.0 for the
+             #  libmpeg2 and AC-3 code linked into the decoder: the licence
+             #  notices travel with the binaries.
+             ("LICENSES", "Programs/MintVID/LICENSES"),
+             ("PiStorm/ReadMe-PiStorm", "Programs/MintVID"),
+             ("PiStorm/Libs/berryvp.library", "Libs"),
+             ("MintVID040.info", "Programs/MintVID.info")),
+            cpu_items=tuple(
+                (cpu.value, f"MintVID{build}", "Programs/MintVID")
+                for cpu, build in ((Cpu.M68030, "030"), (Cpu.M68040, "040"),
+                                   (Cpu.M68060, "060")))),
+        #  Online features, YouTube and IPTV over HTTPS, go through AmiSSL 5.
+        requires=("amissl",),
+        needs_cpu=Cpu.M68030,
+        #  Its readme: the Pi's video decoder cannot start without gpu_mem=64
+        #  or more in config.txt.
+        config_minimums=(("gpu_mem", 64),),
+        note="Installed into Programs/MintVID. Streams and YouTube need a "
+             "TCP/IP stack as well as AmiSSL. For H.264 on the Pi's "
+             "VideoCore, start the 040 build and pick PiStorm (VideoCore); "
+             "gpu_mem is raised to 64 MB in config.txt for it, and its "
+             "author asks for 128 MB or more on a CM4.",
+        os_advice=(
+            OsAdvice(below='3.0',
+                     why='It needs AmigaOS 3.0 or newer.',
+                     source='https://aminet.net/gfx/show/MintVID.readme'),
+        ),
+    ),
+    Package(
         "frogger", "Frogger NG",
         "A video player for nearly everything a 68k can keep up with: MPEG-1 "
         "and 2, VideoCD, AVI with DivX or Cinepak, QuickTime, RealVideo and "
