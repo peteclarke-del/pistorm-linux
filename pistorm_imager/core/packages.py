@@ -4525,6 +4525,102 @@ def redundant_installers(package: Package,
     return out
 
 
+def installs_itself(package: Package) -> bool:
+    """Whether the package leaves an installer of its own on the card.
+
+    A whole archive staged in ``Storage/Install`` is one; so is a staged file
+    named for installing. The documentation staged beside a package that is
+    installed outright does not count.
+    """
+    download = package.download
+    if download is None:
+        return False
+    staging = STAGING.lower()
+    if download.stage.lower().startswith(staging):
+        return True
+    return any(destination.lower().startswith(staging)
+               and "install" in source.rsplit("/", 1)[-1].lower()
+               for source, destination in
+               ((entry[0], entry[1]) for entry in download.items
+                if len(entry) > 1))
+
+
+#  The Installer options an icon may carry, passed on when it is run for the
+#  user rather than started from its icon.
+INSTALLER_TOOLTYPES = ("APPNAME", "MINUSER", "DEFUSER", "LANGUAGE")
+
+
+@dataclasses.dataclass(frozen=True)
+class StagedInstaller:
+    """An installer script left on the card, and how its icon would run it."""
+    package: str                     # catalogue key
+    drawer: str                      # on the card, below the drive's root
+    script: str                      # file name inside ``drawer``
+    options: tuple[tuple[str, str], ...] = ()
+
+
+def staged_installers(credit: dict[tuple[str, str], str]
+                      ) -> list[StagedInstaller]:
+    """The installers the build leaves in ``Storage/Install``, in order.
+
+    ``credit`` is the build's map from each (source, destination) pair to the
+    package that asked for it. An installer is what its archive says is one:
+    an icon whose default tool is Installer, naming its script either by its
+    own name or by a ``SCRIPT=`` tool type. Nothing about a package is
+    written down here, so a new one with an installer is found as it is.
+    """
+    out: list[StagedInstaller] = []
+    seen: set[tuple[str, str]] = set()
+    staging = STAGING.lower()
+    for (source, destination), key in credit.items():
+        here = destination.replace("\\", "/").strip("/")
+        if not here.lower().startswith(staging):
+            continue
+        root = Path(source)
+        try:
+            if root.is_dir():
+                icons = [(icon, f"{here}/{icon.parent.relative_to(root)}"
+                          .rstrip("/."), icon.parent)
+                         for icon in sorted(root.rglob("*.info"))
+                         if len(icon.relative_to(root).parent.parts)
+                         < ICON_SEARCH_DEPTH]
+            elif root.name.lower().endswith(".info") and root.is_file():
+                icons = [(root, here, root.parent)]
+            else:
+                continue
+        except OSError:
+            continue
+        for icon, drawer, beside in icons:
+            try:
+                data = icon.read_bytes()
+                tool = amigainfo.read_default_tool(data)
+                types = amigainfo.read_tooltypes(data)
+            except Exception:                    # noqa: BLE001 - not an icon
+                continue
+            if tool.strip().lower() not in RUNS_THE_INSTALLER:
+                continue
+            named = next((entry[len(SCRIPT_TOOLTYPE):].strip()
+                          for entry in types
+                          if entry.upper().startswith(SCRIPT_TOOLTYPE)), "")
+            script = named or icon.name[:-len(".info")]
+            #  A script is placed by its own pair when its icon is a file of
+            #  its own; one picked out for another script is looked for beside
+            #  the icon it was taken from.
+            if not (beside / script).is_file() \
+                    and (root.is_dir() or not named):
+                continue
+            if (drawer, script) in seen:
+                continue
+            seen.add((drawer, script))
+            options = tuple(
+                (name, entry.partition("=")[2].strip())
+                for entry in types for name in INSTALLER_TOOLTYPES
+                if entry.upper().startswith(name + "=")
+                and entry.partition("=")[2].strip())
+            out.append(StagedInstaller(key, drawer, script, options))
+    return out
+
+
 # -------------------------------------------------------------- choosing
 
 def suits(key: str, chipset: Chipset, display: Display, **hardware) -> bool:
