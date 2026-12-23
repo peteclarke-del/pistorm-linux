@@ -638,6 +638,11 @@ class Package:
     #  that carries no version for anything to read - so an unknown version is
     #  allowed through and reported rather than refused.
     min_emu68: tuple[int, ...] = ()
+    #  ``(config.txt key, smallest value)``: settings the card's config.txt
+    #  must hold at least this for the package to work, raised when it is
+    #  lower or absent and left alone when it is higher.  Only whole numbers
+    #  are compared.
+    config_minimums: tuple[tuple[str, int], ...] = ()
     #  The processor this needs.  Everything that can reach the packages which
     #  set it runs on Emu68, so it cannot refuse a real configuration today;
     #  it is here because it is the actual requirement, and the day a profile
@@ -4176,6 +4181,18 @@ def depends_on(other: str, key: str, chosen: Iterable[str],
     return bool(package.role) and package.role in roles_needed([other]) \
         and not any(getattr(CATALOGUE_BY_KEY.get(c), "role", "")
                     == package.role for c in rest if c != other)
+
+
+def config_minimums(keys: Iterable[str]) -> dict[str, int]:
+    """The largest minimum each config.txt setting is given by ``keys``."""
+    out: dict[str, int] = {}
+    for key in keys:
+        package = CATALOGUE_BY_KEY.get(key)
+        if package is None:
+            continue
+        for setting, smallest in package.config_minimums:
+            out[setting] = max(smallest, out.get(setting, smallest))
+    return out
 
 
 def expand(keys: Iterable[str],

@@ -126,6 +126,18 @@ class NothingNeedsItself(unittest.TestCase):
             self.assertEqual(len(closure), len(set(closure)))
 
 
+class ConfigMinimumsAreWellFormed(unittest.TestCase):
+    def test_each_is_a_setting_name_and_a_positive_whole_number(self):
+        for package in CATALOGUE:
+            seen = set()
+            for setting, smallest in package.config_minimums:
+                self.assertRegex(setting, r"^[a-z][a-z0-9_]*$", package.key)
+                self.assertIsInstance(smallest, int, package.key)
+                self.assertGreater(smallest, 0, package.key)
+                self.assertNotIn(setting, seen, package.key)
+                seen.add(setting)
+
+
 class WhatIsRequiredIsAvailableWhereThePackageIs(unittest.TestCase):
     """A requirement narrower than the package is a hole: the package is
     offered, and cannot be had."""

@@ -983,6 +983,11 @@ class BuildConfig:
                         "vectors at address 0 and will crash.")
         return said
 
+    def config_minimums(self) -> dict[str, int]:
+        """config.txt settings the chosen packages need at least this high."""
+        return packages.config_minimums(
+            packages.expand(self.package_keys or [], self.os_release()))
+
     def emu68_needs(self) -> list[tuple[str, tuple[int, ...]]]:
         """Chosen packages and boot add-ons that need a minimum Emu68."""
         needing = []
@@ -1835,6 +1840,16 @@ def _populate_boot(fs: Fat32, config: BuildConfig, emu68_files: list[Path],
                      f"Emu68 1.1 or later is needed for it")
 
     options.apply_config(template, overlays=overlays, sd_overlay=sd_overlay)
+    for setting, smallest in config.config_minimums().items():
+        current = template.get(setting)
+        try:
+            enough = current is not None and int(current) >= smallest
+        except ValueError:
+            enough = False
+        if not enough:
+            template.set(setting, str(smallest))
+            progress.log(f"config.txt: {setting}={smallest}, which a chosen "
+                         f"package needs at least")
     fs.write_bytes("config.txt", template.to_bytes())
     progress.log("config.txt written")
     for name, params in options.overlay_lines(overlays, sd_overlay):
