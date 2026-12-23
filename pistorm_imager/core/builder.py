@@ -637,6 +637,30 @@ class BuildConfig:
         """The Raspberry Pi on the board."""
         return self.machine().pi_fitted(self.pi_model)
 
+    def _cd_requirement_problems(self) -> list[str]:
+        """What the chosen CD, options, processor and ROM rule out.
+
+        The same check the build makes once the CD is read, made here so a
+        card that cannot work is refused before anything is written.
+        """
+        from . import amigacd, kickstart, machines            # noqa: PLC0415
+        release = amigacd.RELEASES_BY_KEY.get(self.os_cd_release)
+        if release is None:
+            return []
+        accelerator = machines.Accelerator(self.accelerator or "pistorm")
+        card_cpu = (machines.Cpu(self.accelerator_cpu)
+                    if self.accelerator_cpu else None)
+        rom_version = None
+        if accelerator is machines.Accelerator.PISTORM \
+                and not self.amiga_only and self.install_emu68 \
+                and self.kickstart_path \
+                and Path(self.kickstart_path).is_file():
+            rom_version = kickstart.identify(self.kickstart_path,
+                                             self.kickstart_key).version
+        return amigacd.requirements(
+            release, self.machine(), accelerator, card_cpu=card_cpu,
+            kickstart_version=rom_version, options=self.os_cd_options)
+
     def cpu(self) -> "machines.Cpu":
         """The processor that will actually run this card."""
         from . import machines                              # noqa: PLC0415
@@ -1182,6 +1206,8 @@ class BuildConfig:
         if self.os_cd and installs and self.wants_famios() \
                 and not self.famios_licence_accepted:
             problems.append("FamiOS needs its licence accepted.")
+        if self.os_cd and installs:
+            problems += self._cd_requirement_problems()
         if self.installers not in firstboot.CHOICES:
             problems.append(f"Unknown choice for when installers run: "
                             f"{self.installers}.")
