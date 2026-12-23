@@ -571,7 +571,7 @@ class NiceToHaves(unittest.TestCase):
                                      "lumitga"}),
                                    (packages.Category.EXTRAS,
                                     {"dockit", "visage", "snoopdos",
-                                     "kingcon", "sysinfo", "virusz",
+                                     "kingcon", "sysinfo", "xsysinfo", "virusz",
                                      "scout", "installer", "parma",
                                      "newinstaller"})):
             keys = {p.key for p in packages.in_category(category)}

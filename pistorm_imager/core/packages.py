@@ -1868,6 +1868,34 @@ CATALOGUE: list[Package] = [
         note="Unpacked into Utilities/SysInfo, ready to run.",
     ),
     Package(
+        "xsysinfo", "xSysInfo",
+        "An open source rewrite of SysInfo: CPU, chipset, boards and "
+        "system software, memory, floppy and disk speeds, and a report that "
+        "can be written to a file from the Shell.",
+        category=Category.EXTRAS,
+        #  BSD 2-Clause. Its installer copies the program, its icons, the
+        #  translations and the licences into one drawer, and identify.library
+        #  to LIBS:. The library comes from the identify package instead,
+        #  which is the newer build.
+        download=Download(
+            "util/moni/xSysInfo.lha",
+            (("xSysInfo-0.12.0/xSysInfo", "Utilities/xSysInfo"),
+             ("xSysInfo-0.12.0/xSysInfo.info", "Utilities/xSysInfo"),
+             ("xSysInfo-0.12.0/Catalogs", "Utilities/xSysInfo/Catalogs"),
+             ("xSysInfo-0.12.0/readme.txt", "Utilities/xSysInfo"),
+             ("xSysInfo-0.12.0/readme.txt.info", "Utilities/xSysInfo"),
+             ("xSysInfo-0.12.0/LICENSE", "Utilities/xSysInfo"),
+             ("xSysInfo-0.12.0/Identify.LICENSE", "Utilities/xSysInfo")),
+            #  The archive's drawer icon, which the drawer takes its name
+            #  from.
+            rename=(("xSysInfo-0.12.0.info", "Utilities",
+                     "xSysInfo.info"),)),
+        requires=("identify",),
+        note="In Utilities/xSysInfo, ready to run. It does not replace "
+             "SysInfo, and the two can both be on a card.",
+        evidence=("Utilities/xSysInfo/xSysInfo",),
+    ),
+    Package(
         "snoopdos", "SnoopDos",
         "Shows what a program is looking for and failing to find. The first "
         "thing to reach for when something will not start.",
