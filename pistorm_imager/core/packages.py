@@ -5317,11 +5317,12 @@ def suggested(machine: Machine, display: Display, *,
             #  Nor anything advised against on the AmigaOS being installed:
             #  a suggestion is not the place to overrule the advice.
             and not p.os_reasons(release)]
-    #  Nor two that clash: the first in the catalogue stays, and anything
+    #  Nor two that clash: what the display holds on to (Picasso96 on an RTG
+    #  screen) stays, then the first in the catalogue, and anything
     #  clashing with what is already in the set - or with what it brings -
     #  is left for the user to choose, and be told about.
     out: list[str] = []
-    for key in picked:
+    for key in held_first(picked, machine.chipset, display):
         if not CATALOGUE_BY_KEY[key].clash_reasons(expand(out)):
             out.append(key)
     return out

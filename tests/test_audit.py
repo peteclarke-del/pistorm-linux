@@ -34,5 +34,15 @@ class CdRequirements(unittest.TestCase):
         self.assertTrue(any("MC68020" in p for p in cfg.validate()))
 
 
+class SuggestedRtg(unittest.TestCase):
+    def test_both_outputs_keep_picasso96(self):
+        from pistorm_imager.core import machines, packages
+        for display in (packages.Display.BOTH, packages.Display.FRAMETHROWER):
+            got = packages.suggested(machines.MACHINES_BY_KEY["a1200"],
+                                     display, pi=None)
+            self.assertIn("picasso96", got, display)
+            self.assertNotIn("fblit", got, display)
+
+
 if __name__ == "__main__":
     unittest.main()
