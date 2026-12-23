@@ -3244,6 +3244,44 @@ def _task_rules_checks(window) -> None:
     window.adf_row.set_path("")
     check(any("floppy" in m for m in window._missing_choices()),
           "a new card still asks for Workbench disks")
+    #  Backing out of PiMiga leaves nothing of it in the next task.
+    window._start_task(_b.Task.PIMIGA)
+    window._leave_task()
+    window._start_task(_b.Task.NEW_CARD)
+    check(window._primary() == "default"
+          and window._system_source() != "pimiga",
+          "a new card after PiMiga is not built around PiMiga")
+    #  A task with no Software or System step ignores what was ticked before.
+    window._leave_task()
+    window._start_task(_b.Task.NEW_CARD)
+    if "lha" in window.package_rows:
+        window.package_rows["lha"].set_active(True)
+    window._start_task(_b.Task.UPDATE)
+    config = window.gather(require_target=False)
+    check(not config.package_keys and not config.os_cd
+          and not config.os_cd_options,
+          "Update carries no software or disc left by an earlier task")
+    #  Rebuilding a drive that does not boot has no Workbench or software
+    #  page, and asks no question about them.
+    window._leave_task()
+    window._start_task(_b.Task.REBUILD)
+    from unittest import mock
+    drive = _b.Drive("DH1", "Work", 1 << 30, "PFS3", False)
+    with mock.patch.object(window, "_rewrite_drive", return_value=drive):
+        window.quick_system_source.set_selected(FRESH_SOURCES.index("adf"))
+        window.adf_row.set_path("")
+        window._on_rewrite_drive()
+        check("source" not in window._task_steps()
+              and "packages" not in window._task_steps()
+              and not window.stack.get_page(
+                  window._step_pages["source"]).get_visible(),
+              "rebuilding a drive that does not boot lists no source or "
+              "software step")
+        check(not any("floppy" in m for m in window._missing_choices(
+            dataclasses.replace(window.gather(require_target=False),
+                                mode=_b.BuildMode.REWRITE))),
+              "rebuilding a drive that does not boot asks for no floppies")
+    window._leave_task()
     #  A machine with no Amiga hardware is watched on the Pi's HDMI.
     window._start_task(_b.Task.NEW_CARD)
     keys = [m.key for m in machines.MACHINES]

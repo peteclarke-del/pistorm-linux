@@ -840,7 +840,6 @@ class ImagerWindow(Adw.ApplicationWindow):
         else: none of them is shown as a switch that a later page could
         turn into a card that cannot work.
         """
-        left = self._task
         self._task = task
         was, self._ready = self._ready, False
         try:
@@ -866,12 +865,18 @@ class ImagerWindow(Adw.ApplicationWindow):
                 self.quick_primary.set_selected(
                     PRIMARY_SOURCES.index("default"))
                 self._on_primary_changed()
-            if left is builder.Task.PIMIGA and task is not builder.Task.PIMIGA:
-                #  PiMiga was the tile's choice, not the user's: another task
-                #  starts from building a drive of its own again.
+            if getattr(self, "_primary_from_tile", False) \
+                    and task is not builder.Task.PIMIGA:
+                #  PiMiga was the tile's choice, not the user's, and Back
+                #  leaves the task before another is chosen, so it is undone
+                #  on the way into the next: that one starts from building a
+                #  drive of its own again.
+                self._primary_from_tile = False
                 self.quick_primary.set_selected(
                     PRIMARY_SOURCES.index("default"))
+                self.quick_pimiga.set_path("")
             if task is builder.Task.PIMIGA:
+                self._primary_from_tile = True
                 #  PiMiga's system, on the screen it was laid out for.
                 self.quick_primary.set_selected(
                     PRIMARY_SOURCES.index("pimiga"))
@@ -886,11 +891,19 @@ class ImagerWindow(Adw.ApplicationWindow):
         if task in IMAGE_TASKS.values() and self.image_row.path:
             self._on_image_chosen()
         self._suggest_what_was_found()
-        self._show_steps(TASK_STEPS[self._task])
+        self._show_steps(self._task_steps())
         self._on_accelerator_changed()
         self._sync_visibility()
         self._relayout_partitions()
         self._update_summary()
+
+    def _task_steps(self) -> tuple[str, ...]:
+        """The steps the task shows now: rebuilding a drive that does not
+        boot has no Workbench or software to choose."""
+        steps = TASK_STEPS[self._task]
+        if self._task is builder.Task.REBUILD and not self._rewrite_boots():
+            steps = tuple(s for s in steps if s not in ("source", "packages"))
+        return steps
 
     def _leave_task(self) -> None:
         self._task = None
@@ -2035,7 +2048,9 @@ class ImagerWindow(Adw.ApplicationWindow):
         #  Apply switched off with a 3.9 disc chosen and nothing missing.
         #  A task that never shows the System step has no system to ask
         #  for: the choice it was left on by an earlier task is not its own.
-        if not self._task_asks_for_a_system():
+        if not self._task_asks_for_a_system() or (
+                config.mode is builder.BuildMode.REWRITE
+                and not self._rewrite_boots()):
             return missing
         if self._system_source() == "cd":
             if not config.os_cd:
@@ -3463,6 +3478,14 @@ class ImagerWindow(Adw.ApplicationWindow):
             self.os_group.set_visible(boots)
             for group in self.package_groups:
                 group.set_visible(boots)
+            if self._task is builder.Task.REBUILD:
+                #  Only which pages are listed changes; the one being
+                #  looked at stays where it is.
+                self._steps = self._task_steps()
+                for name in ("source", "packages"):
+                    self.stack.get_page(self._step_pages[name]).set_visible(
+                        name in self._steps)
+                self._update_navigation()
         self._update_summary()
 
     def _rewrite_spec(self) -> list[builder.AmigaPartitionSpec]:
@@ -5595,7 +5618,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         splitting = self._task is builder.Task.SPLIT
         drives_target, drives_on_card, drives_size = (
             self._drives_target() if splitting else ("", False, 8 * GIB))
-        return builder.BuildConfig(
+        config = builder.BuildConfig(
             mode=mode,
             target=target,
             drives_target=drives_target,
@@ -5753,6 +5776,30 @@ class ImagerWindow(Adw.ApplicationWindow):
                                              builder.BuildMode.CUSTOMISE)),
             extra_partitions=[row.spec() for row in self.extra_rows],
         )
+        return self._without_unasked_choices(config)
+
+    def _without_unasked_choices(self, config: builder.BuildConfig
+                                 ) -> builder.BuildConfig:
+        """``config`` without what an earlier task left in controls that this
+        task shows no page for.
+
+        Ticks and a chosen disc outlive the task that made them, and nothing
+        in the task could clear them, yet they would be validated, warned
+        about and written.
+        """
+        if self._task is None:
+            return config
+        steps = self._task_steps()
+        blank: dict = {}
+        if "packages" not in steps:
+            blank.update(package_keys=[], with_media=[], against_advice=[],
+                         replace_older_software=False)
+        if "source" not in steps:
+            blank.update(os_cd="", os_cd_release="", os_cd_options=[],
+                         famios_licence_accepted=False, boingbag_archives=[],
+                         boingbags=[], adf_folder="", adf_version="",
+                         install_amigaos=False)
+        return dataclasses.replace(config, **blank) if blank else config
 
     def _selected_adf_version(self) -> str:
         versions = getattr(self, "_adf_versions", [])
