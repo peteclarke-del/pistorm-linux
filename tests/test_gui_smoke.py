@@ -3168,6 +3168,15 @@ def _task_rules_checks(window) -> None:
           "Update does not grow, repair or adapt the drives")
     check(not window.display_group.get_visible(),
           "Update does not offer to adapt the display")
+    #  Rebuilding a drive offers no PiMiga or image source it would ignore.
+    window._start_task(_b.Task.PIMIGA)
+    window._start_task(_b.Task.REBUILD)
+    check(window._primary() == "default"
+          and not window.quick_primary.get_visible(),
+          "Rebuild does not offer a PiMiga or image to build around")
+    window._start_task(_b.Task.NEW_CARD)
+    check(window.quick_primary.get_visible(),
+          "a new card still offers what to build around")
     #  Emu68 is on when Update starts, whatever the task before left.
     for first in (_b.Task.REBUILD, _b.Task.AMIGA_DRIVE):
         window._start_task(first)

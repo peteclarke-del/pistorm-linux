@@ -859,6 +859,13 @@ class ImagerWindow(Adw.ApplicationWindow):
                 self.quick_accelerator.set_selected(
                     list(machines.Accelerator).index(
                         machines.Accelerator.PISTORM))
+            if task is builder.Task.REBUILD:
+                #  Rebuilding a drive is filled from a folder, the software
+                #  and the system source; a PiMiga or an image chosen for a
+                #  new card would be ignored, so none is carried over.
+                self.quick_primary.set_selected(
+                    PRIMARY_SOURCES.index("default"))
+                self._on_primary_changed()
             if left is builder.Task.PIMIGA and task is not builder.Task.PIMIGA:
                 #  PiMiga was the tile's choice, not the user's: another task
                 #  starts from building a drive of its own again.
@@ -3661,6 +3668,8 @@ class ImagerWindow(Adw.ApplicationWindow):
         self._drives_target_changed()
         fills = self._task_asks_for_a_system()
         self.group_primary.set_visible(fills)
+        #  A rebuilt drive takes nothing from a PiMiga or an image.
+        self.quick_primary.set_visible(task is not builder.Task.REBUILD)
         self.os_cd_group.set_visible(fills and self._system_source() == "cd")
         #  The floppy group's rows follow whether floppies are wanted; with
         #  none of them shown its heading stood on its own over nothing.
