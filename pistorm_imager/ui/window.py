@@ -6057,7 +6057,7 @@ class ImagerWindow(Adw.ApplicationWindow):
             config = dataclasses.replace(
                 config, cache_root=str(emu68.cache_dir()))
             job = Path(GLib.get_user_runtime_dir() or "/tmp") / "pistorm-imager-job.json"
-            jobs.save(config, job)
+            jobs.save(config, job, secrets=True)
             os.chmod(job, 0o600)
         except Exception as error:  # noqa: BLE001
             GLib.idle_add(self._finished, False, str(error))

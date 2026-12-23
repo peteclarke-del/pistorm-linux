@@ -21,9 +21,18 @@ FORMAT_VERSION = 2
 DAMAGED_PARTITIONS_BEFORE = 2
 
 
-def to_dict(config: builder.BuildConfig) -> dict:
+#  Settings that are written to a file only when the caller says the file
+#  stays private to the build: the helper that writes the card as root needs
+#  them, a saved job or session does not.
+SECRET_FIELDS = ("wifi_password",)
+
+
+def to_dict(config: builder.BuildConfig, secrets: bool = False) -> dict:
     data = dataclasses.asdict(config)
     data["mode"] = config.mode.value
+    if not secrets:
+        for field in SECRET_FIELDS:
+            data.pop(field, None)
     return {"version": FORMAT_VERSION, "config": data}
 
 
@@ -61,10 +70,13 @@ def from_dict(payload: dict) -> builder.BuildConfig:
     return builder.BuildConfig(**data)
 
 
-def save(config: builder.BuildConfig, path: str | Path) -> Path:
+def save(config: builder.BuildConfig, path: str | Path,
+         secrets: bool = False) -> Path:
+    """Write a job.  Secrets are left out unless the file is the build's own."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(to_dict(config), indent=2), encoding="utf-8")
+    path.write_text(json.dumps(to_dict(config, secrets), indent=2),
+                    encoding="utf-8")
     return path
 
 
