@@ -1083,18 +1083,16 @@ person:
   log, so the card's own record shows what is actually on it rather than what
   was asked for.
 
-The drivers follow the kernel. The emu68 driver stack is published twice, and
-the `-rangeops` build is compiled against these extensions; its own installer
-refuses to run on a kernel without them. So every package that comes out of
-that archive takes the `-rangeops` build **when and only when** this kernel is
-the one going onto the card, and nothing else in the catalogue is affected at
-all.
+The drivers follow the kernel. The emu68 driver stack (2.4.2) is published
+twice, and the `-rangeops` build is compiled against these extensions; its own
+installer refuses to run on a kernel without them. So every package that comes
+out of that archive takes the `-rangeops` build **when and only when** this
+kernel is the one going onto the card, and nothing else in the catalogue is
+affected at all.
 
-What is deliberately *not* done is switching `genet.device` to the zero-copy
-`netdev` build that goes with it. That build can only be opened by the bundled
-`lwip-amiga` stack, so choosing it would quietly decide somebody's TCP/IP stack
-for them. The SANA-II driver on this kernel is already far quicker than on an
-official Emu68, and it still works with Roadshow, AmiTCP and Miami.
+The stack's VideoCore parts (`vchiq.device` and `videocore.audio`) need an Emu68
+newer than 1.1.0-beta.1 and are not offered: nothing in the catalogue can yet
+tell whether the kernel on a card is new enough.
 
 ### The RTG driver comes from the release the card boots
 
@@ -4444,13 +4442,10 @@ what maps the memory the controller is reached through. A Pi 3's socket is a
 different controller that nothing here drives, so the package is refused there
 exactly as the USB stack is.
 
-**The archive carries two builds of this driver under one name, and the choice
-is not obvious.** The zero-copy `netdev` build in `DEVS/` is the fast one, but
-only the stack bundled beside it can open it, and on an official Emu68 it is
-*slower* than the classic driver: its speed comes from cache extensions that
-are not in Emu68 upstream, and its own authors measure 104 Mbit/s in against
-698 with them. The classic SANA-II build under `Storage/` works with Roadshow,
-AmiTCP, Miami and the bundled stack alike, so that is the one installed.
+The driver is one file, `DEVS/Networks/genet.device`, and it serves every
+stack: lwip-amiga through its zero-copy netdev interface, and Roadshow, AmiTCP
+and Miami through SANA-II. `genet-stats` and `netdev-stats` come with it for
+watching the counters and the link.
 
 ### lwip-amiga: a TCP/IP stack that does not have to be fetched by hand
 
@@ -4465,7 +4460,7 @@ somewhere to put DNS servers of your own - which is the thing Roadshow on this
 card has never had.
 
 It is installed the way its own `Install` script installs it, read rather than
-guessed: the library, the eleven commands, `ENVARC:netstack.prefs` under the
+guessed: the library, the twelve commands, `ENVARC:netstack.prefs` under the
 name the stack looks for rather than the `.default` the archive ships, the
 commented interface template into `Storage/NetInterfaces` where the boot line
 can never pick it up, and `S:Network-Startup` carrying the one line that brings
