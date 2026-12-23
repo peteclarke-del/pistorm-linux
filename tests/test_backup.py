@@ -1,4 +1,5 @@
 """Backing a card up and writing it back, on image files."""
+import dataclasses
 import hashlib
 import lzma
 import shutil
@@ -10,8 +11,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from pistorm_imager.core import (backup, devices, imgsrc, mbr,   # noqa: E402
-                                 rdb)
+from pistorm_imager.core import (backup, builder, devices, imgsrc,   # noqa: E402
+                                 jobs, jobshare, mbr, plan, rdb)
 from pistorm_imager.core.util import Cancelled, Progress           # noqa: E402
 
 MIB = 1 << 20
@@ -351,6 +352,101 @@ class RestoringABackup(WorkingInAFolder):
         self.restore()
         self.assertEqual(before, (self.made.read_bytes(),
                                   backup.sidecar(self.made).read_text()))
+
+
+class AsBuildJobs(WorkingInAFolder):
+    """A backup and a restore are jobs like any other: same config, same run."""
+
+    def backup_job(self, **given):
+        fields = dict(target=str(self.card), backup_file=str(self.folder / "j"),
+                      backup_format=FORMATS[0])
+        fields.update(given)
+        return builder.Task.BACKUP.shape(builder.BuildConfig(**fields))
+
+    def restore_job(self, image, **given):
+        fields = dict(source_image=str(image),
+                      target=str(self.folder / "back.img"))
+        fields.update(given)
+        return builder.Task.RESTORE.shape(builder.BuildConfig(**fields))
+
+    def test_both_are_tasks_with_nothing_of_a_build_in_them(self):
+        for config in (self.backup_job(), self.restore_job("x")):
+            self.assertIn(config.task, (builder.Task.BACKUP,
+                                        builder.Task.RESTORE))
+            self.assertFalse(config.task.writes_boot_partition)
+            self.assertFalse(config.task.fills_drives)
+            self.assertEqual(config.shape_problems(), [])
+            self.assertEqual(config.concerns(), [])
+
+    def test_a_backup_job_runs_and_leaves_a_file_and_its_checksum(self):
+        builder.run_build(self.backup_job(backup_used_only=True), Progress())
+        made = self.folder / ("j.img." + FORMATS[0])
+        self.assertEqual(len(contents(made)), EXTENT)
+        self.assertEqual(backup.verify(made, Progress()),
+                         backup.read_sidecar(made))
+
+    def test_a_restore_job_writes_the_card_image_back(self):
+        builder.run_build(self.backup_job(), Progress())
+        made = self.folder / ("j.img." + FORMATS[0])
+        builder.run_build(self.restore_job(made), Progress())
+        self.assertEqual((self.folder / "back.img").read_bytes(),
+                         self.card.read_bytes())
+
+    def test_a_restore_to_a_device_needs_the_confirmation_in_the_job(self):
+        builder.run_build(self.backup_job(), Progress())
+        made = self.folder / ("j.img." + FORMATS[0])
+        device = self.folder / "card-stand-in.img"
+        device.write_bytes(bytes(CARD))
+        job = self.restore_job(made, target=str(device), target_is_device=True)
+        with unittest.mock.patch.object(devices, "claim_for_writing") as claim:
+            with self.assertRaisesRegex(RuntimeError, "confirmed"):
+                builder.run_build(job, Progress())
+            claim.assert_not_called()
+            builder.run_build(
+                dataclasses.replace(job, restore_confirmed=True), Progress())
+            claim.assert_called_once()
+        self.assertEqual(device.read_bytes(), self.card.read_bytes())
+
+    def test_what_is_missing_is_said_before_anything_runs(self):
+        said = " ".join(self.backup_job(backup_file="").validate())
+        self.assertIn("No file chosen", said)
+        said = " ".join(self.backup_job(
+            backup_file=str(self.card)).validate())
+        self.assertIn("cannot replace", said)
+        said = " ".join(self.backup_job(backup_format="zip").validate())
+        self.assertIn("xz or zst", said)
+        said = " ".join(self.backup_job(target=str(self.folder / "no")).validate())
+        self.assertIn("not found", said)
+        self.assertIn("No backup chosen", " ".join(
+            self.restore_job("").validate()))
+        self.assertIn("not found", " ".join(
+            self.restore_job(self.folder / "no.img.xz").validate()))
+
+    def test_a_restore_with_no_checksum_file_is_refused_unless_waived(self):
+        builder.run_build(self.backup_job(), Progress())
+        made = self.folder / ("j.img." + FORMATS[0])
+        backup.sidecar(made).unlink()
+        self.assertIn("no checksum file", " ".join(
+            self.restore_job(made).validate()))
+        self.assertEqual(
+            self.restore_job(made, restore_skip_checksum=True).validate(), [])
+
+    def test_the_job_survives_being_saved_and_shared(self):
+        job = self.backup_job(backup_used_only=True)
+        again = jobs.from_dict(jobs.to_dict(job))
+        self.assertEqual(again, job)
+        self.assertIn("file to write the backup to", jobshare.needs(job))
+
+    def test_the_dry_run_says_what_would_happen(self):
+        text = plan.build_plan(self.backup_job(backup_used_only=True)).text()
+        self.assertIn("last partition", text)
+        self.assertIn("Nothing on it is changed", text)
+        builder.run_build(self.backup_job(), Progress())
+        made = self.folder / ("j.img." + FORMATS[0])
+        text = plan.build_plan(self.restore_job(
+            made, target="/dev/sdz", target_is_device=True)).text()
+        self.assertIn("Everything on /dev/sdz is erased", text)
+        self.assertIn("checksum is checked first", text)
 
 
 if __name__ == "__main__":
