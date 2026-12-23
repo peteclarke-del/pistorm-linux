@@ -56,6 +56,16 @@ class Finding(unittest.TestCase):
         options = {f.script: f.options for f in found}
         self.assertEqual(options["Install_Pkg"], (("APPNAME", "Pkg"),))
 
+    def test_an_icon_naming_the_installer_in_system_is_one(self):
+        drawer = self.root / "Pkg"
+        drawer.mkdir()
+        (drawer / "Install").write_text("(set x 1)\n")
+        (drawer / "Install.info").write_bytes(amigainfo.new_project_icon(
+            "SYS:System/Installer", ["APPNAME=Pkg"]))
+        found = packages.staged_installers(
+            {(str(drawer), packages.STAGING + "/Pkg"): "pkg"})
+        self.assertEqual([f.script for f in found], ["Install"])
+
     def test_one_installer_to_a_package(self):
         with tempfile.TemporaryDirectory() as tmp:
             drawer = Path(tmp)

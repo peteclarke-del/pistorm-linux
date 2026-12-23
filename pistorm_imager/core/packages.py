@@ -4490,7 +4490,8 @@ def cpu_leftovers(package: Package,
 
 #  What an icon's DefaultTool says when the file beside it is an Installer
 #  script. Both spellings appear in the wild.
-RUNS_THE_INSTALLER = ("installer", "c:installer", "sys:c/installer")
+RUNS_THE_INSTALLER = ("installer", "c:installer", "sys:c/installer",
+                      "sys:system/installer")
 
 
 def redundant_installers(package: Package,
