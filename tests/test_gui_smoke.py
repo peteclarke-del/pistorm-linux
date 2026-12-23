@@ -34,7 +34,7 @@ from pistorm_imager.ui.window import (FRESH_SOURCES,  # noqa: E402
 
 import tempfile  # noqa: E402
 
-from test_amigacd import rom as test_amigacd_rom  # noqa: E402
+from test_amigacd import rom as amigacd_rom  # noqa: E402
 
 #  Self-contained stand-ins so the test never depends on files left behind by
 #  an earlier run.
@@ -732,7 +732,7 @@ def on_activate(app: ImagerApplication) -> None:
                 list(machines.Accelerator).index(machines.Accelerator.PISTORM))
             window._on_accelerator_changed()
             theirs = SCRATCH / "theirs.rom"
-            theirs.write_bytes(test_amigacd_rom(40, 68))
+            theirs.write_bytes(amigacd_rom(40, 68))
             window.rom_row.set_path(str(theirs))
             window._on_os_cd_chosen()
             check(window.rom_row.path == str(theirs),
