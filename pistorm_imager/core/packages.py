@@ -1531,9 +1531,6 @@ CATALOGUE: list[Package] = [
                      source='https://discmaster.textfiles.com/file/2003/AACD%2021.iso/AACD/Magazine/OS3.9/FAQ/compatibility.html'),
         ),
         clashes=(
-            Clash('newicons',
-                  why="MCP's own notes say its QuickDraw must be off when NewIcons' NoIconBorder is on.",
-                  source='https://aminet.net/util/cdity/MCP130.lha'),
             Clash('magicmenu',
                   why='MCP\'s guide says its "Force NewLook-Menus" cannot be used with MagicMenu.',
                   source='https://aminet.net/util/cdity/MCP130.lha'),
@@ -2104,6 +2101,9 @@ CATALOGUE: list[Package] = [
             Clash('picasso96',
                   why="PeterK's icon.library manual says never to install FBlit with a Picasso96 driver: Picasso96 already does FBlit's job, and FBlit does nothing for an RTG screen.",
                   source='https://aminet.net/util/libs/IconLib_46.4.lha'),
+            Clash('birdie',
+                  why="Its guide says FBlit with Birdie raises stack use enough to crash some software, which a stack-raising tool such as StackAttack deals with.",
+                  source='https://aminet.net/util/boot/fblit.lha'),
         ),
     ),
     Package(
