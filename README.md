@@ -1144,6 +1144,29 @@ The stack's VideoCore parts (`vchiq.device` and `videocore.audio`) need an Emu68
 newer than 1.1.0-beta.1 and are not offered: nothing in the catalogue can yet
 tell whether the kernel on a card is new enough.
 
+### SD card driver speed and logging
+
+Emu68's SD card driver takes three settings besides the unit 0 switch above.
+The Options page has a row for each:
+
+| Setting | cmdline.txt, up to 1.0.7 | Overlay parameter, from 1.1 |
+| --- | --- | --- |
+| Clock in MHz, in place of the default 50 | `sd.clock=75` | `clock=75` |
+| Hold the card at low speed | `sd.low_speed` | `low_speed` |
+| Driver log level, 0 to 2 | `sd.verbose=1` | `verbose=1` |
+
+The driver on a Pi 3 or a Zero 2 is `brcm-sdhc.device`, written as `sd.` words
+or the `sdhc` overlay. The driver on a Pi 4 and a CM4, which covers its eMMC
+too, is `brcm-emmc.device`, written as `emmc.` words or the `emmc` overlay. The
+prefix and the overlay follow the Raspberry Pi chosen for the card, from the
+same table as the unit 0 switch, and with no Pi named both are written. All of
+a driver's parameters share one `dtoverlay=` line, because a second line for
+the same overlay replaces the first.
+
+The clock has no effect when the card is held at low speed, so a job that asks
+for both is refused. A clock outside 1 to 208 MHz and a log level outside 0 to
+2 are refused too.
+
 ### The RTG driver comes from the release the card boots
 
 `VideoCore.card` is published twice. Emu68-tools v1.1 carries VideoCore 1.3

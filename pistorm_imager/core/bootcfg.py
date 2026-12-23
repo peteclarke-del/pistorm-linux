@@ -178,6 +178,17 @@ def sd_overlay_for(pi_model: str) -> str:
     return SD_OVERLAYS.get(pi_model.strip().lower(), "")
 
 
+#  The cmdline.txt prefix each SD card driver reads its options under:
+#  ``sd.clock`` for brcm-sdhc.device, ``emmc.clock`` for brcm-emmc.device.
+SD_CMDLINE_PREFIX = {"sdhc": "sd", "emmc": "emmc"}
+
+#  Values the SD card driver options accept (Emu68 docs/Options.md).  The
+#  clock is in MHz and replaces the default 50 MHz high-speed clock; 208 MHz
+#  is the ceiling of the fastest SD bus mode, SDR104.
+SD_CLOCK_RANGE = (1, 208)
+SD_VERBOSE_RANGE = (0, 2)
+
+
 #  Settings that Emu68 1.1 took out of cmdline.txt and gave to a device tree
 #  overlay.  These are not merely deprecated: the words are gone from the 1.1
 #  kernel, so a card written with them is a card where the setting does
@@ -193,6 +204,9 @@ MOVED_TO_OVERLAYS = {
     "unicam": ("unicam", ("unicam.boot", "unicam.smooth")),
     "z2_ram_size": ("z2ram", ("z2_ram_size",)),
     "sd_unit0_rw": ("", ("sd.unit0",)),          # the Pi decides which overlay
+    "sd_clock": ("", ("sd.clock", "emmc.clock")),
+    "sd_low_speed": ("", ("sd.low_speed", "emmc.low_speed")),
+    "sd_verbose": ("", ("sd.verbose", "emmc.verbose")),
     "vbr_move": ("emu68", ("vbr_move",)),
 }
 
@@ -271,6 +285,12 @@ class BootOptions:
     blitwait: bool = False
     enable_slow_ram: bool = False
     sd_unit0_rw: bool = False
+    #  SD card driver (brcm-sdhc.device, or brcm-emmc.device on a Pi 4 and a
+    #  CM4).  ``clock`` is the high-speed clock in MHz, ``low_speed`` turns
+    #  high speed off, and ``verbose`` is the driver's log level, 0 to 2.
+    sd_clock: int | None = None
+    sd_low_speed: bool = False
+    sd_verbose: int | None = None
     unicam: bool = False
     unicam_smooth: bool = False
     #  Emu68 1.1 settings, which have no cmdline spelling at all - see
@@ -304,6 +324,56 @@ class BootOptions:
         wanted = [sd_overlay] if sd_overlay else sorted(set(SD_OVERLAYS.values()))
         return any(name in available for name in wanted)
 
+    def sd_overlay_params(self, available: frozenset[str] = frozenset(),
+                          sd_overlay: str = "") -> list[str]:
+        """The SD card driver's overlay parameters, in the order written."""
+        params = []
+        if self.sd_unit0_rw and self.overlay_handles("sd_unit0_rw", available,
+                                                     sd_overlay):
+            params.append("unit0=rw")
+        if self.sd_low_speed and self.overlay_handles("sd_low_speed", available,
+                                                      sd_overlay):
+            params.append("low_speed")
+        if self.sd_clock is not None and self.overlay_handles(
+                "sd_clock", available, sd_overlay):
+            params.append(f"clock={self.sd_clock}")
+        if self.sd_verbose and self.overlay_handles("sd_verbose", available,
+                                                    sd_overlay):
+            params.append(f"verbose={self.sd_verbose}")
+        return params
+
+    def sd_cmdline(self, moved, sd_overlay: str = "") -> list[str]:
+        """The SD card driver's cmdline words, for a release without overlays."""
+        #  An unnamed Pi gets both prefixes: the driver that is not fitted
+        #  never reads the words meant for the other.
+        prefixes = ([SD_CMDLINE_PREFIX[sd_overlay]] if sd_overlay in
+                    SD_CMDLINE_PREFIX else sorted(SD_CMDLINE_PREFIX.values()))
+        parts = []
+        for prefix in prefixes:
+            if self.sd_low_speed and not moved("sd_low_speed"):
+                parts.append(f"{prefix}.low_speed")
+            if self.sd_clock is not None and not moved("sd_clock"):
+                parts.append(f"{prefix}.clock={self.sd_clock}")
+            if self.sd_verbose and not moved("sd_verbose"):
+                parts.append(f"{prefix}.verbose={self.sd_verbose}")
+        return parts
+
+    def problems(self) -> list[str]:
+        """Settings that are out of range or contradict each other."""
+        out = []
+        low, high = SD_CLOCK_RANGE
+        if self.sd_clock is not None and not low <= self.sd_clock <= high:
+            out.append(f"The SD card clock is {self.sd_clock} MHz; it has to "
+                       f"be between {low} and {high}.")
+        low, high = SD_VERBOSE_RANGE
+        if self.sd_verbose is not None and not low <= self.sd_verbose <= high:
+            out.append(f"The SD card driver's verbosity is "
+                       f"{self.sd_verbose}; it has to be {low}, 1 or {high}.")
+        if self.sd_low_speed and self.sd_clock is not None:
+            out.append("An SD card clock speed has no effect with the SD "
+                       "card held at low speed. Choose one.")
+        return out
+
     def overlay_lines(self, available: frozenset[str] = frozenset(),
                       sd_overlay: str = "") -> list[tuple[str, tuple[str, ...]]]:
         """The ``dtoverlay=`` lines this setup needs, as (name, parameters).
@@ -325,17 +395,19 @@ class BootOptions:
         if (self.z2_ram_size is not None
                 and self.overlay_handles("z2_ram_size", available, sd_overlay)):
             lines.append(("z2ram", (f"size={self.z2_ram_size}",)))
-        if self.sd_unit0_rw and self.overlay_handles("sd_unit0_rw", available,
-                                                     sd_overlay):
+        sd_params = self.sd_overlay_params(available, sd_overlay)
+        if sd_params:
             #  With no Pi named, every SD overlay the release ships is written.
             #  One of them is for the driver this board actually runs and the
             #  other is for a driver that is not there to read it; the setting
-            #  reaching the card matters more than the tidier line.
+            #  reaching the card matters more than the tidier line.  All the
+            #  driver's settings share one line for the same reason the main
+            #  overlay's do.
             wanted = ([sd_overlay] if sd_overlay
                       else sorted(set(SD_OVERLAYS.values())))
             for name in wanted:
                 if name in available:
-                    lines.append((name, ("unit0=rw",)))
+                    lines.append((name, tuple(sd_params)))
         #  Everything the main Emu68 overlay carries goes on one line: a
         #  second ``dtoverlay=emu68`` would replace the first rather than add
         #  to it, so a card asked for two of these settings would get one.
@@ -444,6 +516,7 @@ class BootOptions:
             parts += ["enable_c0_slow", "enable_c8_slow", "enable_d0_slow"]
         if self.sd_unit0_rw and not moved("sd_unit0_rw"):
             parts.append("sd.unit0=rw")
+        parts += self.sd_cmdline(moved, sd_overlay)
         if self.unicam and not moved("unicam"):
             parts.append("unicam.boot")
             if self.unicam_smooth:

@@ -1955,3 +1955,61 @@ class APiStormWithItsDrivesElsewhere(_Scratch):
                                      target="/tmp/a.img",
                                      drives_target="/tmp/b.img")
         self.assertTrue(config.shape_problems())
+
+
+class SdCardDriverOptions(unittest.TestCase):
+    """sd.clock, sd.low_speed and sd.verbose, and the emmc.* spelling."""
+
+    MODERN = SettingsEmu68MovedIntoOverlays.MODERN
+
+    def test_the_overlay_for_the_fitted_pi_carries_all_of_them_on_one_line(self):
+        options = bootcfg.BootOptions(sd_unit0_rw=True, sd_clock=75,
+                                      sd_verbose=1)
+        for pi, overlay in (("pi3", "sdhc"), ("pi4", "emmc"), ("cm4", "emmc")):
+            with self.subTest(pi):
+                config = bootcfg.ConfigTxt("")
+                options.apply_config(
+                    config, overlays=self.MODERN,
+                    sd_overlay=bootcfg.sd_overlay_for(pi))
+                self.assertIn(f"dtoverlay={overlay},unit0=rw,clock=75,verbose=1",
+                              config.text())
+                self.assertEqual(config.text().count("dtoverlay="), 1)
+
+    def test_low_speed_is_a_bare_parameter(self):
+        config = bootcfg.ConfigTxt("")
+        bootcfg.BootOptions(sd_low_speed=True).apply_config(
+            config, overlays=self.MODERN, sd_overlay="sdhc")
+        self.assertIn("dtoverlay=sdhc,low_speed", config.text())
+
+    def test_without_overlays_the_driver_prefix_follows_the_pi(self):
+        options = bootcfg.BootOptions(sd_clock=75, sd_low_speed=True,
+                                      sd_verbose=2)
+        self.assertEqual(options.cmdline(sd_overlay="sdhc"),
+                         "sd.low_speed sd.clock=75 sd.verbose=2")
+        self.assertEqual(options.cmdline(sd_overlay="emmc"),
+                         "emmc.low_speed emmc.clock=75 emmc.verbose=2")
+
+    def test_an_unnamed_pi_gets_both_prefixes(self):
+        line = bootcfg.BootOptions(sd_clock=75).cmdline()
+        self.assertIn("emmc.clock=75", line)
+        self.assertIn("sd.clock=75", line)
+
+    def test_nothing_is_written_for_the_defaults(self):
+        options = bootcfg.BootOptions(sd_verbose=0)
+        self.assertEqual(options.cmdline(), "")
+        self.assertEqual(options.overlay_lines(self.MODERN, "emmc"), [])
+
+    def test_ranges_and_the_clock_with_low_speed_are_refused(self):
+        self.assertEqual(bootcfg.BootOptions(sd_clock=50,
+                                             sd_verbose=2).problems(), [])
+        for options in (bootcfg.BootOptions(sd_clock=0),
+                        bootcfg.BootOptions(sd_clock=300),
+                        bootcfg.BootOptions(sd_verbose=3),
+                        bootcfg.BootOptions(sd_clock=75, sd_low_speed=True)):
+            with self.subTest(options):
+                self.assertTrue(options.problems())
+
+    def test_a_job_with_a_bad_value_does_not_validate(self):
+        config = builder.BuildConfig(
+            target="x.img", boot_options=bootcfg.BootOptions(sd_verbose=7))
+        self.assertTrue(any("verbosity" in p for p in config.validate()))

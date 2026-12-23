@@ -262,6 +262,7 @@ KEPT_ACROSS_QUICK_SETUP = (
 #  from its chipset and its display; these are the ones only a person can.
 KEPT_BOOT_OPTIONS = (
     "overclock", "cm4_external_antenna", "swap_df0_with_df1", "sd_unit0_rw",
+    "sd_clock", "sd_low_speed", "sd_verbose",
     "hdmi_force_hotplug", "boot_delay", "gpu_mem", "total_mem", "limit_2g",
     "z2_ram_size", "unicam_extra",
     #  Emu68 1.1 settings. The machine has no opinion about any of them: an
@@ -3171,6 +3172,24 @@ class ImagerWindow(Adw.ApplicationWindow):
             title="Allow the Amiga to write to the whole SD card",
             subtitle=self._unit0_subtitle)
         group.add(self.unit0_row)
+        self.sd_clock_row = Adw.SpinRow.new_with_range(
+            0, bootcfg.SD_CLOCK_RANGE[1], 1)
+        self.sd_clock_row.set_title("SD card clock (MHz)")
+        self.sd_clock_row.set_subtitle(
+            "0 keeps the driver's 50 MHz. A faster clock helps only a card "
+            "that reports high-speed support, and a marginal one corrupts "
+            "data")
+        group.add(self.sd_clock_row)
+        self.sd_low_row = Adw.SwitchRow(
+            title="Hold the SD card at low speed",
+            subtitle="Switches off the 50 MHz mode for a card that fails "
+                     "with it. The clock setting then has no effect")
+        group.add(self.sd_low_row)
+        self.sd_verbose_row = Adw.ComboRow(
+            title="SD card driver log",
+            subtitle="Level 2 reports every request and is for debugging",
+            model=combo(["Quiet", "Some detail", "Every request"]))
+        group.add(self.sd_verbose_row)
         self.extra_row = Adw.EntryRow(title="Additional cmdline.txt options")
         group.add(self.extra_row)
         page.add(group)
@@ -5739,6 +5758,9 @@ class ImagerWindow(Adw.ApplicationWindow):
             #  applies the same rule, for a build driven from a saved job or
             #  the command line where there is no switch at all.
             sd_unit0_rw=self.unit0_row.get_active(),
+            sd_clock=int(self.sd_clock_row.get_value()) or None,
+            sd_low_speed=self.sd_low_row.get_active(),
+            sd_verbose=self.sd_verbose_row.get_selected() or None,
             #  No switch decides this - the machine does - and it was set only
             #  where a quick setup was assembled, never here, where the card
             #  is actually written from. So every card went out without
@@ -6701,6 +6723,10 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.blitwait_row.set_active(options.blitwait)
         self.swapdf_row.set_active(options.swap_df0_with_df1)
         self.unit0_row.set_active(options.sd_unit0_rw)
+        self.sd_clock_row.set_value(options.sd_clock or 0)
+        self.sd_low_row.set_active(options.sd_low_speed)
+        self.sd_verbose_row.set_selected(
+            min(max(options.sd_verbose or 0, 0), 2))
         self.noide_row.set_active(options.no_ide)
         standard = (options.video_standard
                     if options.video_standard in bootcfg.VIDEO_STANDARDS

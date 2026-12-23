@@ -1393,6 +1393,7 @@ class BuildConfig:
                     f"written to an FFS or PFS3 partition.")
         problems += self._software_problems()
         problems += packages.refused_pairs(self.package_keys or [])
+        problems += self.boot_options.problems()
         left_out = self.unsuited_packages()
         if left_out:
             problems.append(
