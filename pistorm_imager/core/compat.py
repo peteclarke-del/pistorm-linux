@@ -345,6 +345,7 @@ class Compatibility:
                              for p in off_desktop}
         self._seen_picasso = False
         self._picasso_expected = False
+        self._card_supplied = False
         self._finished = False
         self._finish_classicwb = False
         self._classicwb_startup: bytes = b""
@@ -1204,6 +1205,14 @@ class Compatibility:
         """
         self._picasso_expected = True
 
+    def expect_card(self) -> None:
+        """Say that a package puts the RTG driver on the card itself.
+
+        The driver that follows the Emu68 release is then not written over
+        it: the one that was asked for by name is the one that stays.
+        """
+        self._card_supplied = True
+
     @property
     def _picasso_installed(self) -> bool:
         return self._seen_picasso or self._picasso_expected
@@ -1219,16 +1228,21 @@ class Compatibility:
                               "driver was removed rather than replaced")
             return
 
-        card = fetch_videocore_card(progress, self.emu68_tag)
-        if card is None:
-            progress.log("  compatibility - WARNING: could not add "
-                         f"{EMU68_CARD}; RTG will not work until it is "
-                         "installed by hand")
-            return
+        if self._card_supplied:
+            self.note("note", f"{EMU68_CARD} was chosen as a package, so "
+                              "the one for the Emu68 release is not added")
+        else:
+            card = fetch_videocore_card(progress, self.emu68_tag)
+            if card is None:
+                progress.log("  compatibility - WARNING: could not add "
+                             f"{EMU68_CARD}; RTG will not work until it is "
+                             "installed by hand")
+                return
 
-        libs = target.makedirs("Libs/Picasso96")
-        target.write_file(libs, EMU68_CARD, card, check_existing=False)
-        self.note("added", f"Libs/Picasso96/{EMU68_CARD} ({len(card)} bytes)")
+            libs = target.makedirs("Libs/Picasso96")
+            target.write_file(libs, EMU68_CARD, card, check_existing=False)
+            self.note("added",
+                      f"Libs/Picasso96/{EMU68_CARD} ({len(card)} bytes)")
 
         if self._picasso_expected:
             #  Picasso96 was chosen as a package, so it brings its own

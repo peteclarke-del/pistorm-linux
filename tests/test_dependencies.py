@@ -138,6 +138,24 @@ class ConfigMinimumsAreWellFormed(unittest.TestCase):
                 seen.add(setting)
 
 
+class AnRtgDriverBelongsToTheRtgSubsystem(unittest.TestCase):
+    def test_what_supplies_the_driver_needs_the_subsystem_that_loads_it(self):
+        rtg = {p.key for p in CATALOGUE if p.rtg_only and p.essential}
+        for package in CATALOGUE:
+            if package.supplies_rtg_card:
+                self.assertTrue(rtg & set(packages.expand([package.key])),
+                                package.key)
+                self.assertTrue(package.rtg_only, package.key)
+
+    def test_a_single_file_download_places_only_files_it_names(self):
+        for package in CATALOGUE:
+            download = package.download
+            if download is not None and download.plain:
+                self.assertTrue(download.items, package.key)
+                for inside, _destination in download.items:
+                    self.assertNotIn("/", inside, package.key)
+
+
 class WhatIsRequiredIsAvailableWhereThePackageIs(unittest.TestCase):
     """A requirement narrower than the package is a hole: the package is
     offered, and cannot be had."""

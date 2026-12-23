@@ -304,6 +304,9 @@ class Download:
     #  other people's hardware still needs one for the machine being built.
     write: tuple[Written, ...] = ()
     made: tuple[Made, ...] = ()
+    #  The download is one file rather than an archive, and is placed as it
+    #  is: ``items`` names it by its file name.
+    plain: bool = False
     #  (path inside the archive, destination, name on the card). For an
     #  archive that ships one binary per processor: the card wants the one
     #  its machine has, under the name the icon launches.
@@ -674,6 +677,9 @@ class Package:
     #  already; this is for the ones that name neither - the Pi's WiFi,
     #  the Pi's clock, Emu68's own tools.
     emu68_only: bool = False
+    #  Puts the RTG driver, Emu68's VideoCore.card, on the card itself, so the
+    #  copy that otherwise follows the Emu68 release is not written over it.
+    supplies_rtg_card: bool = False
 
     def suits(self, chipset: Chipset, display: Display, *,
               pi: Pi | None = None, cpu: Cpu | None = None,
@@ -3233,6 +3239,30 @@ CATALOGUE: list[Package] = [
              "free; it does not allow a card carrying it to be sold.",
     ),
     Package(
+        "videocore15", "VideoCore.card 1.5",
+        "Emu68's RTG driver, version 1.5, as published with the Emu68 1.1 "
+        "beta. Emu68 1.1 refuses the older driver.",
+        category=Category.SYSTEM,
+        #  An asset of a GitHub pre-release, looked up by tag rather than
+        #  named by address.  It is the card Emu68 1.1 asks for, "version
+        #  1.5", and is placed where Picasso96 looks for its board drivers.
+        download=Download(
+            "https://api.github.com/repos/michalsc/Emu68/releases/tags/"
+            "v1.1.0-beta.1",
+            (("VideoCore.card", "Libs/Picasso96"),),
+            asset=r"VideoCore\.card", plain=True,
+            source="https://github.com/michalsc/Emu68/releases"),
+        requires=("picasso96",),
+        after=("picasso96",),
+        rtg_only=True,
+        min_emu68=(1, 1, 0),
+        supplies_rtg_card=True,
+        emu68_only=True,
+        note="Off unless chosen: the build otherwise adds the driver that "
+             "matches the Emu68 release it installs. Choosing this one puts "
+             "this version in its place.",
+    ),
+    Package(
         "dopus5", "Directory Opus 5 (Magellan)",
         "The two-pane file manager, released as open source by GPSoftware and "
         "continued since: listers, buttons, filetypes, FTP and archive "
@@ -4626,6 +4656,16 @@ def embedded_archive(path: Path) -> Path | None:
     return out
 
 
+def _placed_as_is(path: Path) -> Path:
+    """A folder holding a downloaded single file, for ``items`` to name."""
+    folder = cache_dir() / (path.name + ".unpacked")
+    folder.mkdir(parents=True, exist_ok=True)
+    copy = folder / path.name
+    if not copy.exists() or copy.stat().st_mtime < path.stat().st_mtime:
+        shutil.copy2(path, copy)
+    return folder
+
+
 def unpack(archive: Path, progress: Progress) -> Path | None:
     """Unpack an LhA archive into the cache, once, and return the directory."""
     destination = cache_dir() / (archive.stem + ".unpacked")
@@ -4999,7 +5039,8 @@ def fetch(package: Package, progress: Progress,
     if archive is None:
         return []
     download = package.archive(cpu, kernel)
-    root = unpack(archive, progress)
+    root = _placed_as_is(archive) if download.plain \
+        else unpack(archive, progress)
     if root is not None and download.inner:
         root = _unpack_inner(package, root, download.inner, progress)
     if root is None:

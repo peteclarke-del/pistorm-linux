@@ -3483,6 +3483,9 @@ def _make_fixer(config: BuildConfig, progress: Progress) -> "compat.Compatibilit
     if any(p.rtg_only and p.essential and p.key in (config.package_keys or ())
            for p in packages.CATALOGUE):
         fixer.expect_picasso()
+    if any(p.supplies_rtg_card and p.key in (config.package_keys or ())
+           for p in packages.CATALOGUE):
+        fixer.expect_card()
     #  What each volume will be filled from, so a games list can be checked
     #  against what is actually going onto the card.
     for spec in config.amiga_partitions:
