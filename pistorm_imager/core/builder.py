@@ -1592,7 +1592,7 @@ def _image_lacks_pfs3(config: BuildConfig) -> bool:
 
 def _pfs3_lacking(config: BuildConfig) -> bool:
     """Whether the card being built has PFS3 drives and no handler for them."""
-    if config.pfs3_binary:
+    if config.pfs3_binary or config.boot_only:
         return False
     if config.mode is BuildMode.IMAGE:
         return _image_lacks_pfs3(config)

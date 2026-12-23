@@ -133,6 +133,11 @@ class Fetching(unittest.TestCase):
             builder.ensure_pfs3_handler(cfg, Quiet())
         self.assertTrue(cfg.pfs3_binary)
 
+    def test_nothing_is_fetched_for_a_boot_only_card(self):
+        config = self.config()
+        config.boot_only = True
+        self.assertFalse(builder._pfs3_lacking(config))  # noqa: SLF001
+
     def test_nothing_is_fetched_for_an_ffs_card(self):
         cfg = self.config(dostype="FFS-INTL")
         builder.ensure_pfs3_handler(cfg, Quiet())
