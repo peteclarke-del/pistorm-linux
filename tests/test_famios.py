@@ -26,6 +26,7 @@ FILES = {
     "Files/FamiOS/Legal/LICENSE.txt": "Licence text\n",
     "Files/FamiOS/Start": "; start\nEcho hi\n",
     "Files/FamiOS/Notes": "plain words\n",
+    "Files/FamiOS/Rescue": ".KEY SYSTEM/K\necho hi\n",
     "Files/FamiOS/FamiDock": "binary",
     "Files/FamiOS/Download.info": "icon",
     "Files/FamiOS/StartMenu.list": "Files|SYS:FamiOS/FamiFiles\n",
@@ -89,6 +90,13 @@ class UnpackTests(Base):
         with self.assertRaises(famios.FamiosError) as caught:
             famios.unpack(self.tmp / "bad.zip", self.tmp / "bad")
         self.assertIn("LICENSE.txt", str(caught.exception))
+
+    def test_missing_installed_folder_is_reported(self):
+        bad = {k: v for k, v in FILES.items() if "Fonts" not in k}
+        _zip(self.tmp / "bad.zip", bad)
+        with self.assertRaises(famios.FamiosError) as caught:
+            famios.unpack(self.tmp / "bad.zip", self.tmp / "bad")
+        self.assertIn("Files/Fonts", str(caught.exception))
 
     def test_unsafe_path_refused(self):
         _zip(self.tmp / "evil.zip", {**FILES, "../escape": "x"})
@@ -171,6 +179,8 @@ class InstallTests(Base):
         self.run_install()
         meta = amigaos.read_sidecar(self.system / "FamiOS/Start")
         self.assertEqual(meta.protect & famios.SCRIPT_BIT, famios.SCRIPT_BIT)
+        rescue = amigaos.read_sidecar(self.system / "FamiOS/Rescue")
+        self.assertEqual(rescue.protect & famios.SCRIPT_BIT, famios.SCRIPT_BIT)
         self.assertIsNone(amigaos.read_sidecar(self.system / "FamiOS/Notes"))
         self.assertIsNone(amigaos.read_sidecar(self.system / "FamiOS/Version"))
 
@@ -207,7 +217,9 @@ class InstallTests(Base):
         (mine / "amisslmaster.library").write_bytes(_lib(5, 30, "mine"))
         (mine / "AmiSSL/amissl_v362.library").write_bytes(_lib(4, 0, "old"))
         (self.system / "AmiSSL/Certs").mkdir()
-        result = self.run_install(amissl_present=True)
+        result = self.run_install(
+            amissl_present=True,
+            amissl_at=(self.system / "AmiSSL", "SYS:AmiSSL"))
         self.assertEqual([n for n, _ in result.blocks], ["FamiOS"])
         self.assertIn(b"mine", (mine / "amisslmaster.library").read_bytes())
         self.assertIn(b"02040",
@@ -224,6 +236,10 @@ class InstallTests(Base):
         blocks = dict(result.blocks)
         self.assertIn('Assign AmiSSL: "Work:AmiSSL"', blocks["AmiSSL"])
         self.assertEqual(result.amissl, "Work:AmiSSL")
+
+    def test_present_assign_needs_a_location(self):
+        with self.assertRaises(ValueError):
+            self.run_install(amissl_present=True)
 
     def test_wifi_icon_follows_the_probe(self):
         self.run_install()
