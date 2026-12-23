@@ -780,11 +780,9 @@ class TheRaspberryPisOwnEthernetSocket(unittest.TestCase):
 
     def test_it_describes_itself_to_whatever_stack_is_installed(self):
         written = self.package.download.write
-        self.assertEqual([item.name for item in written], ["genet"])
+        self.assertEqual([item.name for item in written], ["genet"] * 2)
         text = written[0].text
-        #  The keys the driver's own documentation gives. Roadshow reads this
-        #  spelling, and so does the bundled stack, which takes Roadshow
-        #  interface files unchanged.
+        #  The keys the driver's own documentation gives for Roadshow.
         self.assertIn("device=genet.device", text)
         self.assertIn("configure=dhcp", text)
 
@@ -827,6 +825,80 @@ class TwoNetworkCardsAndAStackThatCarriesOne(unittest.TestCase):
     def test_with_no_wired_socket_the_wireless_one_is_still_described(self):
         names, _said = self.written(["wifipi", "lwip"])
         self.assertIn("Devs/NetInterfaces/wifipi", names)
+
+
+class TheWiredInterfaceFileIsInTheFormatOfTheStack(unittest.TestCase):
+    """Roadshow and lwip-amiga each read their own interface file."""
+
+    ROADSHOW_ONLY = ("iprequests", "writerequests", "arprequests",
+                     "requiresinitdelay", "copymode", "debug", "configure")
+
+    def text(self, chosen):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cache = Path(tmp.name)
+        with unittest.mock.patch.object(packages, "cache_dir",
+                                        lambda: cache):
+            pairs = packages._written(packages.CATALOGUE_BY_KEY["genet"],
+                                      _Recorder(), chosen)
+        files = [(d, Path(s)) for s, d in pairs]
+        self.assertEqual([d for d, _ in files], ["Devs/NetInterfaces"])
+        return files[0][1].read_text("latin-1")
+
+    def keys(self, text):
+        return {line.split("=")[0].strip().lower()
+                for line in text.splitlines()
+                if line.strip() and line[0] not in "#;"}
+
+    def test_roadshow_gets_its_own_keys(self):
+        text = self.text(["genet", "roadshow"])
+        self.assertEqual(self.keys(text), {
+            "device", "unit", "configure", "debug", "iprequests",
+            "writerequests", "arprequests", "requiresinitdelay", "copymode"})
+
+    def test_with_no_stack_the_roadshow_form_is_written(self):
+        self.assertIn("configure=dhcp", self.text(["genet"]))
+
+    def test_lwip_gets_its_own_format(self):
+        text = self.text(["genet", "lwip"])
+        self.assertIn("DEVICE=genet.device\n", text)
+        self.assertIn("UNIT=0\n", text)
+        self.assertIn("ADDRESS=DHCP\n", text)
+
+    def test_the_lwip_file_has_no_roadshow_only_keys(self):
+        keys = self.keys(self.text(["genet", "lwip"]))
+        self.assertEqual(keys, {"device", "unit", "address"})
+        self.assertFalse(keys & set(self.ROADSHOW_ONLY))
+
+    def test_the_lwip_file_has_no_comment_after_an_option(self):
+        for line in self.text(["genet", "lwip"]).splitlines():
+            if line and line[0] not in "#;":
+                self.assertNotIn("#", line)
+                self.assertNotIn(";", line)
+
+    def test_the_log_says_which_form_was_left_out(self):
+        log = _Recorder()
+        packages._written(packages.CATALOGUE_BY_KEY["genet"], log,
+                          ["genet", "lwip"])
+        self.assertIn("reads its own format", " ".join(log.lines))
+
+
+class WrittenOnlyWith(unittest.TestCase):
+    def test_every_named_package_has_to_be_chosen(self):
+        item = packages.Written("x", "d", "t", only_with=("a", "b"))
+        self.assertFalse(item.wanted([]))
+        self.assertFalse(item.wanted(["a"]))
+        self.assertTrue(item.wanted(["a", "b", "c"]))
+
+    def test_it_combines_with_unless(self):
+        item = packages.Written("x", "d", "t", only_with=("a",),
+                                unless=("b",))
+        self.assertTrue(item.wanted(["a"]))
+        self.assertFalse(item.wanted(["a", "b"]))
+        self.assertFalse(item.wanted(["b"]))
+
+    def test_with_neither_it_is_always_wanted(self):
+        self.assertTrue(packages.Written("x", "d", "t").wanted([]))
 
 
 class AStackThatCanActuallyBeFetched(unittest.TestCase):
