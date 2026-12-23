@@ -2685,6 +2685,57 @@ CATALOGUE: list[Package] = [
              "needed. Secure mail goes through AmiSSL, installed with it.",
         evidence=("Internet/YAM/YAM",),
     ),
+    Package(
+        "amimail", "AmiMAIL (email)",
+        "An IMAP and SMTP mail client with a ReAction window: up to five "
+        "accounts, folders kept on the server, drafts, attachments, an "
+        "address book and sign-in for Outlook.com and Hotmail. It leaves the "
+        "mail on the server rather than keeping a copy on the card.",
+        category=Category.NETWORK,
+        requires_role=(ROLE_TCP_IP_STACK,),
+        #  The free build, published on Aminet as the whole of an installer
+        #  distribution. The installer copies the program and its icon into
+        #  a drawer picked by the user, the notification sounds into
+        #  Prefs/Presets and the catalogues beside the program, which is where
+        #  the program looks for them first; the same is done here.
+        download=Download(
+            "comm/mail/AmiMAIL.lha",
+            (("AmiMAIL Free/Setup/AmiMAIL-Free", "Internet/AmiMAIL"),
+             ("AmiMAIL Free/AmiMAIL_EN.guide", "Internet/AmiMAIL/Guides"),
+             ("AmiMAIL Free/AmiMAIL_EN.guide.info",
+              "Internet/AmiMAIL/Guides"),
+             ("AmiMAIL Free/AmiMAIL_DE.guide", "Internet/AmiMAIL/Guides"),
+             ("AmiMAIL Free/AmiMAIL_DE.guide.info",
+              "Internet/AmiMAIL/Guides"),
+             ("AmiMAIL Free/Setup/Locale/Catalogs/deutsch/AmiMAIL.catalog",
+              "Internet/AmiMAIL/Catalogs/deutsch"),
+             ("AmiMAIL Free/Setup/Notifications",
+              "Prefs/Presets/Notifications")),
+            #  The archive offers two icons and its installer asks which; the
+            #  program is run by the name its icon has.
+            rename=(("AmiMAIL Free/Setup/AmiMAIL_Mason.info",
+                     "Internet/AmiMAIL", "AmiMAIL-Free.info"),),
+            source="https://aminet.net/comm/mail/AmiMAIL.readme"),
+        #  TLS goes through AmiSSL, which has to be 5.27 or newer: the
+        #  AmiSSL 5 package is that release. The program asks for a 68020,
+        #  the ReAction classes of version 44 and texteditor.gadget 15, which
+        #  AmigaOS 3.2 and 3.9 carry and 3.1 and 3.5 do not.
+        requires=("amissl",),
+        needs_cpu=Cpu.M68020,
+        note="Installed into Internet/AmiMAIL, ready to run as AmiMAIL-Free; "
+             "accounts are set up in its own Account Settings. The licence "
+             "allows use but not redistribution, so it is fetched from "
+             "Aminet when the card is built and never bundled. The system "
+             "date has to be right for the mail server's certificate to be "
+             "accepted.",
+        evidence=("Internet/AmiMAIL/AmiMAIL-Free",),
+        os_advice=(
+            OsAdvice(below='3.2', on=('3.5',),
+                     why='It needs the ReAction classes of AmigaOS 3.2 or '
+                         '3.9 and newer; 3.1 and 3.5 do not have them.',
+                     source='https://aminet.net/comm/mail/AmiMAIL.readme'),
+        ),
+    ),
 
     Package(
         "asyncio", "asyncio.library",
