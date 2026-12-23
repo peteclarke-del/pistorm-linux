@@ -2753,6 +2753,43 @@ CATALOGUE: list[Package] = [
         ),
     ),
     Package(
+        "lumiamp", "LumiAMP",
+        "A music player with internet radio and a station search: MP3 "
+        "through mpega.library, and AAC, FLAC, Ogg and tracker modules when "
+        "their optional libraries are installed. Output goes through AHI or "
+        "straight to Paula.",
+        category=Category.MEDIA,
+        #  It runs from the drawer it sits in and finds its catalogs, guides
+        #  and visualisation plugins there, so the drawer is placed as it
+        #  ships.  The Installer script and its icon only copy the same files
+        #  somewhere else and check for the libraries, which are packages
+        #  here.
+        download=Download(
+            "mus/play/LumiAMP.lha",
+            (("LumiAMP/LumiAMP", "Audio/LumiAMP"),
+             ("LumiAMP/LumiAMP.info", "Audio/LumiAMP"),
+             ("LumiAMP/Catalogs", "Audio/LumiAMP/Catalogs"),
+             ("LumiAMP/Help", "Audio/LumiAMP/Help"),
+             ("LumiAMP/Plugins", "Audio/LumiAMP/Plugins"),
+             ("LumiAMP/Readme", "Audio/LumiAMP"),
+             ("LumiAMP/Readme.info", "Audio/LumiAMP"),
+             ("LumiAMP.info", "Audio"))),
+        #  Its readme: MUI 3.8, NList.mcc ("without it LumiAMP will not start"),
+        #  mpega.library for MP3 and codesets.library for tag text.
+        requires=("mui", "mcc_nlist", "mpegalib", "codesets"),
+        needs_cpu=Cpu.M68020,
+        note="Installed into Audio/LumiAMP. Internet radio, the station "
+             "search and the update check need a TCP/IP stack, and https "
+             "streams need AmiSSL as well; playing files needs neither. "
+             "The AAC, FLAC, Ogg Vorbis and Opus decoders are separate "
+             "libraries and are not installed.",
+        os_advice=(
+            OsAdvice(below='3.1',
+                     why='It needs AmigaOS 3.1 or newer.',
+                     source='https://aminet.net/mus/play/LumiAMP.readme'),
+        ),
+    ),
+    Package(
         "riva", "RiVA",
         "The fastest MPEG-1 video player for a 68k Amiga, on an AGA screen "
         "with its own HAM8 dithering or on the Pi's HDMI through Picasso96.",
