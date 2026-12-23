@@ -262,6 +262,7 @@ KEPT_ACROSS_QUICK_SETUP = (
 #  from its chipset and its display; these are the ones only a person can.
 KEPT_BOOT_OPTIONS = (
     "overclock", "cm4_external_antenna", "swap_df0_with_df1", "sd_unit0_rw",
+    "debug", "async_log", "buptest", "bupiter",
     "swap_df0_with_df2", "swap_df0_with_df3", "cs_dist", "checksum_rom",
     "copy_rom", "one_slot",
     "sd_clock", "sd_low_speed", "sd_verbose",
@@ -3226,6 +3227,33 @@ class ImagerWindow(Adw.ApplicationWindow):
         group.add(self.extra_row)
         page.add(group)
 
+        group = Adw.PreferencesGroup(
+            title="Diagnostics",
+            description="For tracking down a fault. None of these belongs on "
+                        "a card that is just to be used.")
+        self.debug_row = Adw.SwitchRow(
+            title="Log every translated block",
+            subtitle="Writes a great deal to the serial port and slows the "
+                     "68k down")
+        group.add(self.debug_row)
+        self.async_log_row = Adw.SwitchRow(
+            title="Log from another core",
+            subtitle="Keeps the logging from slowing the 68k as much")
+        group.add(self.async_log_row)
+        self.buptest_row = Adw.SpinRow.new_with_range(
+            0, bootcfg.BUPTEST_RANGE[1], 64)
+        self.buptest_row.set_title("Bus test size (KB of chip RAM)")
+        self.buptest_row.set_subtitle(
+            "Tests the PiStorm connection at every start. 0 skips it. "
+            "Emu68 does not start if the test fails")
+        group.add(self.buptest_row)
+        self.bupiter_row = Adw.SpinRow.new_with_range(0, 1000, 1)
+        self.bupiter_row.set_title("Bus test passes")
+        self.bupiter_row.set_subtitle("0 leaves the Emu68 default. Needs a "
+                                      "bus test size")
+        group.add(self.bupiter_row)
+        page.add(group)
+
         #  Settings Emu68 only gained in 1.1, and only as device tree
         #  overlays: there is no older spelling for them, so on an older
         #  release they cannot be written at all. The rows say so and are held
@@ -5804,6 +5832,10 @@ class ImagerWindow(Adw.ApplicationWindow):
             swap_df0_with_df3=self.swapdf3_row.get_active(),
             cs_dist=int(self.cs_dist_row.get_value()) or None,
             checksum_rom=self.checksum_row.get_active(),
+            debug=self.debug_row.get_active(),
+            async_log=self.async_log_row.get_active(),
+            buptest=int(self.buptest_row.get_value()) or None,
+            bupiter=int(self.bupiter_row.get_value()) or None,
             copy_rom=([None] + list(bootcfg.COPY_ROM_SIZES))[
                 self.copy_rom_row.get_selected()],
             one_slot=(self.one_slot_row.get_active()
@@ -6781,6 +6813,10 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.swapdf3_row.set_active(options.swap_df0_with_df3)
         self.cs_dist_row.set_value(options.cs_dist or 0)
         self.checksum_row.set_active(options.checksum_rom)
+        self.debug_row.set_active(options.debug)
+        self.async_log_row.set_active(options.async_log)
+        self.buptest_row.set_value(options.buptest or 0)
+        self.bupiter_row.set_value(options.bupiter or 0)
         self.copy_rom_row.set_selected(
             ([None] + list(bootcfg.COPY_ROM_SIZES)).index(options.copy_rom)
             if options.copy_rom in bootcfg.COPY_ROM_SIZES else 0)

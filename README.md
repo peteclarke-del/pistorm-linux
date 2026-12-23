@@ -1185,6 +1185,25 @@ release.
 disabled while another build is chosen on the Source page, and a job or command
 line that sets it for the classic PiStorm is refused.
 
+### Diagnostics
+
+A Diagnostics group on the Options page carries the settings for tracking down
+a fault. They are off by default and a card that is only to be used wants none
+of them.
+
+| Setting | cmdline.txt, up to 1.0.7 | `diagnostic` overlay, from 1.1 |
+| --- | --- | --- |
+| Log every translated block | `debug` | `debug` |
+| Bus test over n KB of chip RAM | `buptest=512` | `buptest,bupsize=512` |
+| Bus test passes | `bupiter=3` | `bupiter=3` |
+| Log from another core | `async_log` | has no overlay parameter, so it stays in `cmdline.txt` |
+
+The bus test checks the PiStorm connection at every start, and Emu68 does not
+start when it fails. The size is 1 to 2048 KB, and the number of passes needs a
+size and has to be at least 1. A release that ships overlays but no
+`diagnostic` overlay gets the cmdline words instead, so the settings are never
+dropped.
+
 ### The RTG driver comes from the release the card boots
 
 `VideoCore.card` is published twice. Emu68-tools v1.1 carries VideoCore 1.3

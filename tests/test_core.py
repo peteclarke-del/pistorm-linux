@@ -2082,3 +2082,48 @@ class CompatibilityOptions(unittest.TestCase):
         config.boot_options.chip_slowdown = True
         self.assertFalse(any("distance" in c
                              for c in config.boot_option_concerns()))
+
+
+class DiagnosticOptions(unittest.TestCase):
+    """debug, async_log, buptest and bupiter."""
+
+    MODERN = SettingsEmu68MovedIntoOverlays.MODERN
+
+    def test_a_release_with_overlays_gets_the_diagnostic_overlay(self):
+        options = bootcfg.BootOptions(debug=True, buptest=512, bupiter=3)
+        config = bootcfg.ConfigTxt("")
+        options.apply_config(config, overlays=self.MODERN)
+        self.assertIn("dtoverlay=diagnostic,debug,buptest,bupsize=512,"
+                      "bupiter=3", config.text())
+        self.assertEqual(options.cmdline(overlays=self.MODERN), "")
+
+    def test_an_older_release_reads_them_from_the_cmdline(self):
+        options = bootcfg.BootOptions(debug=True, buptest=512, bupiter=3)
+        self.assertEqual(options.cmdline(), "debug buptest=512 bupiter=3")
+
+    def test_the_async_log_has_no_overlay_and_stays_on_the_cmdline(self):
+        options = bootcfg.BootOptions(async_log=True)
+        self.assertEqual(options.overlay_lines(self.MODERN, "emmc"), [])
+        self.assertEqual(options.cmdline(overlays=self.MODERN), "async_log")
+
+    def test_a_release_with_overlays_but_no_diagnostic_one_falls_back(self):
+        without = self.MODERN - {"diagnostic"}
+        options = bootcfg.BootOptions(debug=True, buptest=64)
+        self.assertEqual(options.overlay_lines(without), [])
+        self.assertEqual(options.cmdline(overlays=without),
+                         "debug buptest=64")
+
+    def test_nothing_is_written_by_default(self):
+        options = bootcfg.BootOptions()
+        self.assertEqual(options.cmdline(), "")
+        self.assertEqual(options.overlay_lines(self.MODERN), [])
+
+    def test_ranges_and_a_pass_count_with_no_test_are_refused(self):
+        self.assertEqual(
+            bootcfg.BootOptions(buptest=2048, bupiter=1).problems(), [])
+        for options in (bootcfg.BootOptions(buptest=0),
+                        bootcfg.BootOptions(buptest=4096),
+                        bootcfg.BootOptions(buptest=64, bupiter=0),
+                        bootcfg.BootOptions(bupiter=5)):
+            with self.subTest(options):
+                self.assertTrue(options.problems())

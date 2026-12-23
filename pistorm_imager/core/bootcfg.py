@@ -198,6 +198,10 @@ COPY_ROM_SIZES = (256, 512, 1024, 2048)
 #  one other drive.
 FLOPPY_SWAPS = ("swap_df0_with_df1", "swap_df0_with_df2", "swap_df0_with_df3")
 
+#  ``buptest`` is the amount of chip RAM, in KB, the start-up bus test writes
+#  and reads back.  A PiStorm sees at most 2 MB of it.
+BUPTEST_RANGE = (1, 2048)
+
 #  The Emu68 build that takes ``one_slot``: the FPGA PiStorm boards.
 ONE_SLOT_VARIANT = "pistorm32lite"
 
@@ -217,6 +221,10 @@ MOVED_TO_OVERLAYS = {
     "unicam": ("unicam", ("unicam.boot", "unicam.smooth")),
     "z2_ram_size": ("z2ram", ("z2_ram_size",)),
     "sd_unit0_rw": ("", ("sd.unit0",)),          # the Pi decides which overlay
+    #  The diagnostic overlay takes the bus test size as ``bupsize``.
+    "debug": ("diagnostic", ("debug",)),
+    "buptest": ("diagnostic", ("buptest",)),
+    "bupiter": ("diagnostic", ("bupiter",)),
     "sd_clock": ("", ("sd.clock", "emmc.clock")),
     "sd_low_speed": ("", ("sd.low_speed", "emmc.low_speed")),
     "sd_verbose": ("", ("sd.verbose", "emmc.verbose")),
@@ -317,6 +325,14 @@ class BootOptions:
     sd_clock: int | None = None
     sd_low_speed: bool = False
     sd_verbose: int | None = None
+    #  Diagnostics.  ``debug`` prints every block the JIT translates, and
+    #  ``async_log`` moves that logging to another core.  ``buptest`` runs the
+    #  PiStorm bus test at start-up over that many KB of chip RAM, ``bupiter``
+    #  times, and Emu68 does not start if the test fails.
+    debug: bool = False
+    async_log: bool = False
+    buptest: int | None = None
+    bupiter: int | None = None
     unicam: bool = False
     unicam_smooth: bool = False
     #  Emu68 1.1 settings, which have no cmdline spelling at all - see
@@ -406,6 +422,15 @@ class BootOptions:
             sizes = ", ".join(str(size) for size in COPY_ROM_SIZES)
             out.append(f"Copying the ROM takes a size of {sizes} KB, not "
                        f"{self.copy_rom}.")
+        low, high = BUPTEST_RANGE
+        if self.buptest is not None and not low <= self.buptest <= high:
+            out.append(f"The bus test covers {self.buptest} KB; it has to "
+                       f"be between {low} and {high}.")
+        if self.bupiter is not None and self.bupiter < 1:
+            out.append("The bus test has to run at least once.")
+        if self.bupiter is not None and self.buptest is None:
+            out.append("The number of bus test passes does nothing without "
+                       "a bus test size.")
         swaps = [name for name in FLOPPY_SWAPS if getattr(self, name)]
         if len(swaps) > 1:
             out.append("DF0: can be swapped with one drive only, not with "
@@ -447,6 +472,17 @@ class BootOptions:
             for name in wanted:
                 if name in available:
                     lines.append((name, tuple(sd_params)))
+        diagnostic: list[str] = []
+        if self.debug and self.overlay_handles("debug", available, sd_overlay):
+            diagnostic.append("debug")
+        if self.buptest is not None \
+                and self.overlay_handles("buptest", available, sd_overlay):
+            diagnostic += ["buptest", f"bupsize={self.buptest}"]
+        if self.bupiter is not None \
+                and self.overlay_handles("bupiter", available, sd_overlay):
+            diagnostic.append(f"bupiter={self.bupiter}")
+        if diagnostic:
+            lines.append(("diagnostic", tuple(diagnostic)))
         #  Everything the main Emu68 overlay carries goes on one line: a
         #  second ``dtoverlay=emu68`` would replace the first rather than add
         #  to it, so a card asked for two of these settings would get one.
@@ -565,6 +601,14 @@ class BootOptions:
         if self.sd_unit0_rw and not moved("sd_unit0_rw"):
             parts.append("sd.unit0=rw")
         parts += self.sd_cmdline(moved, sd_overlay)
+        if self.debug and not moved("debug"):
+            parts.append("debug")
+        if self.async_log:
+            parts.append("async_log")
+        if self.buptest is not None and not moved("buptest"):
+            parts.append(f"buptest={self.buptest}")
+        if self.bupiter is not None and not moved("bupiter"):
+            parts.append(f"bupiter={self.bupiter}")
         if self.unicam and not moved("unicam"):
             parts.append("unicam.boot")
             if self.unicam_smooth:
