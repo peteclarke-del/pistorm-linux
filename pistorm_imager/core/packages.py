@@ -108,7 +108,8 @@ SYSTEM_DRAWERS = ("C", "L", "S", "Libs", "Devs", "Prefs", "Locale", "Rexxc",
 
 
 #  The job of a TCP/IP stack: the bsdsocket.library every network program
-#  opens.  Two packages do it, and a card wants one of them.
+#  opens.  Two packages do it and they cannot share a card: each installs its
+#  own bsdsocket.library and its own copies of the network commands in C:.
 ROLE_TCP_IP_STACK = "TCP/IP stack"
 #  The job of the USB stack: the library and class drivers every USB device
 #  goes through. Two of them cannot share one controller.
@@ -118,7 +119,7 @@ ROLE_USB_STACK = "USB stack"
 ROLE_PNG_DATATYPE = "PNG datatype"
 #  Roles where only one package may be chosen at a time, as opposed to the
 #  usual two that merely fight over the same part of the system.
-EXCLUSIVE_ROLES = (ROLE_USB_STACK, ROLE_PNG_DATATYPE)
+EXCLUSIVE_ROLES = (ROLE_USB_STACK, ROLE_PNG_DATATYPE, ROLE_TCP_IP_STACK)
 #  Neptune and Harald are published as one archive per processor. The same
 #  archives are placed file by file, or staged whole for their own installers.
 NEPTUNE_ARCHIVES = tuple(
@@ -558,6 +559,11 @@ class Package:
     #  because muimaster.library is not there.  A dependency is pulled in
     #  whether or not the user thought to tick it.
     requires: tuple[str, ...] = ()
+    #  Jobs this needs done by any package that does them, where it does not
+    #  matter which: a network client needs a TCP/IP stack, not one stack in
+    #  particular. Met by a chosen package of that ``role``; where there is
+    #  none, the role's recommended package is brought in.
+    requires_role: tuple[str, ...] = ()
     #  Packages that must come before this one when both are chosen: their
     #  startup lines are written first and their installers run first. Unlike
     #  ``requires`` it brings nothing in.
@@ -816,12 +822,20 @@ class Package:
                       machine: Machine | None = None,
                       emu68: bool | None = None) -> "Package | None":
         """The first package this one needs that does not suit, if any."""
+        def fits(other: "Package") -> bool:
+            return other.suits(chipset, display, pi=pi, cpu=cpu,
+                               emu68_tag=emu68_tag, machine=machine,
+                               emu68=emu68)
+
         for key in self.requires:
             other = CATALOGUE_BY_KEY.get(key)
-            if other is not None and not other.suits(
-                    chipset, display, pi=pi, cpu=cpu, emu68_tag=emu68_tag,
-                    machine=machine, emu68=emu68):
+            if other is not None and not fits(other):
                 return other
+        #  A job anything may do is available while one of them suits.
+        for role in self.requires_role:
+            members = [p for p in CATALOGUE if p.role == role]
+            if members and not any(fits(p) for p in members):
+                return members[0]
         return None
 
     def archive(self, cpu: Cpu | None = None,
@@ -1080,6 +1094,14 @@ CATALOGUE: list[Package] = [
         content_words=("game", "demo", "whdload"),
         needed_for_content=True,
         evidence=("C/WHDLoad",),
+        clashes=(
+            Clash('mcp',
+                  why="WHDLoad's FAQ says MCP 1.30's ScreenManager makes WHDLoad's OpenScreenTags call crash, and to disable the ScreenManager in MCP.",
+                  source='https://whdload.de/whdload/WHDLoad_usr.lha'),
+            Clash('picasso96',
+                  why="WHDLoad's bug list says that with Picasso96 the monitor driver's FakeNativeModes must be NO, or there are graphics errors and maybe crashes.",
+                  source='https://whdload.de/whdload/WHDLoad_usr.lha'),
+        ),
         os_advice=(
             OsAdvice(below='2.0',
                      why='It needs AmigaOS 2.0 or newer.',
@@ -1214,6 +1236,13 @@ CATALOGUE: list[Package] = [
             OsAdvice(below='2.0',
                      why='It needs AmigaOS 2.0 or newer.',
                      source='https://aminet.net/util/libs/MMULib.readme'),
+        ),
+        clashes=(
+            Clash('whdload',
+                  why='With MMULib installed every WHDLoad game stops at a '
+                      'yellow screen, a CPU exception, the moment it is '
+                      'launched on a PiStorm.',
+                  refused=True),
         ),
     ),
     Package(
@@ -1510,9 +1539,6 @@ CATALOGUE: list[Package] = [
                      source='https://discmaster.textfiles.com/file/2003/AACD%2021.iso/AACD/Magazine/OS3.9/FAQ/compatibility.html'),
         ),
         clashes=(
-            Clash('newicons',
-                  why="MCP's own notes say its QuickDraw must be off when NewIcons' NoIconBorder is on.",
-                  source='https://aminet.net/util/cdity/MCP130.lha'),
             Clash('magicmenu',
                   why='MCP\'s guide says its "Force NewLook-Menus" cannot be used with MagicMenu.',
                   source='https://aminet.net/util/cdity/MCP130.lha'),
@@ -1619,6 +1645,9 @@ CATALOGUE: list[Package] = [
                   source='https://aminet.net/util/wb/VisualPrefs.readme'),
             Clash('birdie',
                   why='They work together only with VisualPrefs\' "Don\'t optimize border rendering" on and the background pen set to 0, and VisualPrefs must start before IPrefs, Birdie after.',
+                  source='https://aminet.net/util/wb/VisualPrefs.readme'),
+            Clash('dopus5',
+                  why='Its guide says Directory Opus can lock up at boot or when Workbench reopens, and to revert to the old semaphore system with the Special environment variable.',
                   source='https://aminet.net/util/wb/VisualPrefs.readme'),
         ),
     ),
@@ -1744,6 +1773,11 @@ CATALOGUE: list[Package] = [
                      why='It needs AmigaOS 2.0 or newer.',
                      source='https://aminet.net/util/misc/PowerWindows.readme'),
         ),
+        clashes=(
+            Clash('magicmenu',
+                  why='Its guide says shadows are sometimes not transparent with MagicMenu unless the MagicMenu_SH option is set, and that the program must be named MagicMenu.',
+                  source='https://aminet.net/util/misc/PowerWindows.lha'),
+        ),
     ),
     Package(
         "deficons", "DefIcons",
@@ -1767,6 +1801,11 @@ CATALOGUE: list[Package] = [
             OsAdvice(below='3.2',
                      why='It needs AmigaOS 3.5 or newer.',
                      source='https://aminet.net/util/wb/DefIcons44.readme'),
+        ),
+        clashes=(
+            Clash('scalos',
+                  why='NewIcons\' guide says DefIcons will probably not work under a Workbench replacement such as Scalos.',
+                  source='https://aminet.net/util/wb/NewIcons46.lha'),
         ),
     ),
     Package(
@@ -2083,6 +2122,9 @@ CATALOGUE: list[Package] = [
             Clash('picasso96',
                   why="PeterK's icon.library manual says never to install FBlit with a Picasso96 driver: Picasso96 already does FBlit's job, and FBlit does nothing for an RTG screen.",
                   source='https://aminet.net/util/libs/IconLib_46.4.lha'),
+            Clash('birdie',
+                  why="Its guide says FBlit with Birdie raises stack use enough to crash some software, which a stack-raising tool such as StackAttack deals with.",
+                  source='https://aminet.net/util/boot/fblit.lha'),
         ),
     ),
     Package(
@@ -2091,6 +2133,9 @@ CATALOGUE: list[Package] = [
         category=Category.SPEED,
         native_only=True,
         download=Download("util/boot/FText.lha", (("FText", "C"),)),
+        #  Its readme says it works only with FBlit v3 or newer running, and
+        #  to start it after FBlit.
+        requires=("fblit",),
         startup=("C:FText >NIL:",),
         default=True,
         chipsets=(Chipset.OCS, Chipset.ECS, Chipset.AGA),
@@ -2179,6 +2224,7 @@ CATALOGUE: list[Package] = [
         "is the one set on the Emu68 step; the firmware for every Pi model "
         "is installed with it.",
         category=Category.NETWORK,
+        requires_role=(ROLE_TCP_IP_STACK,),
         #  Where the network device used to come from was a donor's
         #  vlink.device, which is the PiStorm firmware's emulated Ethernet
         #  and is not published anywhere this can fetch. Emu68's own release
@@ -2352,6 +2398,7 @@ CATALOGUE: list[Package] = [
         "an OCS or ECS machine watching its own video, AWeb is the lighter "
         "choice.",
         category=Category.NETWORK,
+        requires_role=(ROLE_TCP_IP_STACK,),
         #  Its drawer whole, as the archive has it - and the usergroup.library
         #  it opens at start-up into LIBS: as well. The archive keeps it in
         #  its own Libs drawer, where AmigaOS never looks, and a TCP/IP stack
@@ -2375,6 +2422,7 @@ CATALOGUE: list[Package] = [
         "plain Workbench screen in as little as 2 MB, where a modern renderer "
         "needs an RTG screen and much more of both.",
         category=Category.NETWORK,
+        requires_role=(ROLE_TCP_IP_STACK,),
         #  Installed, not staged. Its own Installer script does two things -
         #  copy this drawer, and add an "Assign AWEB_APL:" line to
         #  S:User-Startup - and both are done here, so the browser is ready to
@@ -2408,6 +2456,7 @@ CATALOGUE: list[Package] = [
         "amftp", "AmFTP",
         "An FTP client, which is still how most Amiga file transfer is done.",
         category=Category.NETWORK,
+        requires_role=(ROLE_TCP_IP_STACK,),
         download=Download("comm/tcp/AmFTP191.lha", stage="Internet/AmFTP"),
         requires=("mui",),
         note="Unpacked into Internet/AmFTP, ready to run.",
@@ -2416,6 +2465,7 @@ CATALOGUE: list[Package] = [
         "wookiechat", "WookieChat",
         "An IRC client.",
         category=Category.NETWORK,
+        requires_role=(ROLE_TCP_IP_STACK,),
         download=Download(
             "comm/irc/WookieChat2.11_OS3.lha",
             #  Its installer copies these into the system drawers; the
@@ -2442,6 +2492,7 @@ CATALOGUE: list[Package] = [
         "quietly, as a commodity. It starts before the network is up and "
         "sets the clock as soon as there is one.",
         category=Category.NETWORK,
+        requires_role=(ROLE_TCP_IP_STACK,),
         download=Download(
             "util/cdity/AmiTimeKeeper.lha",
             (("TimeKeeper.guide", "Utilities/AmiTimeKeeper"),
@@ -2488,6 +2539,7 @@ CATALOGUE: list[Package] = [
         "drive, over the SMB2 and SMB3 those machines still speak. Workbench, "
         "the Shell and every program then use it like a local disk.",
         category=Category.NETWORK,
+        requires_role=(ROLE_TCP_IP_STACK,),
         #  Not smbfs: even its 2024 release speaks only SMB1, which Windows
         #  and current Samba switch off.
         download=Download(
@@ -2521,6 +2573,7 @@ CATALOGUE: list[Package] = [
         "mail program that still speaks the TLS today's mail servers insist "
         "on.",
         category=Category.NETWORK,
+        requires_role=(ROLE_TCP_IP_STACK,),
         #  The 2.9 release of 2014 opens AmiSSL through the v4-and-older
         #  interface, which AmiSSL v5 does not carry, so it reaches no mail
         #  server that requires TLS 1.2 - which is all of them. The
@@ -2625,7 +2678,8 @@ CATALOGUE: list[Package] = [
         #  plays nothing in MP3 without mpega and nothing in WAV without
         #  sndfile, and it talks to the sound hardware only through AHI.
         requires=("ahi", "asyncio", "mpegalib", "sndfile", "classact"),
-        needs_cpu=Cpu.M68020,
+        #  The mpega.library put on the card is the 68040 build.
+        needs_cpu=Cpu.M68040,
         note="Installed into Audio/AmigaAMP3. Its plain window and its "
              "preferences are drawn with ReAction, which ClassAct supplies on "
              "Workbench 3.1. AHI comes already set to the stereo++ mode it "
@@ -2792,7 +2846,7 @@ CATALOGUE: list[Package] = [
             made=(Made("ScummVM/scummvm.ini", "scummvm.ini", "Games/ScummVM",
                        lambda source, chosen: scummvm_ini(
                            source, chosen, "Games/ScummVM")),)),
-        requires=("ahi",),
+        requires=("ahi", "picasso96"),
         rtg_only=True,
         #  Built for the 68060 and its readme names the PiStorm as the machine
         #  it is for.  Emu68 presents itself as a 68040 but executes the whole
@@ -2821,6 +2875,8 @@ CATALOGUE: list[Package] = [
             (("lure", "Games/ScummVM/games/Lure"),),
             source="scummvm.org"),
         requires=("scummvm",),
+        rtg_only=True,
+        needs_cpu=Cpu.M68040,
         scummvm=ScummGame("lure", "lure",
                           "Lure of the Temptress (DOS/English)"),
     ),
@@ -2838,6 +2894,8 @@ CATALOGUE: list[Package] = [
              ("readme.txt", "Games/ScummVM/games/BASS")),
             source="scummvm.org"),
         requires=("scummvm",),
+        rtg_only=True,
+        needs_cpu=Cpu.M68040,
         scummvm=ScummGame("sky", "sky",
                           "Beneath a Steel Sky (Floppy/DOS/English)"),
     ),
@@ -2852,6 +2910,8 @@ CATALOGUE: list[Package] = [
             (("FOTAQ_Floppy", "Games/ScummVM/games/FOTAQ"),),
             source="scummvm.org"),
         requires=("scummvm",),
+        rtg_only=True,
+        needs_cpu=Cpu.M68040,
         scummvm=ScummGame("queen", "queen",
                           "Flight of the Amazon Queen (Floppy/DOS/English)"),
     ),
@@ -2868,6 +2928,8 @@ CATALOGUE: list[Package] = [
              ("drascula.doc", "Games/ScummVM/games/Drascula")),
             source="scummvm.org"),
         requires=("scummvm",),
+        rtg_only=True,
+        needs_cpu=Cpu.M68040,
         scummvm=ScummGame("drascula", "drascula",
                           "Drascula: The Vampire Strikes Back (DOS/English)"),
     ),
@@ -2919,6 +2981,9 @@ CATALOGUE: list[Package] = [
             inner=("DOOMS_19.1", "DOOMS_19.2"),
             source="the idgames archive (id Software's idstuff)"),
         requires=("adoom",),
+        chipsets=(Chipset.AGA,),
+        or_rtg=True,
+        needs_cpu=Cpu.M68020,
     ),
     Package(
         "amiquake", "AmiQuake",
@@ -2940,7 +3005,7 @@ CATALOGUE: list[Package] = [
              ("AmiQuake/WQREADME.TXT", "Games/AmiQuake"),
              ("AmiQuake/GNU.TXT", "Games/AmiQuake"),
              ("AmiQuake.info", "Games"))),
-        requires=("ahi",),
+        requires=("ahi", "picasso96"),
         rtg_only=True,
         needs_cpu=Cpu.M68040,
         note="Installed into Games/AmiQuake, about 22 MB. Its author asks for "
@@ -2969,6 +3034,8 @@ CATALOGUE: list[Package] = [
             inner=("resource.1",),
             source="the idgames archive (id Software's idstuff)"),
         requires=("amiquake",),
+        rtg_only=True,
+        needs_cpu=Cpu.M68040,
         note="id's shareware licence allows it to be installed and played for "
              "free; it does not allow a card carrying it to be sold.",
     ),
@@ -3783,6 +3850,7 @@ CATALOGUE: list[Package] = [
         "WiFi, and whichever TCP/IP stack is on the card talks to it the same "
         "way.",
         category=Category.NETWORK,
+        requires_role=(ROLE_TCP_IP_STACK,),
         download=Download(
             DRIVER_STACK,
             #  One driver serves every stack: lwip-amiga through its netdev
@@ -3952,12 +4020,63 @@ def held_first(keys: Iterable[str], chipset: Chipset,
     return [k for k in keys if held(k)] + [k for k in keys if not held(k)]
 
 
+def recommended_for(role: str) -> str | None:
+    """The package brought in where something needs ``role`` done and
+    nothing chosen does it: the one marked recommended, else the first."""
+    members = [p for p in CATALOGUE if p.role == role]
+    pick = next((p for p in members if p.default), None) \
+        or (members[0] if members else None)
+    return pick.key if pick else None
+
+
+def roles_needed(keys: Iterable[str]) -> set[str]:
+    """The jobs ``keys`` and what they require need some package to do."""
+    seen: set[str] = set()
+    roles: set[str] = set()
+
+    def walk(key: str) -> None:
+        package = CATALOGUE_BY_KEY.get(key)
+        if package is None or key in seen:
+            return
+        seen.add(key)
+        roles.update(package.requires_role)
+        for need in package.requires:
+            walk(need)
+
+    for key in keys:
+        walk(key)
+    return roles
+
+
+def depends_on(other: str, key: str, chosen: Iterable[str],
+               release: tuple[int, ...] | None = None) -> bool:
+    """Whether ``other`` cannot work once ``key`` is taken off the card.
+
+    True where ``other`` requires ``key`` outright, and where it requires a
+    job ``key`` does and no other chosen package does it.
+    """
+    package = CATALOGUE_BY_KEY.get(key)
+    if package is None or other == key:
+        return False
+    rest = [c for c in chosen if c != key]
+    if key in expand([other], release, have=rest):
+        return True
+    return bool(package.role) and package.role in roles_needed([other]) \
+        and not any(getattr(CATALOGUE_BY_KEY.get(c), "role", "")
+                    == package.role for c in rest if c != other)
+
+
 def expand(keys: Iterable[str],
-           release: tuple[int, ...] | None = None) -> list[str]:
+           release: tuple[int, ...] | None = None,
+           have: Iterable[str] = ()) -> list[str]:
     """``keys`` plus everything they require, dependencies first.
 
     Order matters: a dependency's files should be on the card, and its lines
     in ``S:User-Startup``, before whatever needs it.
+
+    ``have`` is what is on the card already and is not added again: a job
+    it does satisfies a ``requires_role``, so a network client ticked beside
+    a stack that is already chosen does not bring the other one.
 
     A requirement ``release`` - the AmigaOS being installed - carries itself
     is met by it, and left out: putting the catalogue's older copy over the
@@ -3978,8 +4097,24 @@ def expand(keys: Iterable[str],
             return
         for need in package.requires:
             add(need, seen + (key,))
+        for role in package.requires_role:
+            provider = who_does(role)
+            if provider is not None:
+                add(provider, seen + (key,))
         if key not in out:
             out.append(key)
+
+    def who_does(role: str) -> str | None:
+        """The package to add so that ``role`` is done; None when something
+        chosen or already on the card does it."""
+        named_here = next((k for k in keys if k in CATALOGUE_BY_KEY
+                           and CATALOGUE_BY_KEY[k].role == role), None)
+        if named_here is not None:
+            return named_here
+        if any(getattr(CATALOGUE_BY_KEY.get(k), "role", "") == role
+               for k in list(have) + out):
+            return None
+        return recommended_for(role)
 
     for key in keys:
         add(key)
@@ -4065,6 +4200,15 @@ def refused_pairs(keys: Iterable[str]) -> list[str]:
     keys = list(keys)
     chosen = expand(keys)
     out: list[str] = required_rivals(keys)
+    taken: dict[str, Package] = {}
+    for key in keys:
+        named = CATALOGUE_BY_KEY.get(key)
+        if named is None or named.role not in EXCLUSIVE_ROLES:
+            continue
+        first = taken.setdefault(named.role, named)
+        if first.key != key:
+            out.append(f"{first.label} cannot be on a card with "
+                       f"{named.label}: only one {named.role} can be.")
     for key in chosen:
         package = CATALOGUE_BY_KEY[key]
         for clash in package.clashes:
@@ -5406,6 +5550,12 @@ def suggested(machine: Machine, display: Display, *,
     #  is left for the user to choose, and be told about.
     out: list[str] = []
     for key in held_first(picked, machine.chipset, display):
-        if not CATALOGUE_BY_KEY[key].clash_reasons(expand(out)):
+        #  What a package needs a job done for is met by the set's own
+        #  package for it, not by the recommended one.
+        #  Nor what it brings in with it: FText brings FBlit, which a
+        #  Picasso96 already in the set rules out.
+        held = expand(out, have=picked)
+        if not any(CATALOGUE_BY_KEY[k].clash_reasons(held)
+                   for k in expand([key], have=picked)):
             out.append(key)
     return out

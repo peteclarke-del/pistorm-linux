@@ -1127,7 +1127,10 @@ def on_activate(app: ImagerApplication) -> None:
                   .startswith("Not advised here."),
                   "and its row says why before it is ticked")
             dialog = window._advice_dialog
-            window._answer_advice(install=[unsuited])
+            #  What it brought along is asked about with it, and answered
+            #  with it: leaving that off would take the package off too.
+            window._answer_advice(
+                install=sorted(window._advice_pending | {unsuited}))
             close_dialogs(window)
             check(unsuited in window.gather().against_advice,
                   "installing anyway is kept, so the build installs it")
@@ -1228,6 +1231,79 @@ def on_activate(app: ImagerApplication) -> None:
               "but MUI stays: it is worth having on its own")
         for row in rows.values():
             row.set_active(False)
+
+        #  A job any package may do: a browser needs a TCP/IP stack, not one
+        #  stack, and the two stacks cannot share a card.
+        def off() -> None:
+            for row in rows.values():
+                row.set_active(False)
+            window._advice_pending.clear()
+            close_dialogs(window)
+
+        rows["netsurf"].set_active(True)
+        check(rows["roadshow"].get_active() and rows["mui"].get_active(),
+              "ticking a browser brings the recommended stack and MUI")
+        rows["roadshow"].set_active(False)
+        check(not rows["netsurf"].get_active(),
+              "turning the stack off turns off what needs a stack")
+        off()
+        rows["lwip"].set_active(True)
+        rows["netsurf"].set_active(True)
+        check(rows["lwip"].get_active() and not rows["roadshow"].get_active(),
+              "a stack already ticked does the job: no second one comes")
+        rows["lwip"].set_active(False)
+        check(not rows["netsurf"].get_active(),
+              "and taking that stack off takes the browser with it")
+        off()
+        rows["netsurf"].set_active(True)
+        rows["lwip"].set_active(True)
+        check(rows["lwip"].get_active() and not rows["roadshow"].get_active()
+              and rows["netsurf"].get_active(),
+              "ticking the other stack replaces the first and keeps the "
+              "browser, whose job is still done")
+        rows["mui"].set_active(False)
+        check(not rows["netsurf"].get_active(),
+              "unticking a requirement unticks what needs it")
+        off()
+        #  A pair that is refused is refused on the tick, and what was
+        #  switched on only for the refused package goes off again.
+        rows["whdload"].set_active(True)
+        rows["mmulib"].set_active(True)
+        check(rows["whdload"].get_active() and not rows["mmulib"].get_active(),
+              "MMULib is refused beside WHDLoad, which stays")
+        off()
+        rows["mmulib"].set_active(True)
+        rows["ags2"].set_active(True)
+        check(rows["mmulib"].get_active() and not rows["ags2"].get_active()
+              and not rows["whdload"].get_active()
+              and not rows["ags2_screens"].get_active(),
+              "a package that would bring in WHDLoad is refused beside "
+              "MMULib, and what it brought goes with it")
+        off()
+        rows["neptune"].set_active(True)
+        rows["poseidon"].set_active(True)
+        check(rows["poseidon"].get_active() and not rows["neptune"].get_active()
+              and rows["xhcidriver"].get_active(),
+              "the second of two exclusive stacks replaces the first")
+        off()
+        #  What needs something this card cannot have says so too, on its own
+        #  row: nothing is hidden, and nothing is offered without the reason.
+        hardware = dict(
+            pi=window._pi(),
+            cpu=window._machine().cpu_fitted(window._accelerator(),
+                                             window._accelerator_cpu()),
+            emu68_tag=window._release_tag(), machine=window._machine(),
+            emu68=window._runs_emu68())
+        gaps = []
+        for key in rows:
+            for need in packages_mod.expand([key]):
+                package = packages_mod.CATALOGUE_BY_KEY[need]
+                if need != key and not package.suits(
+                        window._machine().chipset, window._display(),
+                        **hardware) and not window._package_advice(key):
+                    gaps.append((key, need))
+        check(not gaps, f"every row that needs what does not suit says so "
+                        f"({gaps[:3]})")
 
         #  USB.  The socket a person picks decides two things written into two
         #  different files - the unit number on the AddUSBHardware line in

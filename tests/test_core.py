@@ -1822,13 +1822,13 @@ class TheTaskDecidesTheShape(unittest.TestCase):
                 self.assertEqual(config.install_emu68, emu68)
                 self.assertIs(config.task, task)
 
-    def test_software_that_cannot_go_on_is_said_before_the_build(self):
+    def test_software_that_cannot_go_on_is_refused_before_the_build(self):
         config = builder.Task.NEW_CARD.shape(builder.BuildConfig(
             target="/tmp/x.img", package_keys=["scummvm"],
             package_display="native"))
-        said = " ".join(config.concerns())
+        said = " ".join(config.validate())
         self.assertIn("ScummVM", said)
-        self.assertIn("left out", said)
+        self.assertIn("cannot go on this card", said)
 
 
 class APiStormWithItsDrivesElsewhere(_Scratch):

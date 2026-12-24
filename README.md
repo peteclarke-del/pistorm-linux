@@ -768,7 +768,7 @@ tests/           unit tests plus a real end-to-end image build;
 ## Tests
 
 ```
-python3 -m unittest discover -s tests -p 'test_*.py' -v   # 1108 tests
+python3 -m unittest discover -s tests -p 'test_*.py' -v   # 1293 tests
 python3 tests/test_gui_smoke.py                           # needs a display
 python3 tests/shots.py                # redraws the screenshots in this README
 python3 tests/os_suggestions.py       # redraws docs/os-suggestions.md
@@ -1656,9 +1656,10 @@ Three different things, and the tool now keeps them apart.
 **Refused** - it cannot work, so nothing is written. A card whose system drive
 brings no Workbench and no floppies to fill it in stops at a Shell saying
 `C:Version: Unknown command`; the drives adding up to more than the card holds;
-a bootable drive told to be filled two ways at once. A write with no Emu68
-release pinned is refused, before the card is touched, when the newest stable
-release is too old for the options chosen.
+a bootable drive told to be filled two ways at once; two packages that cannot
+share a card; software that does not suit the machine, screen or Pi. A write
+with no Emu68 release pinned is refused, before the card is touched, when the
+newest stable release is too old for the options chosen.
 
 **Warned about** - it will build, and probably is not what was meant. These are
 said in the summary where the setup is accepted, and again in the log before
@@ -2232,6 +2233,37 @@ already there, are unpacked into `Storage/Install`, and by default are run for
 you on the first boot ([see below](#when-installers-run)). Where a package needs
 a line to take effect - PeterK's `icon.library` has to be soft-kicked over the
 one in ROM, FBlit has to be started - the build writes `S:User-Startup` to do it.
+
+### What a package needs, and what it cannot share a card with
+
+Each package in `pistorm_imager/core/packages.py` says what it needs and what
+it cannot be beside, and everything that chooses software reads those fields:
+the Software page, a saved job, the command line and the build. Naming a
+package in the logic is not allowed, so a package added later is covered by
+the same rules.
+
+`requires` names the packages one cannot run without, and ticking it ticks
+them. `requires_role` names a job instead, for a program that needs a TCP/IP
+stack and does not mind which: any chosen package doing that job meets it, and
+where none is chosen the recommended one is brought. Unticking a requirement
+unticks what depends on it, and anything that was only there to support them.
+
+A `role` names a job a package does. For the USB stack, the PNG datatype and
+the TCP/IP stack only one can be on a card, because each installs its own copy
+of the same library or commands: choosing a second replaces the first on the
+Software page, and a job or command line that names two is refused by the
+check before a build. A `Clash` marked `refused` is a pair that cannot be installed
+together, such as MMULib and WHDLoad, and the pair is refused on the page and
+by the check before a build, whether it was ticked or arrived from a job.
+Any other clash, and two packages that share a job without being exclusive, is
+advice: the build goes ahead and says why it is a poor choice.
+
+A package is offered only where what it needs is offered, so one that needs an
+RTG screen, a Pi 4 or a 68040 passes that on to everything that requires it.
+A package that does not suit the machine, the screen, the Raspberry Pi or the
+Emu68 build is refused by the check before a build unless it was kept after
+the question about it. `tests/test_dependencies.py` runs these rules over the
+whole catalogue and every combination of machine, display, Pi and processor.
 
 ### When installers run
 

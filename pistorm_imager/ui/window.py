@@ -4622,7 +4622,9 @@ class ImagerWindow(Adw.ApplicationWindow):
         for other, row in self.package_rows.items():
             if other in (key, ignoring) or not row.get_active():
                 continue
-            if key in self._expand([other]):
+            if packages.depends_on(other, key,
+                                   self._chosen_packages() + [key],
+                                   self._os_release()):
                 return True
         return False
 
@@ -4672,11 +4674,19 @@ class ImagerWindow(Adw.ApplicationWindow):
                     row.set_active(False)
                     self._toast(clash[0])
                     return
+                brought = []
                 for needed in self._expand([key]):
                     other = self.package_rows.get(needed)
                     if other is not None and needed != key:
+                        if not other.get_active():
+                            brought.append(other)
                         other.set_active(True)
                 self._settle_exclusive(key, row)
+                if not row.get_active():
+                    #  Refused: what was switched on only for it goes off
+                    #  again, rather than staying on beside what refused it.
+                    for other in brought:
+                        other.set_active(False)
             elif row is not None:
                 #  Whatever required it cannot work without it - unless the
                 #  AmigaOS being installed carries it (self._expand leaves
@@ -4686,7 +4696,9 @@ class ImagerWindow(Adw.ApplicationWindow):
                     if other_key == key or not other_row.get_active() \
                             or not other_row.get_sensitive():
                         continue
-                    if key in self._expand([other_key]):
+                    if packages.depends_on(other_key, key,
+                                           self._chosen_packages(),
+                                           self._os_release()):
                         other_row.set_active(False)
                 #  Then let go of anything that was only propping this up.
                 for gone in self._expand([key]):
@@ -4761,8 +4773,10 @@ class ImagerWindow(Adw.ApplicationWindow):
 
     def _expand(self, keys: Iterable[str]) -> list[str]:
         """``packages.expand`` for the AmigaOS being installed: what it
-        carries itself is not a requirement to tick."""
-        return packages.expand(keys, self._os_release())
+        carries itself is not a requirement to tick, and neither is a job
+        that something already ticked does."""
+        return packages.expand(keys, self._os_release(),
+                               have=self._chosen_packages())
 
     def _os_release(self) -> tuple[int, ...] | None:
         """The AmigaOS release this card installs, as the build reads it."""

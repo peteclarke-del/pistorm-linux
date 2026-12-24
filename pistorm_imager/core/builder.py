@@ -409,10 +409,6 @@ class BuildConfig:
         said: list[str] = []
         keys = set(self.package_keys or ())
         left_out = self.unsuited_packages()
-        if left_out:
-            said.append(f"{', '.join(left_out)} cannot go on this card - not "
-                        f"for this machine, screen, Raspberry Pi or Emu68 - "
-                        f"and will be left out.")
         #  Everything else advised against goes on - an AmigaOS concern is
         #  advice, and a hardware one was overruled - but is always said.
         for label, reasons in self.advised_against().items():
@@ -1288,6 +1284,13 @@ class BuildConfig:
                     f"written to an FFS or PFS3 partition.")
         problems += self._software_problems()
         problems += packages.refused_pairs(self.package_keys or [])
+        left_out = self.unsuited_packages()
+        if left_out:
+            problems.append(
+                f"{', '.join(left_out)} cannot go on this card - not for "
+                f"this machine, screen, Raspberry Pi or Emu68. Leave "
+                f"{'it' if len(left_out) == 1 else 'them'} out, or choose a "
+                f"setup it suits.")
         installs = (self.os_cd or self.install_amigaos) \
             and self.mode in FILLS_DRIVES
         if (self.os_cd or self.install_amigaos) and not installs:
