@@ -16,6 +16,7 @@ import os
 import shutil
 import struct
 import subprocess
+import threading
 import zipfile
 from pathlib import Path
 from typing import BinaryIO
@@ -162,7 +163,9 @@ def open_stream(source: ImageSource) -> tuple[BinaryIO, subprocess.Popen | None]
         return bz2.open(path, "rb"), None
     if source.compression == "zip":
         archive = zipfile.ZipFile(path)
-        return archive.open(source.member), None
+        member = archive.open(source.member)
+        archive.close()  # the file stays open until the member is closed
+        return member, None
     if source.compression == "zst":
         zstd = shutil.which("zstd")
         if zstd is None:
@@ -181,9 +184,15 @@ def open_stream(source: ImageSource) -> tuple[BinaryIO, subprocess.Popen | None]
 
 #  Room kept free beyond the unpacked file.
 UNPACK_MARGIN = 256 * 1024 ** 2
+_unpack_lock = threading.Lock()
 
 
 def unpack(source: ImageSource, folder: str | Path) -> Path:
+    with _unpack_lock:
+        return _unpack(source, folder)
+
+
+def _unpack(source: ImageSource, folder: str | Path) -> Path:
     """The raw image as a file in ``folder``, for what needs to seek in it.
 
     Only one unpacked image is kept: a second call for a different archive
