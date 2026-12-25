@@ -10,7 +10,9 @@ from __future__ import annotations
 import bz2
 import dataclasses
 import gzip
+import hashlib
 import lzma
+import os
 import shutil
 import struct
 import subprocess
@@ -20,7 +22,7 @@ from typing import BinaryIO
 
 from .util import human_size
 
-RAW_SUFFIXES = {".img", ".raw", ".bin", ".dd", ".iso", ".vhd"}
+RAW_SUFFIXES = {".img", ".raw", ".bin", ".dd", ".iso", ".vhd", ".hdf"}
 ARCHIVE_SUFFIXES = {".zip", ".7z", ".rar"}
 STREAM_SUFFIXES = {".xz", ".gz", ".bz2", ".zst", ".lzma"}
 
@@ -84,8 +86,13 @@ def _archive_entries(path: Path) -> list[tuple[str, int]]:
             entries.append((name, size))
     #  Prefer things that look like disk images, biggest first.
     images = [e for e in entries if Path(e[0]).suffix.lower() in RAW_SUFFIXES]
-    chosen = images or entries
-    return sorted(chosen, key=lambda e: -e[1])
+    if entries and not images:
+        names = ", ".join(Path(e[0]).name for e in entries[:4])
+        more = ", ..." if len(entries) > 4 else ""
+        raise RuntimeError(
+            f"{path.name} holds no disk image (it has {names}{more}). "
+            f"An image ends in {', '.join(sorted(RAW_SUFFIXES))}.")
+    return sorted(images, key=lambda e: -e[1])
 
 
 def _gzip_expanded_size(path: Path) -> int | None:
@@ -170,3 +177,52 @@ def open_stream(source: ImageSource) -> tuple[BinaryIO, subprocess.Popen | None]
         argv.append(source.member)
     proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     return proc.stdout, proc
+
+
+#  Room kept free beyond the unpacked file.
+UNPACK_MARGIN = 256 * 1024 ** 2
+
+
+def unpack(source: ImageSource, folder: str | Path) -> Path:
+    """The raw image as a file in ``folder``, for what needs to seek in it.
+
+    Only one unpacked image is kept: a second call for a different archive
+    removes the first. A file left by an earlier call for the same archive is
+    reused. Raises RuntimeError when ``folder`` has no room for it.
+    """
+    if source.compression == "none":
+        return source.path
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    stat = source.path.stat()
+    tag = hashlib.sha1(f"{source.path.resolve()}|{stat.st_size}|"
+                       f"{stat.st_mtime_ns}|{source.member}".encode()
+                       ).hexdigest()[:16]
+    target = folder / f"{tag}.img"
+    if target.is_file() and (not source.expanded_size
+                             or target.stat().st_size == source.expanded_size):
+        return target
+    for old in folder.glob("*.img*"):
+        old.unlink(missing_ok=True)
+    needed = source.expanded_size or 0
+    free = shutil.disk_usage(folder).free
+    if needed and free < needed + UNPACK_MARGIN:
+        raise RuntimeError(
+            f"Unpacking {source.path.name} to read it needs "
+            f"{human_size(needed + UNPACK_MARGIN)} free in {folder}, and "
+            f"{human_size(free)} is free.")
+    part = target.with_name(target.name + ".part")
+    stream, proc = open_stream(source)
+    try:
+        with open(part, "wb") as out:
+            shutil.copyfileobj(stream, out, 4 * 1024 ** 2)
+    except OSError as error:
+        part.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"Could not unpack {source.path.name}: {error}") from error
+    finally:
+        stream.close()
+        if proc is not None:
+            proc.wait()
+    os.replace(part, target)
+    return target
