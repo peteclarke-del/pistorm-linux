@@ -363,6 +363,67 @@ class AStaticAddressIsGivenToOneInterface(unittest.TestCase):
                             self.assertEqual(len(holding), 1)
 
 
+class AWifiNetworkNeedsSomethingToJoinIt(unittest.TestCase):
+    DRIVERS = [p for p in CATALOGUE if p.drives_wifi]
+
+    def config(self, keys, **given):
+        return builder.BuildConfig(package_keys=list(keys), wifi_ssid="net",
+                                   wifi_password="secret", **given)
+
+    def test_some_package_drives_the_wifi(self):
+        self.assertTrue(self.DRIVERS)
+
+    def test_a_wifi_driver_is_the_pis_and_a_network_card(self):
+        for package in self.DRIVERS:
+            with self.subTest(package.key):
+                self.assertTrue(package.emu68_only)
+                self.assertIn(packages.ROLE_TCP_IP_STACK,
+                              package.requires_role)
+
+    def test_a_network_with_no_driver_is_said(self):
+        said = self.config([]).wifi_concerns()
+        self.assertEqual(len(said), 1)
+        for package in self.DRIVERS:
+            self.assertIn(package.label, said[0])
+        self.assertEqual(said, [c for c in self.config([]).concerns()
+                               if "WiFi" in c])
+
+    def test_each_driver_answers_it_with_what_it_brings(self):
+        for package in self.DRIVERS:
+            with self.subTest(package.key):
+                config = self.config([package.key])
+                self.assertEqual(config.wifi_concerns(), [])
+
+    def test_no_network_is_nothing_to_say(self):
+        config = builder.BuildConfig(package_keys=[])
+        self.assertEqual(config.wifi_concerns(), [])
+
+    def test_a_card_of_drives_alone_has_no_wifi_to_join(self):
+        self.assertEqual(self.config([], amiga_only=True).wifi_concerns(), [])
+
+    def test_a_split_build_says_it_too(self):
+        config = self.config([], drives_target="/tmp/drives.img")
+        self.assertTrue(config.wifi_concerns())
+        self.assertTrue([c for c in config.concerns() if "WiFi" in c])
+
+    def test_it_is_a_warning_and_not_a_refusal(self):
+        config = self.config([])
+        self.assertFalse([p for p in config.validate() if "WiFi" in p
+                          and "uses it" in p])
+
+    def test_a_package_that_installs_the_wifi_device_drives_it(self):
+        for package in CATALOGUE:
+            items = package.download.items if package.download else ()
+            if any("wifipi.device" in src for src, _ in items):
+                with self.subTest(package.key):
+                    self.assertTrue(package.drives_wifi)
+
+    def test_the_suggested_card_answers_it(self):
+        for package in CATALOGUE:
+            if package.drives_wifi:
+                self.assertTrue(package.default)
+
+
 class RivalsAreNeverRequiredTogether(unittest.TestCase):
     def rivals(self, keys):
         seen: dict[str, str] = {}

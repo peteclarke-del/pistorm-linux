@@ -18,7 +18,7 @@ if __package__ in (None, ""):  # allow "python3 cli.py", which pkexec needs
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from pistorm_imager.core import (builder, devices, emu68, hdfcheck, jobs,  # noqa: E402
-                                 kickstart)
+                                 jobshare, kickstart)
 from pistorm_imager.core.util import Cancelled, Progress, console_progress, human_size  # noqa: E402
 
 
@@ -209,6 +209,25 @@ def cmd_install_desktop(args) -> int:
     return 0
 
 
+def cmd_export_job(args) -> int:
+    """Write a copy of a job that is safe to share, and say what it lacks."""
+    config = jobs.load(args.job)
+    if args.output:
+        wanted = jobshare.export(config, args.output)
+    else:
+        payload = jobshare.export_dict(config)
+        print(json.dumps(payload, indent=2))
+        wanted = payload[jobshare.NEEDS_KEY]
+    if wanted:
+        print("The importer must supply: " + ", ".join(wanted), file=sys.stderr)
+    return 0
+
+
+def cmd_job_template(_args) -> int:
+    print(json.dumps(jobshare.template(), indent=2))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="pistorm-imager",
@@ -260,6 +279,18 @@ def main(argv: list[str] | None = None) -> int:
     build_parser.add_argument("--progress-json", action="store_true",
                               help="emit machine readable progress on stdout")
     build_parser.set_defaults(func=cmd_build)
+
+    export_parser = sub.add_parser(
+        "export-job",
+        help="copy a job without its secrets or local paths, to share")
+    export_parser.add_argument("job", help="job JSON to copy")
+    export_parser.add_argument("-o", "--output",
+                               help="file to write (default: standard output)")
+    export_parser.set_defaults(func=cmd_export_job)
+
+    template_parser = sub.add_parser(
+        "job-template", help="print a job with every setting at its default")
+    template_parser.set_defaults(func=cmd_job_template)
 
     args = parser.parse_args(argv)
     return args.func(args)

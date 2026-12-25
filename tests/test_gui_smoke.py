@@ -2530,7 +2530,8 @@ def on_activate(app: ImagerApplication) -> None:
 
         #  Every menu item must be reachable as an action, or choosing it does
         #  nothing and the menu stays open.
-        for name in ("save-settings", "load-settings", "forget-session",
+        for name in ("save-settings", "load-settings", "export-settings",
+                     "forget-session",
                      "inspect-target", "check-updates", "about"):
             check(window.lookup_action(name) is not None,
                   f"menu action {name} exists")

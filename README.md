@@ -649,8 +649,9 @@ button names the task too - it says `Export` here rather than `Write card`.
 
 | | |
 | --- | --- |
-| **Save settings…** | Writes exactly the job file that the `build` subcommand consumes, with the task it is for - a split build is loaded as one even before its drives' target is chosen - and needs no card chosen yet. |
-| **Load settings…** | Reads one back into the window and takes you into its task, at the first step that still needs something - or Review, when nothing does. |
+| **Save settings…** | Writes the job file that the `build` subcommand consumes, with the task it is for - a split build is loaded as one even before its drives' target is chosen - and needs no card chosen yet. The WiFi password is not written; Review asks for it again. |
+| **Load settings…** | Reads one back into the window and takes you into its task, at the first step that still needs something - or Review, when nothing does. A file made by Export lists what it leaves for you to supply. |
+| **Export settings to share…** | Writes a copy with no WiFi password and no path or device from this machine: the Kickstart file and key, the folder of floppy images, the target, the images and folders that fill a drive. It records what each is, so loading it says what to supply. |
 | **Forget saved setup** | Puts the window back to how it opens, discarding the session it remembered. |
 | **Inspect the target** | Shows the partitions and the Rigid Disk Block of the chosen card or image. |
 | **Check for Application Updates…** | Opens About and presses its Check for Application Updates button. |
@@ -698,8 +699,27 @@ python3 -m pistorm_imager.cli check disk.hdf --fix        # compatibility repair
 python3 -m pistorm_imager.cli build --job saved-settings.json
 ```
 
-`Save settings...` in the GUI menu writes exactly the job file that `build`
-consumes, so a card can be reproduced later or on another machine.
+`Save settings...` in the GUI menu writes the job file that `build`
+consumes, so a card can be reproduced later or on another machine. A saved job
+and the remembered session leave out the WiFi password, so a job built from the
+command line needs it added to the file's `wifi_password` setting first; the
+GUI asks for it at Review. The copy handed to the privileged writer is private
+to the build and does carry it. The `wpa_supplicant.conf` on the card holds the
+passphrase in clear text, because the Amiga-side tool reads it there.
+
+```
+python3 -m pistorm_imager.cli export-job my-card.json -o shared.json
+python3 -m pistorm_imager.cli job-template > blank.json
+```
+
+`export-job` copies a job without its password and local paths and prints what
+the importer must supply. `job-template` prints a job with every setting at its
+default, as a starting point for a job written by hand.
+
+A WiFi network that is set while nothing on the card drives the Pi's WiFi is
+said at Review as a concern, not refused: the build goes ahead, and the network
+is on the card with nothing to use it. Packages that drive the WiFi say so in
+the catalogue (`drives_wifi`), so the check follows whatever the catalogue holds.
 
 ## Layout
 

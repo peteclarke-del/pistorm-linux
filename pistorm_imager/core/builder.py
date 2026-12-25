@@ -150,6 +150,15 @@ class Task(enum.Enum):
                            else config.system_source))
 
 
+def _local(label: str = "") -> dict:
+    """Marks a setting that names a file, folder or device on this machine.
+
+    The label says what it is to whoever is asked to supply it in its place;
+    an empty one marks a setting that is local but is worked out, not chosen.
+    """
+    return {"local": label}
+
+
 @dataclasses.dataclass
 class AmigaPartitionSpec:
     name: str = "DH0"                  # device name, as AmigaDOS mounts it
@@ -189,13 +198,17 @@ class AmigaPartitionSpec:
 @dataclasses.dataclass
 class BuildConfig:
     mode: BuildMode = BuildMode.FRESH
-    target: str = ""                   # /dev/sdX or a path to an .img file
-    target_is_device: bool = False
+    #  /dev/sdX or a path to an .img file
+    target: str = dataclasses.field(
+        default="", metadata=_local('target card or image'))
+    target_is_device: bool = dataclasses.field(
+        default=False, metadata=_local(''))
     #  The root of the cache to use - the folder holding ``packages/``, not
     #  ``packages/`` itself. Only set when the build is handed to a privileged
     #  helper, which runs as root and would otherwise look in /root/.cache and
     #  find none of the archives the user has.
-    cache_root: str = ""
+    cache_root: str = dataclasses.field(
+        default="", metadata=_local(''))
     image_size: int = 8 * 1024 * MIB   # only used when creating a new .img file
 
     #  Emu68
@@ -204,13 +217,19 @@ class BuildConfig:
     #  A kernel published outside the official release, laid over it. Empty is
     #  the official kernel, which is what nearly every card wants.
     kernel_key: str = ""
-    emu68_archive: str = ""            # a local zip instead of downloading
-    emu68_prepared_dir: str = ""       # already-unpacked files (see below)
+    #  a local zip instead of downloading
+    emu68_archive: str = dataclasses.field(
+        default="", metadata=_local('Emu68 archive'))
+    #  already-unpacked files (see below)
+    emu68_prepared_dir: str = dataclasses.field(
+        default="", metadata=_local(''))
     install_emu68: bool = True
 
     #  Source image (IMAGE mode) / Amiga hard disk image (HDF mode)
-    source_image: str = ""
-    hdf_image: str = ""
+    source_image: str = dataclasses.field(
+        default="", metadata=_local('card image to start from'))
+    hdf_image: str = dataclasses.field(
+        default="", metadata=_local('Amiga hard disk image'))
 
     #  Partitioning (FRESH mode)
     boot_size: int = DEFAULT_BOOT_SIZE
@@ -228,7 +247,8 @@ class BuildConfig:
     #  A folder of Kickstart ROMs for WHDLoad, each recognised and copied to
     #  Devs/Kickstarts under the name WHDLoad looks for. Empty: the folder
     #  the card's own Kickstart was chosen from.
-    whdload_kickstarts: str = ""
+    whdload_kickstarts: str = dataclasses.field(
+        default="", metadata=_local('folder of extra Kickstart ROMs'))
     #  Packages whose optional media - screenshots, descriptions - was asked
     #  for, by key. Offered, never assumed.
     with_media: list[str] = dataclasses.field(default_factory=list)
@@ -236,8 +256,10 @@ class BuildConfig:
     #  card on an A1200's IDE port, say. The Pi's boot card is ``target``;
     #  the drives, with Workbench and the software on them, go here, and the
     #  two are written by one build from one set of choices.
-    drives_target: str = ""
-    drives_target_is_device: bool = False
+    drives_target: str = dataclasses.field(
+        default="", metadata=_local('target for the Amiga drives'))
+    drives_target_is_device: bool = dataclasses.field(
+        default=False, metadata=_local(''))
     drives_image_size: int = 8 * 1024 * MIB
     #  The mirror of boot_only: Amiga drives and no Emu68 boot partition at
     #  all.  A real accelerator with an IDE interface reads a Rigid Disk Block
@@ -246,7 +268,9 @@ class BuildConfig:
     amiga_only: bool = False
     amiga_partitions: list[AmigaPartitionSpec] = dataclasses.field(
         default_factory=lambda: [AmigaPartitionSpec("DH0", None, "FFS-INTL", True, 0)])
-    pfs3_binary: str = ""              # optional pfs3aio to embed in the RDB
+    #  optional pfs3aio to embed in the RDB
+    pfs3_binary: str = dataclasses.field(
+        default="", metadata=_local('PFS3 handler'))
     #  Optional software, fetched from its publisher while the card is built
     #  and cached between builds.
     package_keys: list[str] = dataclasses.field(default_factory=list)
@@ -289,15 +313,19 @@ class BuildConfig:
     workbench_on_rtg: bool = True
     #  A folder of known-good replacement files, used if a source file cannot
     #  be read (a transient error on a loop-mounted image, say).
-    spare_files_folder: str = ""
-    adf_folder: str = ""
+    spare_files_folder: str = dataclasses.field(
+        default="", metadata=_local('folder of spare files'))
+    adf_folder: str = dataclasses.field(
+        default="", metadata=_local('folder of Workbench floppy images'))
     adf_version: str = ""              # "" means "work it out from the disks"
     amiga_volume_name: str = "Workbench"
 
     #  Installing AmigaOS from its CD image.  A disc is a separate source from
     #  ``adf_folder`` rather than another version of it - even the 3.2 disc,
     #  which holds floppy images but is installed by its own script.
-    os_cd: str = ""                    # the .iso to install from
+    #  the .iso to install from
+    os_cd: str = dataclasses.field(
+        default="", metadata=_local('AmigaOS CD image'))
     os_cd_release: str = ""            # an amigacd release; "" reads the disc
     #  What the disc's installer would have asked, as amigacd.Option keys.
     #  None is nobody having been asked, which leaves each at its default;
@@ -318,10 +346,12 @@ class BuildConfig:
     installers: str = firstboot.DEFAULT
     #  Set by the build when FamiOS's installer was staged rather than run:
     #  its drawer on the card.
-    famios_staged: str = ""
+    famios_staged: str = dataclasses.field(
+        default="", metadata=_local(''))
     #  The BoingBag archives to apply on top, and which of the packs in them
     #  to use.  Empty means every pack the archives hold that is on by default.
-    boingbag_archives: list[str] = dataclasses.field(default_factory=list)
+    boingbag_archives: list[str] = dataclasses.field(
+        default_factory=list, metadata=_local('BoingBag archives'))
     boingbags: list[str] = dataclasses.field(default_factory=list)
     #  Whether a locked pack may be applied by running its own Updater under
     #  FS-UAE.  Off leaves those fixes out, and the build says which.
@@ -363,8 +393,10 @@ class BuildConfig:
     #  Boot configuration
     boot_options: bootcfg.BootOptions = dataclasses.field(
         default_factory=bootcfg.BootOptions)
-    kickstart_path: str = ""
-    kickstart_key: str = ""
+    kickstart_path: str = dataclasses.field(
+        default="", metadata=_local('Kickstart file'))
+    kickstart_key: str = dataclasses.field(
+        default="", metadata=_local('Kickstart key file'))
     kickstart_name: str = "kick.rom"
     wifi_ssid: str = ""
     wifi_password: str = ""
@@ -386,7 +418,8 @@ class BuildConfig:
     output_hdf: bool = False
     #  EXPORT only: which drives to lift out, and where to put them.
     export_drives: list[str] = dataclasses.field(default_factory=list)
-    export_dir: str = ""
+    export_dir: str = dataclasses.field(
+        default="", metadata=_local('folder to export to'))
     #  Repair the RDB of an imported image for PiStorm compatibility
     repair_rdb: bool = True
     #  After writing a prepared system, clear a saved screen mode that would
@@ -400,7 +433,8 @@ class BuildConfig:
     #  Sizes are honoured in order; the last one with size None takes the rest.
     extra_partitions: list[AmigaPartitionSpec] = dataclasses.field(
         default_factory=lambda: [AmigaPartitionSpec("DH1", None, "PFS3", False, -128)])
-    extra_boot_files: list[str] = dataclasses.field(default_factory=list)
+    extra_boot_files: list[str] = dataclasses.field(
+        default_factory=list, metadata=_local('extra boot files'))
 
     def concerns(self, boot_card_built: bool = False) -> list[str]:
         """Choices that will build, and probably are not what was meant.
@@ -417,6 +451,7 @@ class BuildConfig:
             said = self.drives_part().concerns(boot_card_built=True)
             said += [c for c in self.boot_card_part().concerns()
                      if c not in said]
+            said.extend(self.wifi_concerns())
             return said
         said: list[str] = []
         keys = set(self.package_keys or ())
@@ -427,6 +462,7 @@ class BuildConfig:
             if label not in left_out:
                 said.append(f"{label} is not advised: " + " ".join(reasons))
         said.extend(self.unverified_emu68_concerns())
+        said.extend(self.wifi_concerns())
         said.extend(self.boot_option_concerns())
         #  Floppies chosen, and the drive they would go on filled from
         #  somewhere else: the drive wins and the install is skipped. That is
@@ -860,6 +896,19 @@ class BuildConfig:
                    == packages.ROLE_TCP_IP_STACK
                    for key in packages.expand(self.package_keys)
                    if key in packages.CATALOGUE_BY_KEY)
+
+    def wifi_concerns(self) -> list[str]:
+        """A WiFi network was entered and nothing on the card will join it."""
+        if not self.wifi_ssid or self.amiga_only:
+            return []
+        drivers = [p for p in packages.CATALOGUE if p.drives_wifi]
+        chosen = set(packages.expand(self.package_keys))
+        if not drivers or any(p.key in chosen or self._system_carries(p)
+                              for p in drivers):
+            return []
+        return [f"A WiFi network is set but nothing on the card uses it. "
+                f"Choose {' or '.join(p.label for p in drivers)}, or leave "
+                f"the network empty."]
 
     def network_problems(self) -> list[str]:
         """What is wrong with the network settings, when they are in use."""
