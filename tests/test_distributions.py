@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from pistorm_imager.core import (amigaos, amigafs, distributions,  # noqa: E402
-                                 imgsrc, rdb)  # noqa: E402
+                                 imgsrc, mbr, rdb)  # noqa: E402
 from pistorm_imager.core.util import GIB, MIB  # noqa: E402
 
 
@@ -40,6 +40,20 @@ class TestIdentify(unittest.TestCase):
                                          part.blocks(geometry), label,
                                          amigafs.DOSTYPE_FFS_INTL)
             volume.close()
+        return path
+
+    def card_with_volume(self, label: str) -> Path:
+        """The same drive inside a whole-card image, as CaffeineOS ships."""
+        drive = self.image_with_volume(label)
+        path = self.scratch() / "card.img"
+        offset = 1024 * 1024
+        with open(path, "w+b") as card:
+            card.truncate(offset)
+            card.seek(offset)
+            card.write(drive.read_bytes())
+            mbr.write_table(card, [mbr.MbrPartition(
+                0, 0, mbr.TYPE_AMIGA, offset // 512,
+                drive.stat().st_size // 512)])
         return path
 
     def test_a_caffeineos_image_is_recognised_by_its_volume(self):
@@ -83,9 +97,13 @@ class TestIdentify(unittest.TestCase):
                 archive.write(source, member)
         return path
 
+    def test_a_caffeineos_card_is_recognised_inside_its_partition_table(self):
+        found = distributions.identify(self.card_with_volume("CaffeineOS"))
+        self.assertIsNotNone(found)
+
     def test_a_zipped_caffeineos_image_is_recognised(self):
         archive = self.zipped("CaffeineOS/Storm.img",
-                              self.image_with_volume("CaffeineOS"))
+                              self.card_with_volume("CaffeineOS"))
         found = distributions.identify(archive, self.scratch())
         self.assertIsNotNone(found)
         self.assertEqual(found.key, "caffeineos")
