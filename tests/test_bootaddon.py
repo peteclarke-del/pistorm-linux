@@ -366,7 +366,7 @@ class TheCardIsMadeWritableWhateverTheSwitchSaid(_Scratch):
                 release_tag="v1.1.0-beta.1",
                 machine_key="a500", chip_ram=2048, pi_model="pi4",
                 boot_addons=[self.addon_key()]), QUIET)
-        except RuntimeError as error:                 # no network for Emu68
+        except (RuntimeError, OSError) as error:      # no network for Emu68
             self.skipTest(f"needs the Emu68 release: {error}")
         finally:
             bootaddon.search_roots = real
