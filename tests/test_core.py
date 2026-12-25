@@ -1955,3 +1955,240 @@ class APiStormWithItsDrivesElsewhere(_Scratch):
                                      target="/tmp/a.img",
                                      drives_target="/tmp/b.img")
         self.assertTrue(config.shape_problems())
+
+
+class SdCardDriverOptions(unittest.TestCase):
+    """sd.clock, sd.low_speed and sd.verbose, and the emmc.* spelling."""
+
+    MODERN = SettingsEmu68MovedIntoOverlays.MODERN
+
+    def test_the_overlay_for_the_fitted_pi_carries_all_of_them_on_one_line(self):
+        options = bootcfg.BootOptions(sd_unit0_rw=True, sd_clock=75,
+                                      sd_verbose=1)
+        for pi, overlay in (("pi3", "sdhc"), ("pi4", "emmc"), ("cm4", "emmc")):
+            with self.subTest(pi):
+                config = bootcfg.ConfigTxt("")
+                options.apply_config(
+                    config, overlays=self.MODERN,
+                    sd_overlay=bootcfg.sd_overlay_for(pi))
+                self.assertIn(f"dtoverlay={overlay},unit0=rw,clock=75,verbose=1",
+                              config.text())
+                self.assertEqual(config.text().count("dtoverlay="), 1)
+
+    def test_low_speed_is_a_bare_parameter(self):
+        config = bootcfg.ConfigTxt("")
+        bootcfg.BootOptions(sd_low_speed=True).apply_config(
+            config, overlays=self.MODERN, sd_overlay="sdhc")
+        self.assertIn("dtoverlay=sdhc,low_speed", config.text())
+
+    def test_without_overlays_the_driver_prefix_follows_the_pi(self):
+        options = bootcfg.BootOptions(sd_clock=75, sd_low_speed=True,
+                                      sd_verbose=2)
+        self.assertEqual(options.cmdline(sd_overlay="sdhc"),
+                         "sd.low_speed sd.clock=75 sd.verbose=2")
+        self.assertEqual(options.cmdline(sd_overlay="emmc"),
+                         "emmc.low_speed emmc.clock=75 emmc.verbose=2")
+
+    def test_an_unnamed_pi_gets_both_prefixes(self):
+        line = bootcfg.BootOptions(sd_clock=75).cmdline()
+        self.assertIn("emmc.clock=75", line)
+        self.assertIn("sd.clock=75", line)
+
+    def test_nothing_is_written_for_the_defaults(self):
+        options = bootcfg.BootOptions(sd_verbose=0)
+        self.assertEqual(options.cmdline(), "")
+        self.assertEqual(options.overlay_lines(self.MODERN, "emmc"), [])
+
+    def test_ranges_and_the_clock_with_low_speed_are_refused(self):
+        self.assertEqual(bootcfg.BootOptions(sd_clock=50,
+                                             sd_verbose=2).problems(), [])
+        for options in (bootcfg.BootOptions(sd_clock=0),
+                        bootcfg.BootOptions(sd_clock=300),
+                        bootcfg.BootOptions(sd_verbose=3),
+                        bootcfg.BootOptions(sd_clock=75, sd_low_speed=True)):
+            with self.subTest(options):
+                self.assertTrue(options.problems())
+
+    def test_a_job_with_a_bad_value_does_not_validate(self):
+        config = builder.BuildConfig(
+            target="x.img", boot_options=bootcfg.BootOptions(sd_verbose=7))
+        self.assertTrue(any("verbosity" in p for p in config.validate()))
+
+
+class CompatibilityOptions(unittest.TestCase):
+    """cs_dist, checksum_rom, copy_rom, the floppy swaps and one_slot."""
+
+    def test_each_is_written_as_the_word_emu68_reads(self):
+        options = bootcfg.BootOptions(
+            chip_slowdown=True, cs_dist=4, checksum_rom=True, copy_rom=512,
+            swap_df0_with_df2=True, one_slot=True)
+        self.assertEqual(
+            options.cmdline(),
+            "swap_df0_with_df2 chip_slowdown cs_dist=4 checksum_rom "
+            "copy_rom=512 one_slot")
+
+    def test_the_other_floppy_swap_is_spelled_the_same_way(self):
+        self.assertEqual(
+            bootcfg.BootOptions(swap_df0_with_df3=True).cmdline(),
+            "swap_df0_with_df3")
+
+    def test_nothing_is_written_by_default(self):
+        self.assertEqual(bootcfg.BootOptions().cmdline(), "")
+
+    def test_they_stay_on_the_cmdline_on_a_release_with_overlays(self):
+        modern = SettingsEmu68MovedIntoOverlays.MODERN
+        options = bootcfg.BootOptions(cs_dist=2, copy_rom=256,
+                                      checksum_rom=True, one_slot=True)
+        self.assertEqual(options.cmdline(overlays=modern),
+                         "cs_dist=2 checksum_rom copy_rom=256 one_slot")
+        self.assertEqual(options.overlay_lines(modern, "emmc"), [])
+
+    def test_ranges_are_held(self):
+        for value in (1, 8):
+            self.assertEqual(bootcfg.BootOptions(cs_dist=value).problems(), [])
+        for value in (0, 9, -1):
+            self.assertTrue(bootcfg.BootOptions(cs_dist=value).problems())
+        for size in bootcfg.COPY_ROM_SIZES:
+            self.assertEqual(bootcfg.BootOptions(copy_rom=size).problems(), [])
+        for size in (0, 128, 1000, 4096):
+            self.assertTrue(bootcfg.BootOptions(copy_rom=size).problems())
+
+    def test_the_floppy_swaps_exclude_each_other(self):
+        pairs = [("swap_df0_with_df1", "swap_df0_with_df2"),
+                 ("swap_df0_with_df1", "swap_df0_with_df3"),
+                 ("swap_df0_with_df2", "swap_df0_with_df3")]
+        for first, second in pairs:
+            with self.subTest(first, second=second):
+                options = bootcfg.BootOptions(**{first: True, second: True})
+                self.assertTrue(options.problems())
+        for name in bootcfg.FLOPPY_SWAPS:
+            self.assertEqual(bootcfg.BootOptions(**{name: True}).problems(), [])
+
+    def test_one_slot_is_for_the_pistorm32_lite_build_only(self):
+        options = bootcfg.BootOptions(one_slot=True)
+        lite = builder.BuildConfig(target="x.img", boot_options=options,
+                                   variant="pistorm32lite")
+        classic = builder.BuildConfig(target="x.img", boot_options=options,
+                                      variant="pistorm")
+        refused = lambda config: any("One-slot" in p for p in config.validate())
+        self.assertFalse(refused(lite))
+        self.assertTrue(refused(classic))
+
+    def test_a_distance_with_no_slowdown_is_said_not_refused(self):
+        config = builder.BuildConfig(
+            target="x.img", boot_options=bootcfg.BootOptions(cs_dist=3))
+        self.assertTrue(any("distance" in c
+                            for c in config.boot_option_concerns()))
+        config.boot_options.chip_slowdown = True
+        self.assertFalse(any("distance" in c
+                             for c in config.boot_option_concerns()))
+
+
+class DiagnosticOptions(unittest.TestCase):
+    """debug, async_log, buptest and bupiter."""
+
+    MODERN = SettingsEmu68MovedIntoOverlays.MODERN
+
+    def test_a_release_with_overlays_gets_the_diagnostic_overlay(self):
+        options = bootcfg.BootOptions(debug=True, buptest=512, bupiter=3)
+        config = bootcfg.ConfigTxt("")
+        options.apply_config(config, overlays=self.MODERN)
+        self.assertIn("dtoverlay=diagnostic,debug,buptest,bupsize=512,"
+                      "bupiter=3", config.text())
+        self.assertEqual(options.cmdline(overlays=self.MODERN), "")
+
+    def test_an_older_release_reads_them_from_the_cmdline(self):
+        options = bootcfg.BootOptions(debug=True, buptest=512, bupiter=3)
+        self.assertEqual(options.cmdline(), "debug buptest=512 bupiter=3")
+
+    def test_the_async_log_has_no_overlay_and_stays_on_the_cmdline(self):
+        options = bootcfg.BootOptions(async_log=True)
+        self.assertEqual(options.overlay_lines(self.MODERN, "emmc"), [])
+        self.assertEqual(options.cmdline(overlays=self.MODERN), "async_log")
+
+    def test_a_release_with_overlays_but_no_diagnostic_one_falls_back(self):
+        without = self.MODERN - {"diagnostic"}
+        options = bootcfg.BootOptions(debug=True, buptest=64)
+        self.assertEqual(options.overlay_lines(without), [])
+        self.assertEqual(options.cmdline(overlays=without),
+                         "debug buptest=64")
+
+    def test_nothing_is_written_by_default(self):
+        options = bootcfg.BootOptions()
+        self.assertEqual(options.cmdline(), "")
+        self.assertEqual(options.overlay_lines(self.MODERN), [])
+
+    def test_ranges_and_a_pass_count_with_no_test_are_refused(self):
+        self.assertEqual(
+            bootcfg.BootOptions(buptest=2048, bupiter=1).problems(), [])
+        for options in (bootcfg.BootOptions(buptest=0),
+                        bootcfg.BootOptions(buptest=4096),
+                        bootcfg.BootOptions(buptest=64, bupiter=0),
+                        bootcfg.BootOptions(bupiter=5)):
+            with self.subTest(options):
+                self.assertTrue(options.problems())
+
+
+class OverclockPresets(unittest.TestCase):
+    """Named overclock presets per Pi model, in place of the one switch."""
+
+    SHIPPED = "kernel=Emu68\n#force_turbo=1\n#over_voltage=4\n#arm_freq=1800\n"
+
+    def written(self, preset, pi=""):
+        config = bootcfg.ConfigTxt(self.SHIPPED)
+        bootcfg.BootOptions(overclock=preset).apply_config(config, pi_model=pi)
+        return {line.split("=")[0]: line.split("=")[1]
+                for line in config.text().splitlines()
+                if "=" in line and not line.startswith("#")}
+
+    def test_the_old_switch_on_is_the_preset_it_wrote(self):
+        self.assertEqual(bootcfg.BootOptions(overclock=True).overclock, "mild")
+        self.assertEqual(self.written(True, "pi4"),
+                         {"kernel": "Emu68", "force_turbo": "1",
+                          "over_voltage": "4", "arm_freq": "1800"})
+
+    def test_the_old_switch_off_is_off(self):
+        self.assertEqual(bootcfg.BootOptions(overclock=False).overclock, "off")
+        self.assertEqual(self.written(False, "pi4"), {"kernel": "Emu68"})
+
+    def test_an_old_job_file_loads_as_a_preset(self):
+        from pistorm_imager.core import jobs
+        payload = jobs.to_dict(builder.BuildConfig(target="x.img"))
+        payload["config"]["boot_options"]["overclock"] = True
+        config = jobs.from_dict(payload)
+        self.assertEqual(config.boot_options.overclock, "mild")
+
+    def test_none_leaves_what_the_release_shipped(self):
+        config = bootcfg.ConfigTxt(self.SHIPPED)
+        bootcfg.BootOptions().apply_config(config, pi_model="pi4")
+        self.assertEqual(config.text(), self.SHIPPED)
+
+    def test_each_model_has_its_own_numbers(self):
+        self.assertEqual(self.written("max", "pi4")["arm_freq"], "2000")
+        self.assertEqual(self.written("max", "cm4")["arm_freq"], "2000")
+        self.assertEqual(self.written("max", "pi3")["arm_freq"], "1500")
+        self.assertEqual(self.written("mild", "pi3")["arm_freq"], "1450")
+
+    def test_an_unnamed_pi_gets_the_pi_4_numbers(self):
+        self.assertEqual(self.written("max")["arm_freq"], "2000")
+
+    def test_no_preset_goes_past_the_voltage_the_firmware_allows_without_force(self):
+        #  The documentation allows over_voltage above 6 only with
+        #  force_turbo=1 and, from 0 up, treats that as the warranty bit.
+        for preset, models in bootcfg.OVERCLOCK_PRESETS.items():
+            for pi, chosen in models.items():
+                with self.subTest(preset=preset, pi=pi):
+                    self.assertLessEqual(chosen.over_voltage, 6)
+
+    def test_every_preset_covers_every_pi_and_rises_with_its_name(self):
+        pis = set(bootcfg.SD_OVERLAYS)
+        for preset in ("mild", "max"):
+            self.assertEqual(set(bootcfg.OVERCLOCK_PRESETS[preset]), pis)
+        for pi in pis:
+            mild = bootcfg.OVERCLOCK_PRESETS["mild"][pi]
+            top = bootcfg.OVERCLOCK_PRESETS["max"][pi]
+            self.assertLess(mild.arm_freq, top.arm_freq)
+            self.assertLessEqual(mild.over_voltage, top.over_voltage)
+
+    def test_a_made_up_preset_is_refused(self):
+        self.assertTrue(bootcfg.BootOptions(overclock="turbo").problems())

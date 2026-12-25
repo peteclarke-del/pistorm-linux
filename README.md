@@ -1144,6 +1144,91 @@ The stack's VideoCore parts (`vchiq.device` and `videocore.audio`) need an Emu68
 newer than 1.1.0-beta.1 and are not offered: nothing in the catalogue can yet
 tell whether the kernel on a card is new enough.
 
+### SD card driver speed and logging
+
+Emu68's SD card driver takes three settings besides the unit 0 switch above.
+The Options page has a row for each:
+
+| Setting | cmdline.txt, up to 1.0.7 | Overlay parameter, from 1.1 |
+| --- | --- | --- |
+| Clock in MHz, in place of the default 50 | `sd.clock=75` | `clock=75` |
+| Hold the card at low speed | `sd.low_speed` | `low_speed` |
+| Driver log level, 0 to 2 | `sd.verbose=1` | `verbose=1` |
+
+The driver on a Pi 3 or a Zero 2 is `brcm-sdhc.device`, written as `sd.` words
+or the `sdhc` overlay. The driver on a Pi 4 and a CM4, which covers its eMMC
+too, is `brcm-emmc.device`, written as `emmc.` words or the `emmc` overlay. The
+prefix and the overlay follow the Raspberry Pi chosen for the card, from the
+same table as the unit 0 switch, and with no Pi named both are written. All of
+a driver's parameters share one `dtoverlay=` line, because a second line for
+the same overlay replaces the first.
+
+The clock has no effect when the card is held at low speed, so a job that asks
+for both is refused. A clock outside 1 to 208 MHz and a log level outside 0 to
+2 are refused too.
+
+### Compatibility switches
+
+Six more cmdline.txt words are rows on the Options page. Emu68 1.1 still
+reads all of them from `cmdline.txt`, so they are written there on every
+release.
+
+| Setting | Written as | Notes |
+| --- | --- | --- |
+| Chip RAM slowdown distance | `cs_dist=1` to `cs_dist=8` | Slows every n-th instruction. Does nothing while the chip RAM slowdown is off, which the build says before it writes |
+| Recalculate the Kickstart checksum | `checksum_rom` | For a patched Kickstart whose checksum is wrong |
+| Copy the Amiga's own ROM | `copy_rom=256`, `512`, `1024` or `2048` | The size in KB. Any other size is refused |
+| Swap DF0: with DF1:, DF2: or DF3: | `swap_df0_with_df1`, `swap_df0_with_df2`, `swap_df0_with_df3` | One at a time. The rows turn each other off, and a job that asks for two is refused |
+| One-slot bus protocol | `one_slot` | PiStorm32-lite and PiStorm16 only |
+
+`one_slot` is read only by the Emu68 build for those boards. The row is
+disabled while another build is chosen on the Source page, and a job or command
+line that sets it for the classic PiStorm is refused.
+
+### Diagnostics
+
+A Diagnostics group on the Options page carries the settings for tracking down
+a fault. They are off by default and a card that is only to be used wants none
+of them.
+
+| Setting | cmdline.txt, up to 1.0.7 | `diagnostic` overlay, from 1.1 |
+| --- | --- | --- |
+| Log every translated block | `debug` | `debug` |
+| Bus test over n KB of chip RAM | `buptest=512` | `buptest,bupsize=512` |
+| Bus test passes | `bupiter=3` | `bupiter=3` |
+| Log from another core | `async_log` | has no overlay parameter, so it stays in `cmdline.txt` |
+
+The bus test checks the PiStorm connection at every start, and Emu68 does not
+start when it fails. The size is 1 to 2048 KB, and the number of passes needs a
+size and has to be at least 1. A release that ships overlays but no
+`diagnostic` overlay gets the cmdline words instead, so the settings are never
+dropped.
+
+### Overclock presets
+
+The CPU speed row offers presets in place of a single switch. Emu68 runs on
+the bare Pi with nothing to raise the clock when the cores are busy, so each
+preset holds the clock at its top speed with `force_turbo=1`.
+
+| Preset | Pi 3A+, 3B+ | Pi 4, 400, CM4 |
+| --- | --- | --- |
+| As shipped with Emu68 | the release's own lines are left alone | the same |
+| Mild | `arm_freq=1450`, `over_voltage=2` | `arm_freq=1800`, `over_voltage=4` |
+| Maximum | `arm_freq=1500`, `over_voltage=4` | `arm_freq=2000`, `over_voltage=6` |
+| No overclock | the three keys are commented out | the same |
+
+The numbers follow the Raspberry Pi documentation of `config.txt`
+overclocking, which gives each model's stock `arm_freq` (1400 on a 3B+, 1500 on
+a CM4 and an early Pi 4B, 1800 on a Pi 400), allows `over_voltage` from -16 to
+8, and allows values above 6 only with `force_turbo=1`. No preset goes above 6.
+The same page says that `force_turbo=1` with an `over_voltage` above 0 sets the
+SoC's permanent overclock bit, so Mild and Maximum both set it and No overclock
+does not. A Zero 2 W has a stock clock of 1000 MHz and takes the Pi 3 numbers,
+which are set for a 3B+; leave it on the release's own setting.
+
+A job saved with the old switch loads as a preset: on is Mild, which on a Pi 4
+and a CM4 is the 1800 MHz setting the switch wrote, and off is No overclock.
+
 ### The RTG driver comes from the release the card boots
 
 `VideoCore.card` is published twice. Emu68-tools v1.1 carries VideoCore 1.3

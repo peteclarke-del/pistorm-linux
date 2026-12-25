@@ -262,6 +262,10 @@ KEPT_ACROSS_QUICK_SETUP = (
 #  from its chipset and its display; these are the ones only a person can.
 KEPT_BOOT_OPTIONS = (
     "overclock", "cm4_external_antenna", "swap_df0_with_df1", "sd_unit0_rw",
+    "debug", "async_log", "buptest", "bupiter",
+    "swap_df0_with_df2", "swap_df0_with_df3", "cs_dist", "checksum_rom",
+    "copy_rom", "one_slot",
+    "sd_clock", "sd_low_speed", "sd_verbose",
     "hdmi_force_hotplug", "boot_delay", "gpu_mem", "total_mem", "limit_2g",
     "z2_ram_size", "unicam_extra",
     #  Emu68 1.1 settings. The machine has no opinion about any of them: an
@@ -674,6 +678,7 @@ class ImagerWindow(Adw.ApplicationWindow):
             #  USB readers apart.
             self.drives_kind_row, self.drives_device_row,
             self.rewrite_drive_row, self.kernel_row, self.usb_port_row,
+            self.copy_rom_row, self.sd_verbose_row,
             self.video_row, self.quick_pi, self.quick_workbench_screen,
             self.quick_chip_ram, self.quick_accelerator,
             self.quick_accelerator_cpu, self.net_mode_row,
@@ -1101,7 +1106,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         #  one cannot be offered until this has been answered.
         self.quick_pi = Adw.ComboRow(
             title="Raspberry Pi on the board",
-            subtitle="Only USB depends on this; everything else on the card "
+            subtitle="Only USB and the overclock presets depend on this; the rest "
                      "boots on any of them.",
             model=combo([pi.label for pi in machines.MACHINES[0].pi_models]))
         self.quick_pi.connect("notify::selected",
@@ -1711,7 +1716,26 @@ class ImagerWindow(Adw.ApplicationWindow):
         self._refresh_boot_addons()
         self._update_summary()
 
+    def _overclock_labels(self, pi: str) -> list[str]:
+        """The choices for the CPU speed row, with each one's clock on the Pi."""
+        labels = ["As shipped with Emu68"]
+        for name in bootcfg.OVERCLOCK_CHOICES:
+            chosen = bootcfg.overclock_for(name, pi)
+            label = bootcfg.OVERCLOCK_LABELS[name]
+            labels.append(f"{label} ({chosen.arm_freq} MHz)" if chosen
+                          else label)
+        return labels
+
+    def _refresh_overclock_row(self) -> None:
+        """Show each overclock preset's clock for the Pi that is chosen."""
+        selected = self.overclock_row.get_selected()
+        self.overclock_row.set_model(combo(self._overclock_labels(
+            self._pi().value)))
+        self.overclock_row.set_selected(selected)
+
     def _on_pi_changed(self) -> None:
+        if hasattr(self, "overclock_row"):
+            self._refresh_overclock_row()
         if not self._ready:
             return
         #  Which software is on offer follows the Pi as well as the chipset
@@ -3092,10 +3116,13 @@ class ImagerWindow(Adw.ApplicationWindow):
 
         group = Adw.PreferencesGroup(
             title="Raspberry Pi",
-            description="Leave these untouched to keep whatever the Emu68 release ships.")
+            description="Leave these untouched to keep whatever the Emu68 release ships. "
+                        "An overclock holds the clock at full speed, which "
+                        "with a raised voltage sets the Pi's permanent "
+                        "overclock mark.")
         self.overclock_row = Adw.ComboRow(
             title="CPU speed",
-            model=combo(["As shipped with Emu68", "Overclock to 1.8 GHz", "No overclock"]))
+            model=combo(self._overclock_labels("")))
         group.add(self.overclock_row)
         self.antenna_row = Adw.ComboRow(
             title="CM4 WiFi antenna",
@@ -3161,8 +3188,37 @@ class ImagerWindow(Adw.ApplicationWindow):
                      "the result without waiting, which only worked because "
                      "the real chipset was slower")
         group.add(self.blitwait_row)
+        self.cs_dist_row = Adw.SpinRow.new_with_range(
+            0, bootcfg.CS_DIST_RANGE[1], 1)
+        self.cs_dist_row.set_title("Chip RAM slowdown distance")
+        self.cs_dist_row.set_subtitle(
+            "Slow only every n-th instruction, from 1 to 8, and only while "
+            "the chip RAM slowdown is on. 0 leaves the Emu68 default")
+        group.add(self.cs_dist_row)
+        self.checksum_row = Adw.SwitchRow(
+            title="Recalculate the Kickstart checksum",
+            subtitle="For a patched Kickstart whose own checksum no longer "
+                     "matches")
+        group.add(self.checksum_row)
+        self.copy_rom_row = Adw.ComboRow(
+            title="Copy the Amiga's own ROM to fast RAM",
+            model=combo(["Off"] + [f"{size} KB" for size
+                                   in bootcfg.COPY_ROM_SIZES]))
+        group.add(self.copy_rom_row)
+        #  DF0: changes places with one drive, so the three are one choice
+        #  shown as three switches: turning one on turns the others off.
         self.swapdf_row = Adw.SwitchRow(title="Swap DF0: with DF1:")
-        group.add(self.swapdf_row)
+        self.swapdf2_row = Adw.SwitchRow(title="Swap DF0: with DF2:")
+        self.swapdf3_row = Adw.SwitchRow(title="Swap DF0: with DF3:")
+        self._swap_rows = (self.swapdf_row, self.swapdf2_row, self.swapdf3_row)
+        for row in self._swap_rows:
+            row.connect("notify::active", self._on_swap_toggled)
+            group.add(row)
+        self.one_slot_row = Adw.SwitchRow(
+            title="One-slot bus protocol",
+            subtitle="PiStorm32-lite and PiStorm16 only. Slower writes to "
+                     "the chipset and to chip RAM")
+        group.add(self.one_slot_row)
         #  Kept, because an add-on can hold this switch on and has to be able
         #  to give the row its own words back afterwards.
         self._unit0_subtitle = ("Exposes the partition table and boot "
@@ -3171,8 +3227,53 @@ class ImagerWindow(Adw.ApplicationWindow):
             title="Allow the Amiga to write to the whole SD card",
             subtitle=self._unit0_subtitle)
         group.add(self.unit0_row)
+        self.sd_clock_row = Adw.SpinRow.new_with_range(
+            0, bootcfg.SD_CLOCK_RANGE[1], 1)
+        self.sd_clock_row.set_title("SD card clock (MHz)")
+        self.sd_clock_row.set_subtitle(
+            "0 keeps the driver's 50 MHz. A faster clock helps only a card "
+            "that reports high-speed support, and a marginal one corrupts "
+            "data")
+        group.add(self.sd_clock_row)
+        self.sd_low_row = Adw.SwitchRow(
+            title="Hold the SD card at low speed",
+            subtitle="Switches off the 50 MHz mode for a card that fails "
+                     "with it. The clock setting then has no effect")
+        group.add(self.sd_low_row)
+        self.sd_verbose_row = Adw.ComboRow(
+            title="SD card driver log",
+            model=combo(["Quiet", "Some detail",
+                         "Every request (for debugging)"]))
+        group.add(self.sd_verbose_row)
         self.extra_row = Adw.EntryRow(title="Additional cmdline.txt options")
         group.add(self.extra_row)
+        page.add(group)
+
+        group = Adw.PreferencesGroup(
+            title="Diagnostics",
+            description="For tracking down a fault. None of these belongs on "
+                        "a card that is just to be used.")
+        self.debug_row = Adw.SwitchRow(
+            title="Log every translated block",
+            subtitle="Writes a great deal to the serial port and slows the "
+                     "68k down")
+        group.add(self.debug_row)
+        self.async_log_row = Adw.SwitchRow(
+            title="Log from another core",
+            subtitle="Keeps the logging from slowing the 68k as much")
+        group.add(self.async_log_row)
+        self.buptest_row = Adw.SpinRow.new_with_range(
+            0, bootcfg.BUPTEST_RANGE[1], 64)
+        self.buptest_row.set_title("Bus test size (KB of chip RAM)")
+        self.buptest_row.set_subtitle(
+            "Tests the PiStorm connection at every start. 0 skips it. "
+            "Emu68 does not start if the test fails")
+        group.add(self.buptest_row)
+        self.bupiter_row = Adw.SpinRow.new_with_range(0, 1000, 1)
+        self.bupiter_row.set_title("Bus test passes")
+        self.bupiter_row.set_subtitle("0 leaves the Emu68 default. Needs a "
+                                      "bus test size")
+        group.add(self.bupiter_row)
         page.add(group)
 
         #  Settings Emu68 only gained in 1.1, and only as device tree
@@ -3849,7 +3950,22 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.group_kickstart.set_visible(task.writes_boot_partition
                                          or task.fills_drives)
 
+    def _on_swap_toggled(self, row, _param) -> None:
+        if row.get_active():
+            for other in self._swap_rows:
+                if other is not row:
+                    other.set_active(False)
+
+    def _sync_one_slot(self) -> None:
+        """Offer one-slot mode only for the build of Emu68 that reads it."""
+        variant = emu68.VARIANTS[self.variant_row.get_selected()]
+        fits = variant.key == bootcfg.ONE_SLOT_VARIANT
+        self.one_slot_row.set_sensitive(fits)
+        if not fits:
+            self.one_slot_row.set_active(False)
+
     def _on_variant_changed(self) -> None:
+        self._sync_one_slot()
         if not self._ready:
             return
         variant = emu68.VARIANTS[self.variant_row.get_selected()]
@@ -5707,7 +5823,8 @@ class ImagerWindow(Adw.ApplicationWindow):
             target, is_device = self.file_row.path, False
 
         hdmi = bootcfg.HDMI_MODES[self.hdmi_row.get_selected()]
-        overclock = {0: None, 1: True, 2: False}[self.overclock_row.get_selected()]
+        overclock = ([None] + list(bootcfg.OVERCLOCK_CHOICES))[
+            self.overclock_row.get_selected()]
         antenna = {0: None, 1: True, 2: False}[self.antenna_row.get_selected()]
         vc4 = int(self.vc4_row.get_value())
         #  The USB socket decides two things that have to agree, and they are
@@ -5734,11 +5851,26 @@ class ImagerWindow(Adw.ApplicationWindow):
             dbf_slowdown=self.dbf_row.get_active(),
             blitwait=self.blitwait_row.get_active(),
             swap_df0_with_df1=self.swapdf_row.get_active(),
+            swap_df0_with_df2=self.swapdf2_row.get_active(),
+            swap_df0_with_df3=self.swapdf3_row.get_active(),
+            cs_dist=int(self.cs_dist_row.get_value()) or None,
+            checksum_rom=self.checksum_row.get_active(),
+            debug=self.debug_row.get_active(),
+            async_log=self.async_log_row.get_active(),
+            buptest=int(self.buptest_row.get_value()) or None,
+            bupiter=int(self.bupiter_row.get_value()) or None,
+            copy_rom=([None] + list(bootcfg.COPY_ROM_SIZES))[
+                self.copy_rom_row.get_selected()],
+            one_slot=(self.one_slot_row.get_active()
+                      and self.one_slot_row.get_sensitive()),
             #  The switch, which an add-on holds on while it is chosen - so
             #  reading the switch is reading the answer either way. The builder
             #  applies the same rule, for a build driven from a saved job or
             #  the command line where there is no switch at all.
             sd_unit0_rw=self.unit0_row.get_active(),
+            sd_clock=int(self.sd_clock_row.get_value()) or None,
+            sd_low_speed=self.sd_low_row.get_active(),
+            sd_verbose=self.sd_verbose_row.get_selected() or None,
             #  No switch decides this - the machine does - and it was set only
             #  where a quick setup was assembled, never here, where the card
             #  is actually written from. So every card went out without
@@ -6691,7 +6823,9 @@ class ImagerWindow(Adw.ApplicationWindow):
             if group == options.hdmi_group and mode_id == options.hdmi_mode:
                 self.hdmi_row.set_selected(index)
                 break
-        self.overclock_row.set_selected({None: 0, True: 1, False: 2}[options.overclock])
+        self.overclock_row.set_selected(
+            ([None] + list(bootcfg.OVERCLOCK_CHOICES)).index(options.overclock)
+            if options.overclock in bootcfg.OVERCLOCK_CHOICES else 0)
         self.antenna_row.set_selected(
             {None: 0, True: 1, False: 2}[options.cm4_external_antenna])
         self.vc4_row.set_value(options.vc4_mem or 0)
@@ -6700,7 +6834,24 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.dbf_row.set_active(options.dbf_slowdown)
         self.blitwait_row.set_active(options.blitwait)
         self.swapdf_row.set_active(options.swap_df0_with_df1)
+        self.swapdf2_row.set_active(options.swap_df0_with_df2)
+        self.swapdf3_row.set_active(options.swap_df0_with_df3)
+        self.cs_dist_row.set_value(options.cs_dist or 0)
+        self.checksum_row.set_active(options.checksum_rom)
+        self.debug_row.set_active(options.debug)
+        self.async_log_row.set_active(options.async_log)
+        self.buptest_row.set_value(options.buptest or 0)
+        self.bupiter_row.set_value(options.bupiter or 0)
+        self.copy_rom_row.set_selected(
+            ([None] + list(bootcfg.COPY_ROM_SIZES)).index(options.copy_rom)
+            if options.copy_rom in bootcfg.COPY_ROM_SIZES else 0)
+        self.one_slot_row.set_active(options.one_slot)
+        self._sync_one_slot()
         self.unit0_row.set_active(options.sd_unit0_rw)
+        self.sd_clock_row.set_value(options.sd_clock or 0)
+        self.sd_low_row.set_active(options.sd_low_speed)
+        self.sd_verbose_row.set_selected(
+            min(max(options.sd_verbose or 0, 0), 2))
         self.noide_row.set_active(options.no_ide)
         standard = (options.video_standard
                     if options.video_standard in bootcfg.VIDEO_STANDARDS

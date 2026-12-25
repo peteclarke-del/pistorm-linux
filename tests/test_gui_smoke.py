@@ -828,7 +828,7 @@ def on_activate(app: ImagerApplication) -> None:
                 builder.AmigaPartitionSpec("DH1", None, "FFS-INTL", False, -128),
             ],
             boot_options=bootcfg.BootOptions(
-                hdmi_group=2, hdmi_mode=82, overclock=True,
+                hdmi_group=2, hdmi_mode=82, overclock="mild",
                 cm4_external_antenna=False, vc4_mem=64, vbr_move=True,
                 chip_slowdown=True, extra_cmdline="sd.verbose=1"),
             wifi_ssid="Amiga", wifi_password="secret", wifi_country="IE",
@@ -848,7 +848,7 @@ def on_activate(app: ImagerApplication) -> None:
         #  left over beside a card image is not carried into the build.
         check(result.hdf_image == "", "a card image task carries no drive")
         check(result.boot_options.hdmi_mode == 82, "HDMI mode survives")
-        check(result.boot_options.overclock is True, "overclock survives")
+        check(result.boot_options.overclock == "mild", "overclock survives")
         check(result.boot_options.cm4_external_antenna is False, "antenna survives")
         check(result.boot_options.vc4_mem == 64, "vc4.mem survives")
         check(result.boot_options.vbr_move and result.boot_options.chip_slowdown,
@@ -2527,7 +2527,7 @@ def on_activate(app: ImagerApplication) -> None:
               f"the quick setup keeps the WiFi settings ({quick.wifi_ssid!r})")
         check(quick.amiga_volume_name == "PiMiga",
               f"it keeps the volume name ({quick.amiga_volume_name!r})")
-        check(quick.boot_options.overclock is True
+        check(quick.boot_options.overclock == "mild"
               and quick.boot_options.swap_df0_with_df1
               and quick.boot_options.sd_unit0_rw,
               "it keeps the boot switches only a person can set")
