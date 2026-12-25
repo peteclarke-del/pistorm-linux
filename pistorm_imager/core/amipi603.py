@@ -179,6 +179,8 @@ def source_url(tag: str) -> str:
 def cache_root() -> Path:
     path = emu68.cache_dir() / "amipi603"
     path.mkdir(parents=True, exist_ok=True)
+    #  The card maker's environment is made inside it, as the user.
+    own(path, deep=False)
     return path
 
 
@@ -376,12 +378,13 @@ def _drop() -> dict:
     return {"user": int(uid), "group": gid, "extra_groups": []}
 
 
-def own(path: Path) -> None:
-    """Make ``path`` and what is under it belong to the user, as root."""
+def own(path: Path, deep: bool = True) -> None:
+    """Make ``path``, and by default what is under it, belong to the user,
+    as root."""
     if os.geteuid() != 0:
         return
     who = _drop()
-    for item in [path, *path.rglob("*")]:
+    for item in [path, *(path.rglob("*") if deep else [])]:
         try:
             os.lchown(item, who["user"], who["group"])
         except OSError:
@@ -398,8 +401,7 @@ def _env(home: Path) -> dict:
 def run_logged(argv: list[str], progress: Progress, *, cwd: Path,
                home: Path, stdin: str = "") -> None:
     """Run a command as the user, and stream what it prints into the log."""
-    progress.log("  $ " + " ".join(
-        "(secret)" if a == "--wifi-stdin" else a for a in argv))
+    progress.log("  $ " + " ".join(argv))
     proc = subprocess.Popen(
         argv, cwd=cwd, env=_env(home), stdin=subprocess.PIPE,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
