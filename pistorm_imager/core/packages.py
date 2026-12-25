@@ -131,6 +131,29 @@ HARALD_ARCHIVES = tuple(
                 f"Harald-0.1-{cpu.value[-3:]}-20261216.lha")
     for cpu in (Cpu.M68020, Cpu.M68040, Cpu.M68060))
 
+#  The licence text of each library compiled into Amelinium, which the
+#  archive keeps beside the program.
+AMELINIUM_LICENCES = (
+    "agl-LICENSE.txt", "brotli-LICENSE.txt", "dav1d-LICENSE.txt",
+    "lhasa-LICENSE.txt", "libarchive-COPYING.txt", "libavc-LICENSE.txt",
+    "libavif-LICENSE.txt", "libjxl-LICENSE.txt", "libjxl-PATENTS.txt",
+    "libwebp-LICENSE.txt", "libwebp-PATENTS.txt", "mbedtls-LICENSE.txt",
+    "videocodec-LICENSE.txt", "woff2-LICENSE.txt", "zlib-LICENSE.txt")
+
+#  The commands of AmiNetXDuo's full stack for a 68020 or better that go in
+#  C:. Left out: UpdateAmiNetXDuo, which fetches from the network, and the two
+#  tools for its own Wi-Fi driver and WirelessManager.
+AMINETXDUO_COMMANDS = (
+    "AddNetInterface", "AddNetRoute", "CheckNetConfig", "CheckNetDevice",
+    "ConfigureNetInterface", "CreateAmiNetXDuoStatusReport",
+    "DeleteNetRoute", "GetNetStatus", "NetCapture", "NetDevStats", "NetEnv",
+    "NetMeter", "NetPrefs", "NetSetup", "NetShutdown", "NetSwitch",
+    "NetTrace", "Offline", "Online", "RemoveNetInterface", "ShowNetServices",
+    "ShowNetStatus", "ShowTasks", "SyncReboot", "WatchTasks", "arp", "fetch",
+    "host", "hostname", "httpd", "iperf", "nc", "netstat", "nslookup",
+    "ping", "scp", "scp-runner", "sntp", "ssh", "telnet", "tftp",
+    "traceroute", "whois")
+
 #  The catalogue entry that provides Commodore's Installer.
 INSTALLER_KEY = "installer"
 
@@ -222,6 +245,10 @@ class Written:
     ``only_with`` names packages that must all be chosen for the file to be
     written: the same description in another stack's own format is written
     beside the first, each wanted by the stack it is for.
+
+    ``not_with`` names packages that each make the file wrong to write: a
+    file that names its driver by a bare name is found by one stack and not
+    by another, which needs the full path.
     """
 
     name: str
@@ -229,6 +256,7 @@ class Written:
     text: str
     unless: tuple[str, ...] = ()
     only_with: tuple[str, ...] = ()
+    not_with: tuple[str, ...] = ()
     #  Said in the log when the file is left out, because a file that is
     #  silently not written is the thing this project keeps finding.
     because: str = ""
@@ -236,6 +264,8 @@ class Written:
     def wanted(self, chosen: Iterable[str]) -> bool:
         installed = set(chosen)
         if not all(key in installed for key in self.only_with):
+            return False
+        if any(key in installed for key in self.not_with):
             return False
         if not self.unless:
             return True
@@ -2303,9 +2333,22 @@ CATALOGUE: list[Package] = [
                            #  The template for writing this one by hand is on
                            #  the card, in Storage/NetInterfaces.
                            unless=("lwip", "genet"),
+                           not_with=("aminetxduo",),
                            because="the stack installed here carries one "
                                    "interface at a time and the wired socket "
-                                   "is the faster of the two"),),
+                                   "is the faster of the two"),
+                   #  AmiNetXDuo looks a bare driver name up in Devs: and
+                   #  the driver is in Devs/Networks, so the file names the
+                   #  path. It brings up every interface in the drawer, the
+                   #  wired one first by its priority.
+                   Written("wifipi", "Devs/NetInterfaces",
+                           "; Written by the PiStorm imager.\n"
+                           "; The Pi's own WiFi, as installed by the"
+                           " network card package.\n"
+                           "DEVICE=DEVS:Networks/wifipi.device\n"
+                           "UNIT=0\n"
+                           "CONFIGURE=DHCP\n",
+                           only_with=("aminetxduo",))),
             source="the Emu68-tools release"),
         #  No wait for the link at boot. Emu68's WaitUntilConnected was run
         #  here before the stack, and booted where the WiFi cannot come up -
@@ -2462,6 +2505,61 @@ CATALOGUE: list[Package] = [
             OsAdvice(below='3.0',
                      why='It needs AmigaOS 3.0 or newer.',
                      source='https://aminet.net/comm/www/netsurf-m68k.readme'),
+        ),
+    ),
+    Package(
+        "amelinium", "Amelinium",
+        "A browser with its own HTML, CSS and JavaScript engine, written for "
+        "the Amiga rather than ported to it: tabs, forms, pictures, video "
+        "and PDF files, with optional plugins for ad blocking, WebP and AVIF "
+        "pictures and saved logins. It draws on a plain Workbench screen or "
+        "on one of its own, and needs no MUI.",
+        category=Category.NETWORK,
+        requires_role=(ROLE_TCP_IP_STACK,),
+        #  One archive holding a build for every system the author supports.
+        #  The 68k builds with JavaScript are the ones placed: the plain 68000
+        #  build and the Kickstart 1.3 one have no script engine, and a card
+        #  here always has a 68020 or better. The 040 and 060 builds use the
+        #  FPU, which Emu68 provides and a 68EC040 or 68LC040 does not.
+        #  The program carries its icon, the catalogues for the interface
+        #  languages, the PDF viewer the JavaScript builds open PDF files
+        #  with, and the licence of each library compiled into it.
+        download=Download(
+            "comm/www/Amelinium.lha",
+            (("Amelinium.readme", "Internet/Amelinium"),
+             ("Catalogs", "Internet/Amelinium/Catalogs"),
+             ("pdfjs", "Internet/Amelinium/pdfjs"))
+            + tuple((name, "Internet/Amelinium/Licences")
+                    for name in AMELINIUM_LICENCES),
+            cpu_items=tuple(
+                entry
+                for cpu, build in ((Cpu.M68020, "Amelinium_020_JS"),
+                                   (Cpu.M68030, "Amelinium_020_JS"),
+                                   (Cpu.M68040, "Amelinium_040_JS"),
+                                   (Cpu.M68060, "Amelinium_060_JS"))
+                for entry in ((cpu.value, build, "Internet/Amelinium"),
+                              (cpu.value, build + ".info",
+                               "Internet/Amelinium"))),
+            source="https://aminet.net/comm/www/Amelinium.readme"),
+        #  HTTPS goes through AmiSSL 5 or 6, whichever is newer on the card;
+        #  without it only http:// pages load. Its readme asks for
+        #  bsdsocket.library version 4.
+        requires=("amissl",),
+        needs_cpu=Cpu.M68020,
+        note="Installed into Internet/Amelinium: the build for the card's "
+             "processor, with JavaScript. Page scripts are off until a site "
+             "is allowed, because one advertising bundle can use all the "
+             "memory. HTTPS is encrypted but the server's certificate is "
+             "checked only if Verify certificates is switched on in "
+             "Settings. The first run with TrueType text fetches its fonts "
+             "from the network. The archive gives no licence for the "
+             "program, so it is fetched from Aminet when the card is built "
+             "and never bundled.",
+        evidence=("Internet/Amelinium/Amelinium.readme",),
+        os_advice=(
+            OsAdvice(below='2.4',
+                     why='It needs AmigaOS 2.04 or newer.',
+                     source='https://aminet.net/comm/www/Amelinium.readme'),
         ),
     ),
     Package(
@@ -2708,6 +2806,57 @@ CATALOGUE: list[Package] = [
         note="Installed into Internet/YAM, ready to run; no YAM: assign is "
              "needed. Secure mail goes through AmiSSL, installed with it.",
         evidence=("Internet/YAM/YAM",),
+    ),
+    Package(
+        "amimail", "AmiMAIL (email)",
+        "An IMAP and SMTP mail client with a ReAction window: up to five "
+        "accounts, folders kept on the server, drafts, attachments, an "
+        "address book and sign-in for Outlook.com and Hotmail. It leaves the "
+        "mail on the server rather than keeping a copy on the card.",
+        category=Category.NETWORK,
+        requires_role=(ROLE_TCP_IP_STACK,),
+        #  The free build, published on Aminet as the whole of an installer
+        #  distribution. The installer copies the program and its icon into
+        #  a drawer picked by the user, the notification sounds into
+        #  Prefs/Presets and the catalogues beside the program, which is where
+        #  the program looks for them first; the same is done here.
+        download=Download(
+            "comm/mail/AmiMAIL.lha",
+            (("AmiMAIL Free/Setup/AmiMAIL-Free", "Internet/AmiMAIL"),
+             ("AmiMAIL Free/AmiMAIL_EN.guide", "Internet/AmiMAIL/Guides"),
+             ("AmiMAIL Free/AmiMAIL_EN.guide.info",
+              "Internet/AmiMAIL/Guides"),
+             ("AmiMAIL Free/AmiMAIL_DE.guide", "Internet/AmiMAIL/Guides"),
+             ("AmiMAIL Free/AmiMAIL_DE.guide.info",
+              "Internet/AmiMAIL/Guides"),
+             ("AmiMAIL Free/Setup/Locale/Catalogs/deutsch/AmiMAIL.catalog",
+              "Internet/AmiMAIL/Catalogs/deutsch"),
+             ("AmiMAIL Free/Setup/Notifications",
+              "Prefs/Presets/Notifications")),
+            #  The archive offers two icons and its installer asks which; the
+            #  program is run by the name its icon has.
+            rename=(("AmiMAIL Free/Setup/AmiMAIL_Mason.info",
+                     "Internet/AmiMAIL", "AmiMAIL-Free.info"),),
+            source="https://aminet.net/comm/mail/AmiMAIL.readme"),
+        #  TLS goes through AmiSSL, which has to be 5.27 or newer: the
+        #  AmiSSL 5 package is that release. The program asks for a 68020,
+        #  the ReAction classes of version 44 and texteditor.gadget 15, which
+        #  AmigaOS 3.2 and 3.9 carry and 3.1 and 3.5 do not.
+        requires=("amissl",),
+        needs_cpu=Cpu.M68020,
+        note="Installed into Internet/AmiMAIL, ready to run as AmiMAIL-Free; "
+             "accounts are set up in its own Account Settings. The licence "
+             "allows use but not redistribution, so it is fetched from "
+             "Aminet when the card is built and never bundled. The system "
+             "date has to be right for the mail server's certificate to be "
+             "accepted.",
+        evidence=("Internet/AmiMAIL/AmiMAIL-Free",),
+        os_advice=(
+            OsAdvice(below='3.2', on=('3.5',),
+                     why='It needs the ReAction classes of AmigaOS 3.2 or '
+                         '3.9 and newer; 3.1 and 3.5 do not have them.',
+                     source='https://aminet.net/comm/mail/AmiMAIL.readme'),
+        ),
     ),
 
     Package(
@@ -4158,8 +4307,9 @@ CATALOGUE: list[Package] = [
                            "arprequests=8\n"
                            "requiresinitdelay=no\n"
                            "copymode=fast\n",
-                           unless=("lwip",),
-                           because="lwip-amiga reads its own format, "
+                           not_with=("lwip", "aminetxduo"),
+                           because="lwip-amiga reads its own format and "
+                                   "AmiNetXDuo wants the driver's path, "
                                    "written instead"),
                    Written("genet", "Devs/NetInterfaces",
                            "; Written by the PiStorm imager.\n"
@@ -4168,7 +4318,20 @@ CATALOGUE: list[Package] = [
                            "DEVICE=genet.device\n"
                            "UNIT=0\n"
                            "ADDRESS=DHCP\n",
-                           only_with=("lwip",))),
+                           only_with=("lwip",)),
+                   #  The same keys Roadshow reads, the driver named by its
+                   #  path because AmiNetXDuo looks a bare name up in Devs:
+                   #  only. The priority keeps the default route on the
+                   #  cable where the Wi-Fi is on the card as well.
+                   Written("genet", "Devs/NetInterfaces",
+                           "; Written by the PiStorm imager.\n"
+                           "; The Pi's own Ethernet socket, as installed by "
+                           "the network card package.\n"
+                           "DEVICE=DEVS:Networks/genet.device\n"
+                           "UNIT=0\n"
+                           "CONFIGURE=DHCP\n"
+                           "PRIORITY=10\n",
+                           only_with=("aminetxduo",))),
             source=DRIVER_STACK_SOURCE),
         #  The socket is on the Pi: a Pi 3 has a 100 Mbit port on a different
         #  controller that this driver does not drive.
@@ -4240,6 +4403,76 @@ CATALOGUE: list[Package] = [
             Clash('roadshow',
                   why="lwip-amiga replaces bsdsocket.library, so Roadshow stops working, and it overwrites Roadshow's commands in C:.",
                   source='https://github.com/rondoval/emu68-driver-stack'),
+        ),
+    ),
+    Package(
+        "aminetxduo", "AmiNetXDuo (TCP/IP stack, experimental)",
+        "An open-source TCP/IP stack with IPv6, DHCPv6, encrypted "
+        "connections and .local names, on Eclipse ThreadX NetX Duo. It "
+        "installs its own bsdsocket.library, which is what the browsers, the "
+        "FTP clients and the IRC clients open, and brings ssh, scp, fetch, "
+        "ping, iperf and a set of network tools with it. It reaches the "
+        "network through SANA-II drivers, the Pi's own among them, and brings "
+        "up every interface described in Devs/NetInterfaces.",
+        category=Category.NETWORK,
+        #  The stack for a 68020 or better: the archive holds four builds and
+        #  the one for a fast processor is the one placed, with the drivers
+        #  left to the network card packages. Its own copies of the Pi's
+        #  drivers are not used, because the card packages install the ones
+        #  this tool already tests with Roadshow and lwip-amiga. The Wi-Fi
+        #  tools are the ones that drive its own Wi-Fi driver and
+        #  WirelessManager, and the updater fetches from the network.
+        download=Download(
+            "comm/net/AmiNetXDuo.lha",
+            (("AmiNetXDuo/Libs/fat/bsdsocket.library", "Libs"),
+             ("AmiNetXDuo/Libs/fat/usergroup.library", "Libs"),
+             ("AmiNetXDuo/Libs/fat/tls.library", "Libs"),
+             ("AmiNetXDuo/Devs/Internet", "Devs/Internet"),
+             ("AmiNetXDuo/ReadMe", "Internet/AmiNetXDuo"),
+             ("AmiNetXDuo/Docs/AmiNetXDuo.guide", "Internet/AmiNetXDuo"),
+             ("AmiNetXDuo/Docs/AmiNetXDuo.guide.info",
+              "Internet/AmiNetXDuo"),
+             #  The settings window and the meter, where Workbench looks for
+             #  such tools; the commands also stay in C:.
+             ("AmiNetXDuo/C/fat/NetPrefs", "Prefs"),
+             ("AmiNetXDuo/C/fat/NetMeter", "Utilities"))
+            + tuple((f"AmiNetXDuo/C/fat/{name}", "C")
+                    for name in AMINETXDUO_COMMANDS),
+            rename=(("AmiNetXDuo/Icons/NetPrefs.info", "Prefs",
+                     "NetPrefs.info"),
+                    ("AmiNetXDuo/Icons/NetMeter.info", "Utilities",
+                     "NetMeter.info")),
+            #  Its installer writes this file and a block in User-Startup
+            #  that runs it; both are written here the same way.
+            write=(Written("Network-Startup", "S",
+                           "; $VER: Network-Startup 1.0 (PiStorm imager)\n"
+                           "; Adds every interface configured in "
+                           "DEVS:NetInterfaces/.\n"
+                           "FailAt 30\n"
+                           "C:AddNetInterface DEVS:NetInterfaces/~(#?.info) "
+                           "QUIET\n"),),
+            source="https://aminet.net/comm/net/AmiNetXDuo.readme"),
+        startup=("IF EXISTS S:Network-Startup",
+                 "   Execute S:Network-Startup",
+                 "EndIF"),
+        #  One TCP/IP stack to a card: it replaces bsdsocket.library and the
+        #  network commands of the same names in C:, as lwip-amiga and
+        #  Roadshow do.
+        role=ROLE_TCP_IP_STACK,
+        needs_cpu=Cpu.M68020,
+        note="Experimental: its author calls this the first release, and "
+             "it has not been run here with the Pi's network devices. The "
+             "Pi's Ethernet and WiFi are described in its format, naming the "
+             "genet.device and wifipi.device of the network card packages as "
+             "SANA-II drivers; its own drivers for both, and its "
+             "WirelessManager, are not installed. Installing it replaces "
+             "bsdsocket.library and the commands of the same names in C:, "
+             "and there is no undo. Open source under the MIT licence.",
+        evidence=("Libs/bsdsocket.library", "C/AddNetInterface"),
+        os_advice=(
+            OsAdvice(below='2.4',
+                     why='It needs AmigaOS 2.04 or newer.',
+                     source='https://aminet.net/comm/net/AmiNetXDuo.readme'),
         ),
     ),
     Package(

@@ -254,6 +254,41 @@ class WhatAPackageCannotWorkWithoutIsRequired(unittest.TestCase):
                                   f"requirement {need.key} does not")
 
 
+class OneFileIsWrittenOnceWhateverIsChosen(unittest.TestCase):
+    """Two files this tool writes to one place never both land on a card.
+
+    Packages write network interface files and boot scripts by name; where
+    two of them write the same name, whichever was written last would win
+    without a word, so the conditions on them have to separate every card
+    that can be built.
+    """
+
+    def test_no_card_gets_two_writers_for_one_file(self):
+        owners = {}
+        for package in CATALOGUE:
+            if package.download is None:
+                continue
+            for item in package.download.write:
+                owners.setdefault((item.destination.lower(),
+                                   item.name.lower()), []).append(
+                    (package.key, item))
+        for place, writers in owners.items():
+            if len(writers) < 2:
+                continue
+            keys = sorted({key for key, _item in writers}
+                          | {k for _key, item in writers
+                             for k in (item.only_with + item.unless
+                                       + item.not_with)})
+            for size in range(len(keys) + 1):
+                for chosen in itertools.combinations(keys, size):
+                    if packages.refused_pairs(chosen):
+                        continue
+                    wanted = [key for key, item in writers
+                              if key in chosen and item.wanted(chosen)]
+                    with self.subTest(place=place, chosen=chosen):
+                        self.assertLessEqual(len(wanted), 1, wanted)
+
+
 class RivalsAreNeverRequiredTogether(unittest.TestCase):
     def rivals(self, keys):
         seen: dict[str, str] = {}
