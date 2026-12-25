@@ -21,7 +21,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from .. import APPLICATION_NAME, __version__  # noqa: E402
-from ..core import (amigacd, amigaos, boingbag, bootaddon, bootcfg,  # noqa: E402
+from ..core import (amigacd, amigaos, amipi603, boingbag, bootaddon, bootcfg,  # noqa: E402
                     builder, content, devices,
                     distributions,
                     emu68, famios, firstboot, hdfcheck, jobs, jobshare, kickstart,
@@ -92,6 +92,9 @@ MODES = [
      "Read a card or an image into a compressed file with a checksum."),
     ("Restore a backup", builder.BuildMode.RESTORE,
      "Write a backup to a card after checking its checksum."),
+    (amipi603.LABEL, builder.BuildMode.AMIPI603,
+     "A whole card made by AmiPi603's own card maker, from your own "
+     "AmigaOS 4.1 disc and Kickstart."),
 ]
 
 FILESYSTEMS = ["PFS3", "PDS3", "FFS-INTL", "FFS", "SFS"]
@@ -115,6 +118,7 @@ STEPS = {
     "export": ("Export", "document-save-symbolic"),
     "backup": ("Backup", "media-floppy-symbolic"),
     "restore": ("Restore", "document-revert-symbolic"),
+    "amipi603": ("AmiPi603", "computer-symbolic"),
 }
 
 #  What can be done, and the steps each takes, in the order their choices
@@ -155,6 +159,12 @@ TASKS = [
      "applications-games-symbolic",
      ("amiga", "source", "storage", "packages", "options", "target",
       "review")),
+    (builder.Task.AMIPI603, amipi603.LABEL,
+     "AmigaOS 4.1 Final Edition on an A1200 with a PiStorm32-lite and a "
+     "Raspberry Pi 4, made by AmiPi603's own card maker from your own disc "
+     "and Kickstart. Preview software.",
+     "computer-symbolic",
+     ("amiga", "amipi603", "target", "review")),
     (builder.Task.AMIGA_DRIVE, "A drive for the Amiga's IDE or SCSI port",
      "Amiga drives with no boot partition: a CF card or disk for the IDE "
      "port, behind a PiStorm that boots from its own card or a real "
@@ -214,6 +224,8 @@ NEEDED_ON = (
     ("amiga", re.compile(r"(?i)kickstart")),
     ("storage", re.compile(r"(?i)partition|drives? (add|with)|fixed size|"
                            r"FFS or PFS3|^DH\d|^\w+: (image|folder) not")),
+    ("amipi603", re.compile(r"(?i)amipi603|\bISO\b|\.lha|work drive|"
+                            r"system drive|wi-fi|video mode|the image is")),
     ("source", re.compile(r"(?i)image|\.hdf|\bCD\b|workbench|ADF|floppy|"
                           r"boingbag|amigaos|nothing says what")),
 )
@@ -772,6 +784,7 @@ class ImagerWindow(Adw.ApplicationWindow):
             "export": self._page_export(),
             "backup": self._page_backup(),
             "restore": self._page_restore(),
+            "amipi603": self._page_amipi603(),
         }
         for name in STEPS:
             title, icon = STEPS[name]
@@ -917,6 +930,8 @@ class ImagerWindow(Adw.ApplicationWindow):
                     PRIMARY_SOURCES.index("pimiga"))
                 if not self._display().uses_rtg:
                     self._select_display(machines.Display.RTG_HDMI)
+            if task is builder.Task.AMIPI603:
+                self._start_amipi603()
         finally:
             self._ready = was
         #  An image already chosen decides between a card and a drive again,
@@ -1754,6 +1769,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.overclock_row.set_selected(selected)
 
     def _on_pi_changed(self) -> None:
+        self._refresh_amipi_tile()
         if hasattr(self, "overclock_row"):
             self._refresh_overclock_row()
         if not self._ready:
@@ -1843,6 +1859,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.quick_accelerator.set_sensitive(not bare)
 
     def _on_machine_changed(self) -> None:
+        self._refresh_amipi_tile()
         if not self._ready:
             return
         machine = self._machine()
@@ -2155,6 +2172,11 @@ class ImagerWindow(Adw.ApplicationWindow):
         if self._task is builder.Task.SPLIT and not config.drives_target:
             missing.insert(0, "where the Amiga drives go, on the Target step")
 
+        if config.mode is builder.BuildMode.AMIPI603:
+            #  The card maker makes the whole card: no Emu68 release, system
+            #  or software is asked for.
+            return missing
+
         if config.mode is builder.BuildMode.EXPORT:
             #  Reading drives out of an image needs an image, a folder and a
             #  tick - all of which validate() covers. It needs no Kickstart,
@@ -2392,6 +2414,204 @@ class ImagerWindow(Adw.ApplicationWindow):
         lines += list(kernel.notes)
         self.kernel_hint.set_subtitle("  ".join(lines))
         self._refresh_packages()
+
+    def _page_amipi603(self) -> Adw.PreferencesPage:
+        page = Adw.PreferencesPage()
+        group = Adw.PreferencesGroup(
+            title=amipi603.LABEL,
+            description=f"{amipi603.PREVIEW_NOTE}\n\n{amipi603.NETWORK_NOTE}"
+                        f"\n\n{amipi603.SHARE_NOTE}")
+        about = Adw.ActionRow(
+            title="AmiPi603",
+            subtitle=f"By itk80, under the {amipi603.LICENCE} licence. Its "
+                     f"card maker makes the whole card; this program's own "
+                     f"Emu68, AmigaOS 3.x layout, software, drives and "
+                     f"installers are not used.")
+        read = Gtk.Button(label="Licence", valign=Gtk.Align.CENTER)
+        read.connect("clicked", lambda b: open_uri(b, amipi603.LICENCE_URL))
+        about.add_suffix(read)
+        group.add(about)
+        self.amipi_release = Adw.ComboRow(
+            title="AmiPi603 version",
+            tooltip_text="Fetched when the card is made",
+            model=combo(["The newest release"]), use_subtitle=True)
+        self.amipi_release.connect("notify::selected",
+                                   lambda *_a: self._amipi_choice_changed())
+        group.add(self.amipi_release)
+        page.add(group)
+        self._amipi_releases: list[amipi603.Release] = []
+        self._amipi_loading = False
+
+        group = Adw.PreferencesGroup(
+            title="Your discs",
+            description="The card is made from your own AmigaOS 4.1 Final "
+                        "Edition Classic disc and a 512 KB Kickstart 3.x ROM "
+                        "(chosen on the Machine step).")
+        self.amipi_iso = FileRow(
+            "AmigaOS 4.1 FE Classic disc (.iso)",
+            filters=[("Disc images", ["*.iso", "*.ISO"])],
+            on_change=lambda _p: self._update_summary())
+        group.add(self.amipi_iso)
+        self.amipi_updates = [
+            FileRow(f"Official update {n} (.lha), optional",
+                    filters=[("OS4 updates", ["*.lha", "*.LHA"])],
+                    on_change=lambda _p: self._update_summary())
+            for n in (1, 2, 3)]
+        for row in self.amipi_updates:
+            group.add(row)
+        page.add(group)
+
+        group = Adw.PreferencesGroup(title="The card")
+        self.amipi_video = Adw.ComboRow(
+            title="Video", model=combo(["PAL", "NTSC"]), use_subtitle=True,
+            tooltip_text="PAL and NTSC differ only in the clock that HDMI "
+                         "audio uses")
+        self.amipi_video.connect("notify::selected",
+                                 lambda *_a: self._update_summary())
+        group.add(self.amipi_video)
+        self.amipi_system = Adw.SpinRow.new_with_range(
+            0, amipi603.MAX_TOTAL_MB, 256)
+        self.amipi_system.set_title("System drive (MB)")
+        self.amipi_system.set_subtitle(
+            "0 fits it to the card; 2048 MB when writing an image file")
+        self.amipi_system.connect("notify::value",
+                                  lambda *_a: self._update_summary())
+        group.add(self.amipi_system)
+        self.amipi_work = Adw.SpinRow.new_with_range(
+            0, amipi603.MAX_TOTAL_MB, 256)
+        self.amipi_work.set_title("Work drive (MB)")
+        self.amipi_work.set_subtitle(
+            f"An empty second drive; 0 for none, otherwise at least "
+            f"{amipi603.MIN_WORK_MB}")
+        self.amipi_work.connect("notify::value",
+                                lambda *_a: self._update_summary())
+        group.add(self.amipi_work)
+        self.amipi_network = Adw.ComboRow(
+            title="Network", model=combo(["Ethernet", "Wi-Fi"]),
+            use_subtitle=True)
+        self.amipi_network.connect("notify::selected",
+                                   lambda *_a: self._on_amipi_network())
+        group.add(self.amipi_network)
+        #  The Wi-Fi settings are the ones other builds use; these rows edit
+        #  them, so there is one network name and one password.
+        self.amipi_ssid = Adw.EntryRow(title="Wi-Fi network name")
+        self.amipi_ssid.connect(
+            "changed", lambda r: self.ssid_row.set_text(r.get_text()))
+        group.add(self.amipi_ssid)
+        self.amipi_psk = Adw.PasswordEntryRow(title="Wi-Fi password")
+        self.amipi_psk.connect(
+            "changed", lambda r: self.psk_row.set_text(r.get_text()))
+        group.add(self.amipi_psk)
+        self.amipi_console = Adw.SwitchRow(
+            title="Remote console",
+            subtitle=amipi603.CONSOLE_WARNING + " Leave it off unless you "
+                     "need it.")
+        self.amipi_console.connect("notify::active",
+                                   lambda *_a: self._update_summary())
+        group.add(self.amipi_console)
+        page.add(group)
+        self._on_amipi_network()
+        return page
+
+    def _on_amipi_network(self) -> None:
+        wifi = self.amipi_network.get_selected() == 1
+        self.amipi_ssid.set_visible(wifi)
+        self.amipi_psk.set_visible(wifi)
+        self._update_summary()
+
+    def _start_amipi603(self) -> None:
+        """Defaults for the task: the video standard the machine is set to,
+        and the list of releases."""
+        standard = bootcfg.VIDEO_STANDARDS[
+            min(self.video_row.get_selected(),
+                len(bootcfg.VIDEO_STANDARDS) - 1)]
+        self.amipi_video.set_selected(1 if standard == "ntsc" else 0)
+        self.amipi_ssid.set_text(self.ssid_row.get_text())
+        self.amipi_psk.set_text(self.psk_row.get_text())
+        if not self._amipi_releases and not self._amipi_loading:
+            self._amipi_loading = True
+
+            def work() -> None:
+                try:
+                    found = amipi603.fetch_releases()
+                except Exception as error:  # noqa: BLE001 - offline is fine
+                    GLib.idle_add(self._amipi_releases_loaded, [], str(error))
+                    return
+                GLib.idle_add(self._amipi_releases_loaded, found, "")
+
+            threading.Thread(target=work, daemon=True).start()
+
+    def _amipi_releases_loaded(self, found: list, error: str) -> bool:
+        self._amipi_loading = False
+        self._amipi_releases = found
+        wanted = getattr(self, "_wanted_amipi_tag", "")
+        self.amipi_release.set_model(combo(
+            ["The newest release"] + [r.display() for r in found]))
+        if error:
+            self.amipi_release.set_tooltip_text(
+                f"Releases could not be listed ({error}); the newest is "
+                f"used, or the one already in the cache")
+        for index, release in enumerate(found):
+            if release.tag == wanted:
+                self.amipi_release.set_selected(index + 1)
+        return False
+
+    def _amipi_choice_changed(self) -> None:
+        if self._amipi_releases:
+            self._wanted_amipi_tag = ""
+        self._update_summary()
+
+    def _amipi_tag(self) -> str:
+        index = self.amipi_release.get_selected() - 1
+        if 0 <= index < len(self._amipi_releases):
+            return self._amipi_releases[index].tag
+        return getattr(self, "_wanted_amipi_tag", "") \
+            if self.amipi_release.get_selected() == 0 else ""
+
+    def _amipi603_settings(self) -> dict:
+        return dict(
+            amipi603_tag=self._amipi_tag(),
+            amipi603_iso=self.amipi_iso.path,
+            amipi603_updates=[r.path for r in self.amipi_updates if r.path],
+            amipi603_video=("ntsc" if self.amipi_video.get_selected() == 1
+                            else "pal"),
+            amipi603_system_mb=int(self.amipi_system.get_value()),
+            amipi603_work_mb=int(self.amipi_work.get_value()),
+            amipi603_network=("wifi" if self.amipi_network.get_selected() == 1
+                              else "ethernet"),
+            amipi603_console=self.amipi_console.get_active())
+
+    def _apply_amipi603(self, config: builder.BuildConfig) -> None:
+        self._wanted_amipi_tag = config.amipi603_tag
+        self.amipi_iso.set_path(config.amipi603_iso)
+        for index, row in enumerate(self.amipi_updates):
+            row.set_path(config.amipi603_updates[index]
+                         if index < len(config.amipi603_updates) else "")
+        self.amipi_video.set_selected(1 if config.amipi603_video == "ntsc"
+                                      else 0)
+        self.amipi_system.set_value(config.amipi603_system_mb)
+        self.amipi_work.set_value(config.amipi603_work_mb)
+        self.amipi_network.set_selected(
+            1 if config.amipi603_network == "wifi" else 0)
+        self.amipi_console.set_active(config.amipi603_console)
+        self.amipi_ssid.set_text(config.wifi_ssid)
+        self.amipi_psk.set_text(config.wifi_password)
+
+    def _refresh_amipi_tile(self) -> None:
+        """Offer the AmiPi603 tile only where it is known to work, and say
+        why not where it is not."""
+        tile = getattr(self, "task_tiles", {}).get(builder.Task.AMIPI603)
+        if tile is None or not hasattr(self, "variant_row") \
+                or not hasattr(self, "quick_pi"):
+            return
+        variant = emu68.VARIANTS[min(self.variant_row.get_selected(),
+                                     len(emu68.VARIANTS) - 1)].key
+        reasons = amipi603.unavailable(self._machine().key, variant,
+                                       self._pi().value)
+        base = next(t[2] for t in TASKS if t[0] is builder.Task.AMIPI603)
+        tile.set_sensitive(not reasons)
+        tile.set_tooltip_text(
+            base if not reasons else f"Not offered here. {' '.join(reasons)}")
 
     def _page_amiga(self) -> Adw.PreferencesPage:
         page = Adw.PreferencesPage()
@@ -5767,6 +5987,7 @@ class ImagerWindow(Adw.ApplicationWindow):
     def _update_summary(self) -> None:
         if not self._ready:
             return
+        self._refresh_amipi_tile()
         self._refresh_suggestion()
         self._show_os_cd_options()
         #  Before anything can return early: the button names the task, not
@@ -5842,6 +6063,7 @@ class ImagerWindow(Adw.ApplicationWindow):
             builder.Task.AMIGA_DRIVE: "Build Amiga drives on",
             builder.Task.REBUILD: f"Rebuild {config.rewrite_drive} on",
             builder.Task.UPDATE: "Update the boot partition of",
+            builder.Task.AMIPI603: "Make an AmigaOS 4.1 card with AmiPi603 on",
         }.get(task, "Write")
         #  Choices that will build and probably are not what was meant: said
         #  here, where the setup is accepted, rather than discovered on the
@@ -6319,6 +6541,7 @@ class ImagerWindow(Adw.ApplicationWindow):
             wifi_ssid=self.ssid_row.get_text().strip(),
             wifi_password=self.psk_row.get_text(),
             wifi_country=self.country_row.get_text().strip() or "GB",
+            **self._amipi603_settings(),
             expand_to_fill=(self.expand_row.get_active()
                             and mode not in (builder.BuildMode.FRESH,
                                              builder.BuildMode.CUSTOMISE)),
@@ -6339,6 +6562,30 @@ class ImagerWindow(Adw.ApplicationWindow):
             return config
         steps = self._task_steps()
         blank: dict = {}
+        if self._task is builder.Task.AMIPI603:
+            #  The card maker makes the whole card, so nothing of this
+            #  program's own layout, Emu68 or software is carried across.
+            return dataclasses.replace(
+                config, install_emu68=False, package_keys=[], with_media=[],
+                against_advice=[], os_cd="", os_cd_release="",
+                os_cd_options=None, famios_licence_accepted=False,
+                boingbag_archives=[], boingbags=[], adf_folder="",
+                adf_version="", install_amigaos=False, boot_addons=[],
+                kernel_key="", emu68_archive="", release_tag="",
+                boot_only=False, amiga_only=False, drives_target="",
+                extra_partitions=[], amiga_partitions=[],
+                source_image="", hdf_image="", extra_boot_files=[],
+                installers=firstboot.DEFAULT,
+                wifi_ssid=(config.wifi_ssid
+                           if config.amipi603_network == "wifi" else ""),
+                wifi_password=(config.wifi_password
+                               if config.amipi603_network == "wifi" else ""))
+        if "amipi603" not in steps:
+            blank.update(amipi603_tag="", amipi603_iso="",
+                         amipi603_updates=[], amipi603_video="pal",
+                         amipi603_system_mb=0, amipi603_work_mb=0,
+                         amipi603_network="ethernet",
+                         amipi603_console=False)
         if "packages" not in steps:
             blank.update(package_keys=[], with_media=[], against_advice=[],
                          replace_older_software=False)
@@ -7026,6 +7273,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.repair_row.set_active(config.repair_rdb)
         self.local_zip_row.set_path(config.emu68_archive)
         self.rom_row.set_path(config.kickstart_path)
+        self._apply_amipi603(config)
         #  What is providing the processor, and the CD install.  A loaded
         #  setup that could not put these back would come up claiming a
         #  PiStorm whatever it was saved as.
