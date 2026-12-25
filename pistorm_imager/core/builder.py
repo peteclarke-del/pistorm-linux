@@ -5311,6 +5311,12 @@ def _run_amipi603(config: BuildConfig, progress: Progress) -> None:
                                    progress)
     work = Path(tempfile.mkdtemp(prefix="work-", dir=amipi603.cache_root()))
     try:
+        need = amipi603.image_size(options.system_mb, options.work_mb)
+        free = shutil.disk_usage(work).free
+        if free < need:
+            raise RuntimeError(
+                f"The card image needs {human_size(need)} in the download "
+                f"cache folder and only {human_size(free)} is free there.")
         image = amipi603.make_image(tools, options, work, progress)
         _hand_over_image(config, image, progress)
     finally:

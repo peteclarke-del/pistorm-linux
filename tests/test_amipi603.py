@@ -120,6 +120,39 @@ class Refusals(unittest.TestCase):
                                     self.problems(**changes)),
                                 self.problems(**changes))
 
+    def test_every_setting_of_the_imagers_own_card_is_refused(self):
+        base = builder.BuildConfig()
+        kept = amipi603._KEPT
+        foreign = [f.name for f in dataclasses.fields(base)
+                   if f.name not in kept
+                   and not f.name.startswith("amipi603_")]
+        self.assertGreater(len(foreign), 40)
+        for name in foreign:
+            current = getattr(base, name)
+            if isinstance(current, bool):
+                value = not current
+            elif isinstance(current, int):
+                value = current + 1
+            elif isinstance(current, str):
+                value = "x"
+            elif isinstance(current, list):
+                value = ["x"]
+            elif name == "os_cd_options":
+                value = ["x"]
+            else:
+                value = object()
+            with self.subTest(name):
+                self.assertTrue(self.problems(**{name: value}),
+                                f"{name} was ignored")
+
+    def test_the_window_can_put_the_settings_back(self):
+        config = make_config(self.dir, usb_port="x", chip_ram=2, net_mode="static",
+                             accelerator="x", package_keys=["a"])
+        self.assertTrue(amipi603.config_problems(config))
+        clean = amipi603.without_own_settings(config)
+        self.assertEqual([p for p in amipi603.config_problems(clean)
+                          if "ISO 9660" not in p], [])
+
     def test_missing_inputs_are_named(self):
         self.assertTrue(any("ISO" in p for p in
                             self.problems(amipi603_iso="")))
@@ -296,6 +329,40 @@ class FakeCardMaker(unittest.TestCase):
                 amipi603._drop()
 
 
+class Environment(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(dir="/home/pclarke/tmp/amipi603"))
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.folder = self.dir / "mkcard"
+        self.folder.mkdir()
+        (self.folder / "requirements.txt").write_text(
+            "amitools==0.10.0\npyfatfs==1.1.0  # fat\n")
+        self.base = self.dir / "base"
+        self.base.mkdir()
+
+    def test_a_missing_venv_module_names_the_package(self):
+        broken = self.dir / "py"
+        broken.write_text("#!/bin/sh\necho 'ensurepip is not available'\n"
+                          "exit 1\n")
+        broken.chmod(0o755)
+        with self.assertRaises(amipi603.AmiPiError) as caught:
+            amipi603.ensure_venv(self.folder, self.base, Log(), str(broken))
+        self.assertIn("python3-venv", str(caught.exception))
+
+    def test_a_failed_pip_names_the_network_and_packages(self):
+        fake = self.dir / "py"
+        fake.write_text(
+            "#!/bin/sh\ncase \"$*\" in\n*venv*) for d; do :; done; "
+            "mkdir -p \"$d/bin\"; cp \"$0\" \"$d/bin/python\";;\n"
+            "*pip*) echo 'no route to host'; exit 1;;\nesac\n")
+        fake.chmod(0o755)
+        with self.assertRaises(amipi603.AmiPiError) as caught:
+            amipi603.ensure_venv(self.folder, self.base, Log(), str(fake))
+        text = str(caught.exception)
+        self.assertIn("network", text)
+        self.assertIn("amitools==0.10.0, pyfatfs==1.1.0", text)
+
+
 class Build(unittest.TestCase):
     """The route from the build to the card or the output file."""
 
@@ -338,6 +405,14 @@ class Build(unittest.TestCase):
         self.assertIn("not share", text)
         self.assertEqual(list((self.dir / "cache" / "amipi603").glob(
             "work-*")), [])
+
+    def test_too_little_free_space_stops_before_the_card_maker(self):
+        usage = shutil._ntuple_diskusage(10 * MIB, 9 * MIB, MIB)
+        with mock.patch("shutil.disk_usage", return_value=usage):
+            with self.assertRaises(RuntimeError) as caught:
+                builder.run_build(make_config(self.dir), Log())
+        self.assertIn("free", str(caught.exception))
+        self.assertFalse(Path(self.dir / "out.img").exists())
 
     def test_a_card_gets_the_image_through_the_card_writer(self):
         card = self.dir / "card"

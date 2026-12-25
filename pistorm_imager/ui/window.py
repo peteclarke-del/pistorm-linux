@@ -6565,21 +6565,12 @@ class ImagerWindow(Adw.ApplicationWindow):
         if self._task is builder.Task.AMIPI603:
             #  The card maker makes the whole card, so nothing of this
             #  program's own layout, Emu68 or software is carried across.
+            config = amipi603.without_own_settings(config)
+            wifi = config.amipi603_network == "wifi"
             return dataclasses.replace(
-                config, install_emu68=False, package_keys=[], with_media=[],
-                against_advice=[], os_cd="", os_cd_release="",
-                os_cd_options=None, famios_licence_accepted=False,
-                boingbag_archives=[], boingbags=[], adf_folder="",
-                adf_version="", install_amigaos=False, boot_addons=[],
-                kernel_key="", emu68_archive="", release_tag="",
-                boot_only=False, amiga_only=False, drives_target="",
-                extra_partitions=[], amiga_partitions=[],
-                source_image="", hdf_image="", extra_boot_files=[],
-                installers=firstboot.DEFAULT,
-                wifi_ssid=(config.wifi_ssid
-                           if config.amipi603_network == "wifi" else ""),
-                wifi_password=(config.wifi_password
-                               if config.amipi603_network == "wifi" else ""))
+                config, installers=firstboot.DEFAULT,
+                wifi_ssid=config.wifi_ssid if wifi else "",
+                wifi_password=config.wifi_password if wifi else "")
         if "amipi603" not in steps:
             blank.update(amipi603_tag="", amipi603_iso="",
                          amipi603_updates=[], amipi603_video="pal",

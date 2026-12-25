@@ -451,11 +451,27 @@ def ensure_venv(folder: Path, base: Path, progress: Progress,
     home = base / "home"
     home.mkdir(exist_ok=True)
     own(home)
-    run_logged([interpreter, "-I", "-m", "venv", str(venv)], progress,
-               cwd=base, home=home)
-    run_logged([str(python_in), "-I", "-m", "pip", "install", "-r",
-                str(folder / "requirements.txt")], progress, cwd=base,
-               home=home)
+    try:
+        run_logged([interpreter, "-I", "-m", "venv", str(venv)], progress,
+                   cwd=base, home=home)
+    except AmiPiError as error:
+        raise AmiPiError(
+            "Could not make the Python environment. Install the venv "
+            "package for it (python3.12-venv or python3.11-venv, or "
+            f"python3-venv) and build again. ({error})") from None
+    packages = ", ".join(
+        line.split("#")[0].strip() for line in
+        (folder / "requirements.txt").read_text().splitlines()
+        if line.split("#")[0].strip())
+    try:
+        run_logged([str(python_in), "-I", "-m", "pip", "install", "-r",
+                    str(folder / "requirements.txt")], progress, cwd=base,
+                   home=home)
+    except AmiPiError as error:
+        raise AmiPiError(
+            f"Installing the card maker's Python packages ({packages}) "
+            f"needs the network the first time. Check the connection and "
+            f"build again. ({error})") from None
     run_logged([str(python_in), "-I", "-c",
                 "from amitools.tools import rdbtool, xdftool; "
                 "import pyfatfs"], progress, cwd=base, home=home)
@@ -698,13 +714,50 @@ _NOT_HERE = (
 )
 
 
+#  The settings an AmiPi603 build reads or that only choose where it goes.
+#  Every other setting belongs to the imager's own card.
+_KEPT = frozenset({
+    "mode", "target", "target_is_device", "cache_root", "variant",
+    "machine_key", "pi_model", "kickstart_path", "wifi_ssid",
+    "wifi_password", "installers", "install_emu68"})
+
+
+def _foreign_fields(config) -> list[str]:
+    return [f.name for f in dataclasses.fields(config)
+            if f.name not in _KEPT and not f.name.startswith("amipi603_")]
+
+
+def without_own_settings(config):
+    """``config`` with every setting of the imager's own card put back to its
+    default, for a window that carries them from other pages."""
+    base = type(config)()
+    return dataclasses.replace(
+        config, **{name: getattr(base, name) for name in _foreign_fields(config)})
+
+
+def foreign_problems(config) -> list[str]:
+    """One sentence for each setting of the imager's own card that is set."""
+    base = type(config)()
+    said = {field for field, _ in _NOT_HERE}
+    out = []
+    for field, sentence in _NOT_HERE:
+        if getattr(config, field):
+            out.append(sentence)
+    for name in _foreign_fields(config):
+        if name in said or name == "installers":
+            continue
+        if getattr(config, name) != getattr(base, name):
+            out.append(f"The setting '{name}' belongs to the imager's own "
+                       f"card and does not apply: AmiPi603 makes the "
+                       f"whole card.")
+    return out
+
+
 def config_problems(config) -> list[str]:
     """Everything about an AmiPi603 build that stops it."""
     problems = unavailable(config.machine_key, config.variant,
                            config.pi_model)
-    for field, sentence in _NOT_HERE:
-        if getattr(config, field):
-            problems.append(sentence)
+    problems += foreign_problems(config)
     if config.installers != "now":
         problems.append("A first-boot or installer choice does not apply: "
                         "the card boots a finished system.")
@@ -732,7 +785,8 @@ def config_problems(config) -> list[str]:
         problems.append("The network is ethernet or Wi-Fi.")
     if config.amipi603_network == "wifi":
         if not config.wifi_ssid or not config.wifi_password:
-            problems.append("Wi-Fi needs a network name and a password.")
+            problems.append("Wi-Fi needs a network name and a password "
+                            "(a saved job does not keep the password).")
         else:
             for what, value in (("network name", config.wifi_ssid),
                                 ("password", config.wifi_password)):
