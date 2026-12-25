@@ -662,3 +662,119 @@ def make_image(tools: Tools, options: Options, work: Path,
     return output
 
 
+# ------------------------------------------------------------- validation
+
+#  Settings that belong to the imager's own card, and so mean nothing here.
+#  Each is refused, with the sentence, rather than ignored.
+_NOT_HERE = (
+    ("package_keys", "Software packages do not apply: AmiPi603 makes the "
+     "whole card."),
+    ("boot_addons", "Boot partition add-ons do not apply: AmiPi603 makes "
+     "the boot partition."),
+    ("os_cd", "An AmigaOS 3.x disc does not apply: the card boots "
+     "AmigaOS 4.1."),
+    ("install_amigaos", "Installing AmigaOS 3.x from floppy images does not "
+     "apply."),
+    ("adf_folder", "Workbench floppy images do not apply."),
+    ("kernel_key", "An Emu68 kernel does not apply: AmiPi603 brings its "
+     "own."),
+    ("emu68_archive", "An Emu68 archive does not apply: AmiPi603 brings "
+     "its own."),
+    ("emu68_prepared_dir", "An Emu68 folder does not apply."),
+    ("release_tag", "An Emu68 release does not apply: AmiPi603 brings its "
+     "own."),
+    ("drives_target", "A second target for the drives does not apply."),
+    ("boot_only", "A boot card only does not apply."),
+    ("amiga_only", "Drives only do not apply."),
+    ("boingbag_archives", "BoingBags do not apply."),
+    ("famios_licence_accepted", "FamiOS does not apply: it is for "
+     "AmigaOS 3.2."),
+    ("source_image", "A source image does not apply."),
+    ("hdf_image", "An Amiga hard disk image does not apply."),
+    ("extra_boot_files", "Extra boot files do not apply."),
+    ("output_hdf", "A drive image output does not apply."),
+)
+
+
+def config_problems(config) -> list[str]:
+    """Everything about an AmiPi603 build that stops it."""
+    problems = unavailable(config.machine_key, config.variant,
+                           config.pi_model)
+    for field, sentence in _NOT_HERE:
+        if getattr(config, field):
+            problems.append(sentence)
+    if config.installers != "now":
+        problems.append("A first-boot or installer choice does not apply: "
+                        "the card boots a finished system.")
+    if not config.target:
+        problems.append("No target selected.")
+    if not config.amipi603_iso:
+        problems.append("No AmigaOS 4.1 FE Classic ISO chosen.")
+    elif not Path(config.amipi603_iso).is_file():
+        problems.append(f"ISO not found: {config.amipi603_iso}")
+    else:
+        problems += iso_problems(config.amipi603_iso)
+    if not config.kickstart_path:
+        problems.append("No Kickstart chosen: AmiPi603 needs a 512 KB "
+                        "Kickstart 3.x ROM.")
+    else:
+        problems += kickstart_problems(config.kickstart_path)
+    for update in config.amipi603_updates:
+        if not Path(update).is_file():
+            problems.append(f"Update not found: {update}")
+        elif not update.lower().endswith(".lha"):
+            problems.append(f"{Path(update).name} is not an .lha update.")
+    if config.amipi603_video not in VIDEO:
+        problems.append("The video mode is PAL or NTSC.")
+    if config.amipi603_network not in NETWORKS:
+        problems.append("The network is ethernet or Wi-Fi.")
+    if config.amipi603_network == "wifi":
+        if not config.wifi_ssid or not config.wifi_password:
+            problems.append("Wi-Fi needs a network name and a password.")
+        else:
+            for what, value in (("network name", config.wifi_ssid),
+                                ("password", config.wifi_password)):
+                if value != value.strip() or "," in value \
+                        or not all(32 <= ord(c) < 127 for c in value):
+                    problems.append(f"Wi-Fi {what}: use plain ASCII without "
+                                    f"commas or leading or trailing spaces.")
+            if not 8 <= len(config.wifi_password) <= 63:
+                problems.append("The Wi-Fi password is 8 to 63 characters.")
+    elif config.wifi_ssid or config.wifi_password:
+        problems.append("A Wi-Fi network was given but the network is "
+                        "ethernet.")
+    return problems
+
+
+def config_concerns(config) -> list[str]:
+    out = [PREVIEW_NOTE, SHARE_NOTE]
+    if config.amipi603_console:
+        out.append(CONSOLE_WARNING)
+    if config.amipi603_network == "wifi":
+        out.append("Joining Wi-Fi is unverified upstream; use ethernet if "
+                   "the card does not get online.")
+    return out
+
+
+def options_of(config, card: int | None) -> Options:
+    system, work = fitted_sizes(card, config.amipi603_system_mb,
+                                config.amipi603_work_mb)
+    wifi = ((config.wifi_ssid, config.wifi_password)
+            if config.amipi603_network == "wifi" else None)
+    return Options(config.amipi603_iso, config.kickstart_path,
+                   config.amipi603_video, system, work,
+                   config.amipi603_network, config.amipi603_console,
+                   tuple(config.amipi603_updates), wifi)
+
+
+def summary(tools: Tools, options: Options) -> list[str]:
+    """What the card was made from, for the build's summary."""
+    return [
+        f"AmiPi603 {tools.release} ({LICENCE}, preview software), "
+        f"{options.video.upper()} video, system {options.system_mb} MB"
+        + (f", Work {options.work_mb} MB" if options.work_mb else ""),
+        f"  artifacts sha256 {tools.artifacts_sha256}",
+        f"  card maker source sha256 {tools.source_sha256}",
+        PREVIEW_NOTE,
+        SHARE_NOTE,
+    ]
