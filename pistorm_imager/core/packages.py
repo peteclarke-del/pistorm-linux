@@ -1886,6 +1886,34 @@ CATALOGUE: list[Package] = [
         note="Unpacked into Utilities/SysInfo, ready to run.",
     ),
     Package(
+        "xsysinfo", "xSysInfo",
+        "An open source rewrite of SysInfo: CPU, chipset, boards and "
+        "system software, memory, floppy and disk speeds, and a report that "
+        "can be written to a file from the Shell.",
+        category=Category.EXTRAS,
+        #  BSD 2-Clause. Its installer copies the program, its icons, the
+        #  translations and the licences into one drawer, and identify.library
+        #  to LIBS:. The library comes from the identify package instead,
+        #  which is the newer build.
+        download=Download(
+            "util/moni/xSysInfo.lha",
+            (("xSysInfo-0.12.0/xSysInfo", "Utilities/xSysInfo"),
+             ("xSysInfo-0.12.0/xSysInfo.info", "Utilities/xSysInfo"),
+             ("xSysInfo-0.12.0/Catalogs", "Utilities/xSysInfo/Catalogs"),
+             ("xSysInfo-0.12.0/readme.txt", "Utilities/xSysInfo"),
+             ("xSysInfo-0.12.0/readme.txt.info", "Utilities/xSysInfo"),
+             ("xSysInfo-0.12.0/LICENSE", "Utilities/xSysInfo"),
+             ("xSysInfo-0.12.0/Identify.LICENSE", "Utilities/xSysInfo")),
+            #  The archive's drawer icon, which the drawer takes its name
+            #  from.
+            rename=(("xSysInfo-0.12.0.info", "Utilities",
+                     "xSysInfo.info"),)),
+        requires=("identify",),
+        note="In Utilities/xSysInfo, ready to run. It does not replace "
+             "SysInfo, and the two can both be on a card.",
+        evidence=("Utilities/xSysInfo/xSysInfo",),
+    ),
+    Package(
         "snoopdos", "SnoopDos",
         "Shows what a program is looking for and failing to find. The first "
         "thing to reach for when something will not start.",
@@ -2567,6 +2595,64 @@ CATALOGUE: list[Package] = [
         ),
     ),
     Package(
+        "bebboget", "bebboget",
+        "Fetches a file from an https address on the Shell's command line, "
+        "with its own TLS 1.3, so it needs no SSL library. A small, quick "
+        "downloader for scripts.",
+        category=Category.NETWORK,
+        requires_role=(ROLE_TCP_IP_STACK,),
+        #  GPL 3 or later. One build per processor; its installer picks the
+        #  040 build for a 68040, which is what Emu68 provides, and installs
+        #  it as bebboget with the two helpers beside it in C:.
+        download=Download(
+            "comm/net/bebboget.lha",
+            (("bebboget/installcerts", "C"),
+             ("bebboget/bebborand", "C")),
+            rename=(("bebboget/bebboget040", "C", "bebboget"),)),
+        note="It ships no root certificates. To add them, run: bebboget "
+             "--sloppy -o RAM:cacert.pem https://curl.se/ca/cacert.pem and "
+             "then installcerts RAM:cacert.pem. Run bebborand now and then "
+             "to refresh its random seed.",
+        evidence=("C/bebboget",),
+    ),
+    Package(
+        "nfshandler", "Network drives (NFS)",
+        "Opens a folder exported by a Linux machine or a NAS over NFS "
+        "version 3 as an Amiga drive. It carries a window to find servers "
+        "and set up the drive, and an example mountlist.",
+        category=Category.NETWORK,
+        requires_role=(ROLE_TCP_IP_STACK,),
+        #  LGPL 2.1, one archive for every system; its installer takes the
+        #  OS3 drawer on AmigaOS 3. It asks about NFSPrefs and the test
+        #  tools separately and offers the mountlist in Storage, where
+        #  nothing mounts it at boot with the placeholder server still in
+        #  it; the same is done here. NFSPrefs is the one program that
+        #  needs MUI. The documentation is not copied.
+        download=Download(
+            "comm/net/nfs-handler.lha",
+            (("nfs-handler/OS3/L/nfs-handler", "L"),
+             ("nfs-handler/OS3/C/NFSDismount", "C"),
+             ("nfs-handler/OS3/Tools/nfsls", "C"),
+             ("nfs-handler/OS3/Tools/NotifyTest", "C"),
+             ("nfs-handler/OS3/Storage/DOSDrivers/NFS0",
+              "Storage/DOSDrivers"),
+             ("nfs-handler/OS3/Storage/DOSDrivers/NFS0.info",
+              "Storage/DOSDrivers"),
+             ("nfs-handler/NFSPrefs", "Prefs"),
+             ("nfs-handler/NFSPrefs.info", "Prefs"))),
+        requires=("mui",),
+        needs_cpu=Cpu.M68020,
+        note="Edit the Startup line in Storage/DOSDrivers/NFS0 to name your "
+             "server and export, or use NFSPrefs, then double click NFS0. "
+             "Needs a TCP/IP stack.",
+        evidence=("L/nfs-handler",),
+        os_advice=(
+            OsAdvice(below='3.1',
+                     why='It needs AmigaOS 3.1 or newer.',
+                     source='https://aminet.net/comm/net/nfs-handler.readme'),
+        ),
+    ),
+    Package(
         "yam", "YAM (email)",
         "An email client: POP3 and SMTP over secure connections, with "
         "folders, filters, an address book and spam filtering. The one Amiga "
@@ -3041,21 +3127,34 @@ CATALOGUE: list[Package] = [
     ),
     Package(
         "dopus5", "Directory Opus 5 (Magellan)",
-        "The two-pane file manager, in the version GPSoftware released as open "
-        "source: listers, buttons, filetypes, FTP and archive browsing. It can "
-        "replace the Workbench desktop, though it is not set to.",
+        "The two-pane file manager, released as open source by GPSoftware and "
+        "continued since: listers, buttons, filetypes, FTP and archive "
+        "browsing. It can replace the Workbench desktop, though it is not "
+        "set to.",
         category=Category.FILES,
-        #  5.91, the last 68k build anybody has published.  Opus 4 is the
-        #  separate "dopus4ng" package: Aminet's 4.18.22 is the AmigaOS 4
-        #  port, but the 4.2x line continues the 68k original.  Opus 5 is one
-        #  drawer that assigns DOPUS5: to itself when it starts and opens its
-        #  library from there, so nothing has to go into the system drawers.
-        download=Download("util/dopus/Dopus5_91_os3.lha",
-                          (("Dopus5", "Programs/Dopus5"),)),
+        #  5.107, AROS Public License 1.1, for a 68020 or newer. Opus 4 is
+        #  the separate "dopus4ng" package: Aminet's 4.18.22 is the AmigaOS 4
+        #  port, but the 4.2x line continues the 68k original. Its installer
+        #  copies the DOpus5 drawer, and with the default answers writes an
+        #  assign and a command path into User-Startup. Opus 5 assigns
+        #  DOPUS5: to itself when it starts, but ARexx scripts and the
+        #  commands in DOpus5:C need the assign without it. The installer's
+        #  other choices - Workbench replacement, the MagicWB images and the
+        #  translations - are left to a person to run it for.
+        download=Download("util/dopus/DOpus5_os3.lha",
+                          (("DOpus5", "Programs/DOpus5"),
+                           ("DOpus5.info", "Programs"))),
         needs_cpu=Cpu.M68020,
-        note="Installed into Programs/Dopus5. It is not started at boot; drag "
+        startup=("Assign DOpus5: SYS:Programs/DOpus5",
+                 "Path DOpus5:C ADD"),
+        note="Installed into Programs/DOpus5. It is not started at boot; drag "
              "DirectoryOpus into WBStartup to have it run every time.",
-        evidence=("Programs/Dopus5/DirectoryOpus",),
+        evidence=("Programs/DOpus5/DirectoryOpus",),
+        os_advice=(
+            OsAdvice(below='3.1',
+                     why='It needs AmigaOS 3.1 or newer.',
+                     source='https://aminet.net/util/dopus/DOpus5_os3.readme'),
+        ),
     ),
     Package(
         "dopus4ng", "Directory Opus 4",
