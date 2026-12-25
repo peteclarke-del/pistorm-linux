@@ -304,6 +304,9 @@ class Download:
     #  other people's hardware still needs one for the machine being built.
     write: tuple[Written, ...] = ()
     made: tuple[Made, ...] = ()
+    #  The download is one file rather than an archive, and is placed as it
+    #  is: ``items`` names it by its file name.
+    plain: bool = False
     #  (path inside the archive, destination, name on the card). For an
     #  archive that ships one binary per processor: the card wants the one
     #  its machine has, under the name the icon launches.
@@ -346,6 +349,10 @@ class Download:
     #  ships its libraries for the 68020 to 68040 and for the 68060 this way,
     #  and its installer asks which to copy.
     cpu_items: tuple[tuple[str, str, str], ...] = ()
+    #  ``rename`` entries for the machine's processor, as ``(a machines.Cpu
+    #  value, path inside the archive, destination, name on the card)``: the
+    #  icon of a per-processor drawer that is placed under another name.
+    cpu_rename: tuple[tuple[str, str, str, str], ...] = ()
     #  A publisher that keeps only its newest few builds under one release:
     #  ``path`` is then that release's GitHub API address and this is a
     #  regular expression for the file wanted from it. The newest file that
@@ -407,8 +414,13 @@ class Download:
             chosen = tuple((inside, destination)
                            for value, inside, destination in self.cpu_items
                            if value == pick)
+            named = tuple((inside, destination, name)
+                          for value, inside, destination, name
+                          in self.cpu_rename if value == pick)
             return dataclasses.replace(self, items=self.items + chosen,
-                                       cpu_items=()).for_cpu(cpu)
+                                       rename=self.rename + named,
+                                       cpu_items=(),
+                                       cpu_rename=()).for_cpu(cpu)
         if not self.per_cpu:
             return self
         for value, path in self.per_cpu:
@@ -638,6 +650,11 @@ class Package:
     #  that carries no version for anything to read - so an unknown version is
     #  allowed through and reported rather than refused.
     min_emu68: tuple[int, ...] = ()
+    #  ``(config.txt key, smallest value)``: settings the card's config.txt
+    #  must hold at least this for the package to work, raised when it is
+    #  lower or absent and left alone when it is higher.  Only whole numbers
+    #  are compared.
+    config_minimums: tuple[tuple[str, int], ...] = ()
     #  The processor this needs.  Everything that can reach the packages which
     #  set it runs on Emu68, so it cannot refuse a real configuration today;
     #  it is here because it is the actual requirement, and the day a profile
@@ -669,6 +686,9 @@ class Package:
     #  already; this is for the ones that name neither - the Pi's WiFi,
     #  the Pi's clock, Emu68's own tools.
     emu68_only: bool = False
+    #  Puts the RTG driver, Emu68's VideoCore.card, on the card itself, so the
+    #  copy that otherwise follows the Emu68 release is not written over it.
+    supplies_rtg_card: bool = False
 
     def suits(self, chipset: Chipset, display: Display, *,
               pi: Pi | None = None, cpu: Cpu | None = None,
@@ -2706,21 +2726,22 @@ CATALOGUE: list[Package] = [
         "Stephane Tavenard's MPEG audio decoder. AmigaAMP plays MP3 through it, "
         "and RiVA decodes the sound of a video with it.",
         category=Category.SYSTEM,
-        #  One archive, six 68k builds side by side - 020, 040 and 060, each with
-        #  and without the FPU - and programs open it by the plain name.  The
-        #  68040 FPU build is the one that matches what Emu68 presents: a 68040
-        #  with an FPU, which is on unless a card is booted with nofpu, and this
-        #  tool never writes that.  Its own readme calls the FPU builds the more
-        #  accurate ones.  The PPC builds are ELF and never reach the card.
-        download=Download("util/libs/mpega_library.lha",
-                          rename=(("mpega_library/libs/mpega040FPU.library",
+        #  Version 3 is one 68020 library in three flavours, none needing an
+        #  FPU, so there is no build to pick per processor.  The -hifi one
+        #  decodes at higher precision and follows the player's quality,
+        #  mono, volume and loudness-tag settings; it costs about half as
+        #  much CPU again as -bugfix, which a Pi has to spare.  The flavour
+        #  that ignores the player's settings is left behind.  Programs open
+        #  the library by the plain name.
+        download=Download("util/libs/mpega_library_3.lha",
+                          rename=(("mpega_library_3/mpega.library-hifi",
                                    "Libs", "mpega.library"),)),
-        needs_cpu=Cpu.M68040,
+        needs_cpu=Cpu.M68020,
         support_only=True,
         os_advice=(
             OsAdvice(below='3.0',
                      why='It needs AmigaOS 3.0 or newer.',
-                     source='https://aminet.net/util/libs/mpega_library.readme'),
+                     source='https://aminet.net/util/libs/mpega_library_3.readme'),
         ),
     ),
     Package(
@@ -2764,7 +2785,6 @@ CATALOGUE: list[Package] = [
         #  plays nothing in MP3 without mpega and nothing in WAV without
         #  sndfile, and it talks to the sound hardware only through AHI.
         requires=("ahi", "asyncio", "mpegalib", "sndfile", "classact"),
-        #  The mpega.library put on the card is the 68040 build.
         needs_cpu=Cpu.M68040,
         note="Installed into Audio/AmigaAMP3. Its plain window and its "
              "preferences are drawn with ReAction, which ClassAct supplies on "
@@ -2774,6 +2794,43 @@ CATALOGUE: list[Package] = [
             OsAdvice(below='3.1',
                      why='It needs AmigaOS 3.1 or newer.',
                      source='https://aminet.net/mus/play/AmigaAMP3-68k.readme'),
+        ),
+    ),
+    Package(
+        "lumiamp", "LumiAMP",
+        "A music player with internet radio and a station search: MP3 "
+        "through mpega.library, and AAC, FLAC, Ogg and tracker modules when "
+        "their optional libraries are installed. Output goes through AHI or "
+        "straight to Paula.",
+        category=Category.MEDIA,
+        #  It runs from the drawer it sits in and finds its catalogs, guides
+        #  and visualisation plugins there, so the drawer is placed as it
+        #  ships.  The Installer script and its icon only copy the same files
+        #  somewhere else and check for the libraries, which are packages
+        #  here.
+        download=Download(
+            "mus/play/LumiAMP.lha",
+            (("LumiAMP/LumiAMP", "Audio/LumiAMP"),
+             ("LumiAMP/LumiAMP.info", "Audio/LumiAMP"),
+             ("LumiAMP/Catalogs", "Audio/LumiAMP/Catalogs"),
+             ("LumiAMP/Help", "Audio/LumiAMP/Help"),
+             ("LumiAMP/Plugins", "Audio/LumiAMP/Plugins"),
+             ("LumiAMP/Readme", "Audio/LumiAMP"),
+             ("LumiAMP/Readme.info", "Audio/LumiAMP"),
+             ("LumiAMP.info", "Audio"))),
+        #  Its readme: MUI 3.8, NList.mcc ("without it LumiAMP will not start"),
+        #  mpega.library for MP3 and codesets.library for tag text.
+        requires=("mui", "mcc_nlist", "mpegalib", "codesets"),
+        needs_cpu=Cpu.M68020,
+        note="Installed into Audio/LumiAMP. Internet radio, the station "
+             "search and the update check need a TCP/IP stack, and https "
+             "streams need AmiSSL as well; playing files needs neither. "
+             "The AAC, FLAC, Ogg Vorbis and Opus decoders are separate "
+             "libraries and are not installed.",
+        os_advice=(
+            OsAdvice(below='3.1',
+                     why='It needs AmigaOS 3.1 or newer.',
+                     source='https://aminet.net/mus/play/LumiAMP.readme'),
         ),
     ),
     Package(
@@ -2803,6 +2860,59 @@ CATALOGUE: list[Package] = [
         note="Installed into Programs/RiVA. It plays MPEG-1 only; anything "
              "newer has to be converted first, and its guide gives the ffmpeg "
              "settings. Start it with DISPLAY=HICOLOR on an RTG screen.",
+    ),
+    Package(
+        "mintvid", "MintVID",
+        "A video player for accelerated 68k Amigas and the PiStorm: "
+        "Cinepak, MPEG-1 and 2, MPEG-4, WMV, DV and H.264 from files, HTTP "
+        "and HLS streams, IPTV lists and YouTube, on a native screen or "
+        "through RTG. On a PiStorm it can decode H.264 on the Pi's "
+        "VideoCore.",
+        category=Category.MEDIA,
+        #  One archive with a build per processor, each in a drawer of its
+        #  own holding the player, both GUIs, the decoder and the YouTube and
+        #  IPTV browsers.  The drawer for the card's processor is placed as
+        #  Programs/MintVID, so a card never carries three copies.  The
+        #  68040 drawer is the one its readme names for Emu68, and the only
+        #  one with mrberry, the VideoCore player.  The 68020 drawer is
+        #  untested by its author and left behind; the player asks for a
+        #  68030.  berryvp.library is mrberry's helper and sits in LIBS:.
+        download=Download(
+            "gfx/show/MintVID.lha",
+            (("MintVID.readme", "Programs/MintVID"),
+             ("CHANGELOG.txt", "Programs/MintVID"),
+             #  MIT for MintVID and for the PiStorm player, GPL-2.0 for the
+             #  libmpeg2 and AC-3 code linked into the decoder: the licence
+             #  notices travel with the binaries.
+             ("LICENSES", "Programs/MintVID/LICENSES"),
+             ("PiStorm/ReadMe-PiStorm", "Programs/MintVID"),
+             ("PiStorm/Libs/berryvp.library", "Libs")),
+            cpu_items=tuple(
+                (cpu.value, f"MintVID{build}", "Programs/MintVID")
+                for cpu, build in ((Cpu.M68030, "030"), (Cpu.M68040, "040"),
+                                   (Cpu.M68060, "060"))),
+            #  The drawer's icon sits beside the drawer, under the name the
+            #  drawer has on the card.
+            cpu_rename=tuple(
+                (cpu.value, f"MintVID{build}.info", "Programs", "MintVID.info")
+                for cpu, build in ((Cpu.M68030, "030"), (Cpu.M68040, "040"),
+                                   (Cpu.M68060, "060")))),
+        #  Online features, YouTube and IPTV over HTTPS, go through AmiSSL 5.
+        requires=("amissl",),
+        needs_cpu=Cpu.M68030,
+        #  Its readme: the Pi's video decoder cannot start without gpu_mem=64
+        #  or more in config.txt.
+        config_minimums=(("gpu_mem", 64),),
+        note="Installed into Programs/MintVID. Streams and YouTube need a "
+             "TCP/IP stack as well as AmiSSL. For H.264 on the Pi's "
+             "VideoCore, start the 040 build and pick PiStorm (VideoCore); "
+             "gpu_mem is raised to 64 MB in config.txt for it, and its "
+             "author asks for 128 MB or more on a CM4.",
+        os_advice=(
+            OsAdvice(below='3.0',
+                     why='It needs AmigaOS 3.0 or newer.',
+                     source='https://aminet.net/gfx/show/MintVID.readme'),
+        ),
     ),
     Package(
         "frogger", "Frogger NG",
@@ -3104,6 +3214,47 @@ CATALOGUE: list[Package] = [
         ),
     ),
     Package(
+        "amiquake2", "AmiQuake II",
+        "Quake II on the Pi's HDMI: NovaCoder's port of Yamagi Quake II with "
+        "qbism's renderer. Brings the engine only; the game's own data "
+        "files are the player's to supply.",
+        category=Category.GAMES,
+        #  The RTG build, 3.09.  Its readme asks for an RTG screen in a
+        #  32-bit mode, a PiStorm with a Pi 4 or better and AHI.  The
+        #  source zip, the HTML manual of 121 files, a sample screenshot and the
+        #  empty save slots stay behind; the engine's licence and readme are
+        #  kept.  baseq2 is made with its settings file so that pak0.pak has
+        #  a drawer to go into.
+        download=Download(
+            "game/shoot/AmiQuake2_RTG.lha",
+            (("AmiQuake2/AmiQuake2", "Games/AmiQuake2"),
+             ("AmiQuake2/AmiQuake2.info", "Games/AmiQuake2"),
+             ("AmiQuake2/AmiQuake2.readme", "Games/AmiQuake2"),
+             ("AmiQuake2/q_console.txt", "Games/AmiQuake2"),
+             ("AmiQuake2/baseq2/config.cfg", "Games/AmiQuake2/baseq2"),
+             ("AmiQuake2/baseq2.info", "Games/AmiQuake2"),
+             ("AmiQuake2/baseq2/music/place_music_files_here.txt",
+              "Games/AmiQuake2/baseq2/music"),
+             ("AmiQuake2/docs/README.txt", "Games/AmiQuake2/docs"),
+             ("AmiQuake2/docs/LICENSE.txt", "Games/AmiQuake2/docs"),
+             ("AmiQuake2.info", "Games"))),
+        requires=("ahi", "picasso96"),
+        rtg_only=True,
+        needs_cpu=Cpu.M68040,
+        note="Installed into Games/AmiQuake2. The game's data is not "
+             "included: copy pak0.pak, and the other .pak files, from your "
+             "own copy of Quake II or its demo into "
+             "Games/AmiQuake2/baseq2. Its author asks for a 32-bit screen "
+             "mode, a Raspberry Pi 4 or better and AHI 4.18, since later "
+             "versions are too slow. Music needs the digital music packs, "
+             "which are not installed.",
+        os_advice=(
+            OsAdvice(below='3.1',
+                     why='It needs AmigaOS 3.1 or newer.',
+                     source='https://aminet.net/game/shoot/AmiQuake2_RTG.readme'),
+        ),
+    ),
+    Package(
         "quake_shareware", "Quake shareware episode",
         "Dimension of the Doomed: the first episode of Quake as id Software "
         "released it free, version 1.06, fetched from id's archive with its "
@@ -3124,6 +3275,30 @@ CATALOGUE: list[Package] = [
         needs_cpu=Cpu.M68040,
         note="id's shareware licence allows it to be installed and played for "
              "free; it does not allow a card carrying it to be sold.",
+    ),
+    Package(
+        "videocore15", "VideoCore.card 1.5",
+        "Emu68's RTG driver, version 1.5, as published with the Emu68 1.1 "
+        "beta. Emu68 1.1 refuses the older driver.",
+        category=Category.SYSTEM,
+        #  An asset of a GitHub pre-release, looked up by tag rather than
+        #  named by address.  It is the card Emu68 1.1 asks for, "version
+        #  1.5", and is placed where Picasso96 looks for its board drivers.
+        download=Download(
+            "https://api.github.com/repos/michalsc/Emu68/releases/tags/"
+            "v1.1.0-beta.1",
+            (("VideoCore.card", "Libs/Picasso96"),),
+            asset=r"VideoCore\.card", plain=True,
+            source="https://github.com/michalsc/Emu68/releases"),
+        requires=("picasso96",),
+        after=("picasso96",),
+        rtg_only=True,
+        min_emu68=(1, 1, 0),
+        supplies_rtg_card=True,
+        emu68_only=True,
+        note="Off unless chosen: the build otherwise adds the driver that "
+             "matches the Emu68 release it installs. Choosing this one puts "
+             "this version in its place.",
     ),
     Package(
         "dopus5", "Directory Opus 5 (Magellan)",
@@ -4165,6 +4340,18 @@ def depends_on(other: str, key: str, chosen: Iterable[str],
                     == package.role for c in rest if c != other)
 
 
+def config_minimums(keys: Iterable[str]) -> dict[str, int]:
+    """The largest minimum each config.txt setting is given by ``keys``."""
+    out: dict[str, int] = {}
+    for key in keys:
+        package = CATALOGUE_BY_KEY.get(key)
+        if package is None:
+            continue
+        for setting, smallest in package.config_minimums:
+            out[setting] = max(smallest, out.get(setting, smallest))
+    return out
+
+
 def expand(keys: Iterable[str],
            release: tuple[int, ...] | None = None,
            have: Iterable[str] = ()) -> list[str]:
@@ -4505,6 +4692,16 @@ def embedded_archive(path: Path) -> Path | None:
     out = cache_dir() / (path.stem + "-payload.lha")
     out.write_bytes(data[starts[1]:])
     return out
+
+
+def _placed_as_is(path: Path) -> Path:
+    """A folder holding a downloaded single file, for ``items`` to name."""
+    folder = cache_dir() / (path.name + ".unpacked")
+    folder.mkdir(parents=True, exist_ok=True)
+    copy = folder / path.name
+    if not copy.exists() or copy.stat().st_mtime < path.stat().st_mtime:
+        shutil.copy2(path, copy)
+    return folder
 
 
 def unpack(archive: Path, progress: Progress) -> Path | None:
@@ -4880,7 +5077,8 @@ def fetch(package: Package, progress: Progress,
     if archive is None:
         return []
     download = package.archive(cpu, kernel)
-    root = unpack(archive, progress)
+    root = _placed_as_is(archive) if download.plain \
+        else unpack(archive, progress)
     if root is not None and download.inner:
         root = _unpack_inner(package, root, download.inner, progress)
     if root is None:
@@ -5068,6 +5266,11 @@ def _icons_for(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
             continue
         icon = path.with_name(path.name + ".info")
         if not icon.is_file():
+            continue
+        #  A drawer placed under another name, whose icon is already supplied
+        #  under that name, does not also get its own inside it.
+        parent, _, leaf = destination.rpartition("/")
+        if path.is_dir() and f"{parent}/{leaf}.info".lower() in placed:
             continue
         #  A drawer placed *as* a destination - "AWeb_APL" copied to
         #  "Programs/AWeb_APL" - has its icon one level up, beside the drawer.

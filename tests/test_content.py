@@ -562,7 +562,8 @@ class NiceToHaves(unittest.TestCase):
     def test_media_and_extras_are_offered_as_their_own_groups(self):
         for category, expected in ((packages.Category.MEDIA,
                                     {"amplifier", "hippoplayer",
-                                     "digibooster", "ahi", "amigaamp",
+                                     "digibooster", "ahi", "amigaamp", "lumiamp",
+                                     "mintvid",
                                      "riva", "frogger", "warpjpeg",
                                      "warppng", "akgif", "lumipng",
                                      "lumiavif", "lumiwebp", "lumitiff",
@@ -971,6 +972,45 @@ class SolidStateStorageOnThePciExpressSocket(unittest.TestCase):
         #  Its own authors warn about data loss, and a storage driver that
         #  might lose data must not be offered as though it were finished.
         self.assertIn("Experimental", self.package.note)
+
+
+class AProcessorDrawerPlacedUnderItsOwnName(unittest.TestCase):
+    """MintVID ships one drawer per processor, placed as Programs/MintVID."""
+
+    def _placed(self, cpu):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name) / "unpacked"
+        for build in ("030", "040", "060"):
+            (root / f"MintVID{build}").mkdir(parents=True)
+            (root / f"MintVID{build}" / "MintVID").write_bytes(b"x")
+            (root / f"MintVID{build}.info").write_bytes(b"i" + build.encode())
+        package = packages.CATALOGUE_BY_KEY["mintvid"]
+        cache = Path(tmp.name) / "cache"
+        cache.mkdir()
+        with unittest.mock.patch.object(packages, "cache_dir",
+                                        lambda: cache), \
+                unittest.mock.patch.object(packages, "download_archive",
+                                           lambda *a, **k: Path("a.lha")), \
+                unittest.mock.patch.object(packages, "unpack",
+                                           lambda *a, **k: root):
+            pairs = packages.fetch(package, _Recorder(), cpu)
+        return [(Path(source), destination) for source, destination in pairs]
+
+    def test_the_drawer_icon_sits_beside_the_drawer(self):
+        for cpu, build in ((machines.Cpu.M68030, "030"),
+                           (machines.Cpu.M68040, "040"),
+                           (machines.Cpu.M68060, "060")):
+            pairs = self._placed(cpu)
+            icons = [(source, destination) for source, destination in pairs
+                     if source.name.endswith(".info")]
+            self.assertEqual([(s.name, d) for s, d in icons],
+                             [("MintVID.info", "Programs")], build)
+            self.assertEqual(icons[0][0].read_bytes(), b"i" + build.encode())
+
+    def test_no_icon_lands_in_a_folder_named_like_an_icon(self):
+        for source, destination in self._placed(machines.Cpu.M68040):
+            self.assertFalse(destination.lower().endswith(".info"))
 
 
 class RoadshowsRealLayout(unittest.TestCase):
