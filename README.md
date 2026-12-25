@@ -2594,8 +2594,10 @@ and icon leaves the file manager to be opened by hand. With installers run on
 the first boot or left alone, the archive is staged in `Storage/Install/Zorro`
 and `Install-Zorro` asks its own questions, including the start mode. A TCP/IP
 stack, AmiSSL 5, XAD and LhA make more of it work and none is required. Its
-guide offers the desktop in the place of Directory Opus Magellan, so the
-package advises against running it beside Directory Opus 5 as the desktop. The
+guide says that on CaffeineOS it can be the desktop in the place of Directory
+Opus Magellan; it does not say they cannot run together, so the package only
+advises against running both as the desktop. The file manager window and
+no-start modes are reached only through the staged installer. The
 author has tested it in emulation only, not yet on a real Amiga or a PiStorm.
 
 The **Lumi** datatypes (Aminet `util/dtype/Lumi*.lha`, Matthias Muench) are one

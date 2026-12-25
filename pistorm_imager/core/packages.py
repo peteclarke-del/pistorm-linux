@@ -1031,7 +1031,7 @@ PCMCIA_CD_MOUNTLIST = (
 
 #  The WBStartup script Install-Zorro writes for the desktop start.
 ZORRO_START = (
-    "; Starts Zorro with Workbench\n"
+    "; Starts Zorro with Workbench (written by Install-Zorro)\n"
     "Run >NIL: \"SYS:Utilities/Zorro\" DESKTOP\n"
     "; wait until it watches for AppIcons, before the other WBStartup "
     "programs\n"
@@ -3843,17 +3843,21 @@ CATALOGUE: list[Package] = [
         needs_cpu=Cpu.M68020,
         clashes=(
             Clash('dopus5',
-                  why='Zorro\'s guide offers its desktop "in the place of '
-                      'Directory Opus Magellan", not beside it: run only one '
-                      'of them as the Workbench desktop.',
-                  source='https://github.com/DeltaSoft-Amiga/Zorro/releases'),
+                  why='Zorro\'s guide says that on CaffeineOS it can be the '
+                      'desktop "in the place of Directory Opus Magellan"; '
+                      'it does not say the two cannot run together, so '
+                      'avoid running both as the desktop.',
+                  source='https://github.com/DeltaSoft-Amiga/Zorro/blob/'
+                         'master/Zorro.guide'),
         ),
         note="Version 1.71, fetched from its author's release: no licence is "
              "stated, so it is not bundled. It needs 4 MB of Fast RAM and the "
              "ReAction classes of AmigaOS 3.2, and starts as the Workbench "
              "desktop; delete WBStartup/Zorro to undo that. The author has "
              "tested it in emulation only, not yet on a real Amiga or a "
-             "PiStorm. It works better with a TCP/IP stack (FTP, SFTP, SMB), "
+             "PiStorm. Its own installer, staged in Storage/Install and run on "
+             "the first boot, is the only way to the file manager window or "
+             "no-start modes. It works better with a TCP/IP stack (FTP, SFTP, SMB), "
              "AmiSSL 5 (SFTP), XAD (archives) and LhA (making .lha files); "
              "none is required.",
         evidence=("Utilities/Zorro",),
