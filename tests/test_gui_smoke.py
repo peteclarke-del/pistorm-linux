@@ -3300,6 +3300,7 @@ def on_activate(app: ImagerApplication) -> None:
               "leaving a task lands on the first screen, with no bar")
 
         _task_rules_checks(window)
+        _card_copy_checks(window)
 
     except Exception as error:  # noqa: BLE001
         import traceback
@@ -3308,6 +3309,214 @@ def on_activate(app: ImagerApplication) -> None:
 
     finally:
         app.quit()
+
+
+def _card_copy_checks(window) -> None:
+    """Backing a card up and restoring it, from the task list to the helper."""
+    import json                                             # noqa: PLC0415
+    import unittest.mock as mock                            # noqa: PLC0415
+    from pistorm_imager.core import backup, devices         # noqa: PLC0415
+    from pistorm_imager.ui import window as window_mod      # noqa: PLC0415
+    print("\nbacking a card up and restoring it")
+    window._leave_task()
+    check(builder.Task.BACKUP in window.task_tiles
+          and builder.Task.RESTORE in window.task_tiles,
+          "both are tasks on the first screen")
+
+    card = devices.Device("/dev/sdz", "sdz", 64 << 20, "Card", "", "usb",
+                          True, True, False, [])
+    small = devices.Device("/dev/sdy", "sdy", 1 << 20, "Tiny", "", "usb",
+                           True, True, False, [])
+    with mock.patch.object(devices, "list_devices",
+                           return_value=[card, small]):
+        window._refresh_devices()
+    pump()
+    labels = [window.backup_device_row.get_model().get_string(i)
+              for i in range(window.backup_device_row.get_model().get_n_items())]
+    check(len(labels) == 3 and "sdz" in labels[1] + labels[2],
+          f"both pages list the cards found: {labels}")
+
+    # ----------------------------------------------------------- backup
+    window._start_task(builder.Task.BACKUP)
+    pump()
+    visible = [n for n in ("backup", "restore", "amiga", "target", "export")
+               if window.stack.get_page(
+                   window.stack.get_child_by_name(n)).get_visible()]
+    check(visible == ["backup"], f"only its own page is shown: {visible}")
+    check(window.write_button.get_label() == "Back up",
+          f"the button says what it does: {window.write_button.get_label()!r}")
+    check(not window.write_button.get_sensitive(),
+          "and is off until a card and a file are chosen")
+    said = " ".join(window._missing_choices())
+    check("Backup step" in said, f"what is missing names the step: {said}")
+
+    window.backup_device_row.set_selected(1)
+    window.backup_file_row.set_path(str(SCRATCH / "card-backup"))
+    window.backup_format_row.set_selected(1)
+    window.backup_used_row.set_active(True)
+    pump()
+    job = window.gather()
+    check(job.mode is builder.BuildMode.BACKUP and job.target == "/dev/sdz"
+          and job.target_is_device and job.backup_format == "zst"
+          and job.backup_used_only,
+          "the card, the format and the extent reach the job")
+    check(job.validate() == [] and window.write_button.get_sensitive(),
+          "which is runnable, and the button is on")
+    check("Back up /dev/sdz" in window.summary.get_text(),
+          f"the summary says so: {window.summary.get_text()!r}")
+
+    window.backup_from_row.set_selected(1)
+    pump()
+    check(window.backup_image_row.get_visible()
+          and not window.backup_device_row.get_visible(),
+          "a card image can be read instead, with its own chooser")
+    image = SCRATCH / "tobackup.img"
+    with open(image, "w+b") as handle:
+        from pistorm_imager.core import mbr                 # noqa: PLC0415
+        handle.truncate(8 << 20)
+        mbr.write_table(handle, [mbr.MbrPartition(
+            0, 0x80, mbr.TYPE_FAT32_LBA, 2048, 4096)])
+    window.backup_image_row.set_path(str(image))
+    pump()
+    job = window.gather()
+    check(job.target == str(image) and not job.target_is_device,
+          "and that reaches the job as a file")
+
+    #  A file is read in this process; a card needs the helper.
+    started = []
+    close_dialogs(window)
+    with mock.patch.object(window, "_start", side_effect=started.append):
+        window._on_write(None)
+        pump()
+        check(len(started) == 1 and window.get_visible_dialog() is None,
+              f"backing up asks nothing: reading destroys nothing "
+              f"({len(started)} started, dialog "
+              f"{window.get_visible_dialog()})")
+    window.backup_used_row.set_active(True)
+    pump()
+    window._run_in_process(window.gather())
+    pump()
+    made = SCRATCH / "card-backup.img.zst"
+    check(made.is_file() and backup.sidecar(made).is_file()
+          and backup.verify(made, _Progress()) == backup.read_sidecar(made),
+          "running it leaves the backup and a checksum that matches")
+    info = backup.inspect_backup(made)
+    check(info.extent == 4096 * 512 + 2048 * 512,
+          f"used extent only stops after the last partition: {info.extent}")
+
+    #  Cancelled part way, it leaves nothing: the window's own Cancel.
+    before = sorted(p.name for p in SCRATCH.iterdir())
+    window.cancel_flag.clear()
+    original = backup._Compressor.write
+
+    def cancel_on_first_write(self, data):
+        window._on_cancel(None)
+        return original(self, data)
+    with mock.patch.object(backup._Compressor, "write", cancel_on_first_write):
+        window._run_in_process(dataclasses.replace(
+            window.gather(), backup_file=str(SCRATCH / "never")))
+    pump()
+    check(sorted(p.name for p in SCRATCH.iterdir()) == before,
+          "cancelling leaves no partial file behind")
+    check("Failed" in window.step_label.get_text(),
+          "and the window reports it stopped")
+    window.cancel_flag.clear()
+
+    # ---------------------------------------------------------- restore
+    window._leave_task()
+    window._start_task(builder.Task.RESTORE)
+    pump()
+    check(window.write_button.get_label() == "Restore"
+          and not window.write_button.get_sensitive(),
+          "restore says what it does, and waits for a backup")
+    window.restore_file_row.set_path(str(made))
+    pump()
+    sub = window.restore_info_row.get_subtitle()
+    check("checksum file found" in sub, f"the backup is described: {sub}")
+    window.restore_device_row.set_selected(2)
+    pump()
+    said = " ".join(window._missing_choices())
+    check("at least" in said and "/dev/sdy" in said,
+          f"a card too small for it is said before anything runs: {said}")
+    check(not window.write_button.get_sensitive(), "and cannot be written")
+    window.restore_device_row.set_selected(1)
+    pump()
+    check(window.write_button.get_sensitive()
+          and window._missing_choices() == [],
+          "a card big enough for it can")
+
+    started = []
+    with mock.patch.object(window, "_start", side_effect=started.append):
+        window._on_write(None)
+        pump()
+        check(started == [] and window.get_visible_dialog() is not None,
+              "restoring onto a card asks first, and has not started")
+        close_dialogs(window)
+        config = window.gather()
+        window._on_confirm(None, "cancel", config)
+        check(started == [], "declining writes nothing")
+        window._on_confirm(None, "write", config)
+        check(len(started) == 1 and started[0].restore_confirmed,
+              "agreeing starts it, confirmed")
+
+    #  The privileged helper is mocked: what matters is what it is given.
+    seen = {}
+
+    class FakeHelper:
+        def __init__(self, argv, **_kw):
+            seen["argv"] = argv
+            job_path = argv[argv.index("--job") + 1]
+            seen["job"] = json.load(open(job_path))["config"]
+            self.stdout = iter([json.dumps(
+                {"type": "fraction", "value": 0.5}) + "\n"])
+            self.stderr = None
+            self.returncode = 0
+
+        def wait(self):
+            return 0
+
+    window.cancel_flag.clear()
+    running = dataclasses.replace(window.gather(), restore_confirmed=True)
+    window._running = running
+    with mock.patch.object(window_mod.subprocess, "Popen", FakeHelper):
+        window._write_as_root(running, window._progress(), SCRATCH)
+    pump()
+    check(seen["argv"][0] == "pkexec" and "build" in seen["argv"],
+          "a card is written through the privileged helper")
+    check(seen["job"]["mode"] == "restore"
+          and seen["job"]["restore_confirmed"] is True
+          and seen["job"]["source_image"] == str(made),
+          "with the restore and its confirmation in the job")
+    check("Finished - the backup is written" in window.step_label.get_text(),
+          f"and the window says it is done: {window.step_label.get_text()!r}")
+
+    window.restore_to_row.set_selected(1)
+    pump()
+    check(window.restore_target_row.get_visible()
+          and not window.restore_device_row.get_visible(),
+          "an image file can be the target instead")
+    window.restore_target_row.set_path(str(SCRATCH / "restored.img"))
+    pump()
+    job = window.gather()
+    check(not job.target_is_device and job.validate() == [],
+          "which needs no helper and no confirmation")
+    started = []
+    with mock.patch.object(window, "_start", side_effect=started.append):
+        window._on_write(None)
+    check(len(started) == 1, "and starts at once")
+    window._run_in_process(job)
+    pump()
+    check((SCRATCH / "restored.img").stat().st_size == 4096 * 512 + 2048 * 512,
+          "writing exactly the used extent of the backup")
+
+    #  A session saved on these pages comes back on them.
+    window.apply(dataclasses.replace(window.gather(),
+                                     restore_skip_checksum=True))
+    pump()
+    check(window.restore_skip_row.get_active()
+          and window.restore_file_row.path == str(made),
+          "a saved restore comes back onto its page")
+    window._leave_task()
 
 
 def _task_rules_checks(window) -> None:

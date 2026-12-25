@@ -14,8 +14,8 @@ top of it.
 
 The first screen is a grid of tasks; click one to start it, and hover over it
 to see what it does. Every task that writes a card ends with the same
-boot-partition customisation pass, and **Export drives as .hdf** writes no card
-at all. A drive image can reach a card two ways, and the difference is the
+boot-partition customisation pass, and **Export drives as .hdf** and
+**Back up a card** write no card at all. A drive image can reach a card two ways, and the difference is the
 whole point: **Write an image to a card** puts it on as it is, keeping its own
 partitions and file systems and adding nothing, while **A new PiStorm card**
 can take the *files* out of that same image, put them on a layout of your
@@ -45,6 +45,8 @@ build adds up to, what is still needed, and Write once nothing is.
 | **Rebuild one drive** | Target, Machine, System, Software, Review | Formats one Amiga drive on a card or image you already have and fills it again, leaving the partition table, the boot partition and every other drive [exactly as they were](#rebuilding-one-drive). |
 | **Update an existing card** | Target, Machine, Emu68, Review | Touches only the boot partition: another Emu68, another Kickstart, the HDMI mode, WiFi. |
 | **Export drives as .hdf** | Export | Reads the Amiga drives back out of a card or an image. |
+| **Back up a card** | Backup | Reads a card or a card image into a compressed `.img.xz` or `.img.zst` with a SHA-256 beside it, [all of it or as far as the last partition](#backing-up-and-restoring). |
+| **Restore a backup** | Restore | Writes such a backup to a card after its checksum is checked and the card is known to be big enough. |
 
 Update an existing card leaves the Amiga drives alone.
 
@@ -644,6 +646,39 @@ page reads the drives out of whatever you point it at rather than guessing:
 Every drive starts unticked and `Export` stays off until at least one is chosen,
 because this page writes new files and a games drive is twenty gigabytes. The
 button names the task too - it says `Export` here rather than `Write card`.
+
+### Backing up and restoring
+
+**Back up a card** reads a card, or a card image, and writes one compressed
+file: `.img.xz` for the smaller file, `.img.zst` for the faster one. A
+`.sha256` file in `sha256sum` format is written beside it. The card is only
+read. **Only as far as the last partition** stops after the end of the last
+partition in the MBR, or of the last drive in a bare drive image's Rigid Disk
+Block, instead of copying the empty rest of the card; a layout that is neither
+is copied whole, and the log says so. The file is built under a temporary name
+and renamed when it is complete, so a cancel or a failure leaves nothing behind
+and an earlier backup of the same name is kept.
+
+**Restore a backup** checks the file against its `.sha256` before anything is
+touched, and refuses a backup that has none unless **Restore without a
+checksum file** is on. It then compares the card with the part of a card the
+backup holds, and refuses one that is smaller. Writing to a card asks first,
+in the same erase dialog as any other write, and goes through the same
+privileged helper, system-disk and unmount checks. Restoring to an image file
+needs no confirmation; a file that already exists is overwritten in place, and
+one that does not is created.
+
+On the command line:
+
+```
+python3 -m pistorm_imager.cli backup /dev/sdb -o card --format zst --used-only
+python3 -m pistorm_imager.cli restore card.img.zst /dev/sdb
+python3 -m pistorm_imager.cli restore card.img.zst /dev/sdb --yes
+```
+
+`restore` onto a device asks for the device name to be typed, or takes `--yes`
+when there is no terminal. `--skip-checksum` waives a missing checksum file,
+and `--dry-run` prints what would happen.
 
 ### The menu
 

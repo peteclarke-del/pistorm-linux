@@ -249,6 +249,32 @@ def _hdf_rows(config: builder.BuildConfig, room: int | None,
             f"partition is {human_size(room)}.")
 
 
+def _copy_notes(config: builder.BuildConfig, plan: Plan) -> None:
+    """What a backup or a restore does; neither changes any file's contents."""
+    from . import backup                                    # noqa: PLC0415
+    if config.mode is builder.BuildMode.BACKUP:
+        what = ("up to the end of its last partition"
+                if config.backup_used_only else "all of it")
+        plan.notes.append(
+            f"{config.target} is read, {what}, into {config.backup_file} "
+            f"as {config.backup_format}, with a SHA-256 beside it. "
+            f"Nothing on it is changed.")
+        return
+    name = Path(config.source_image).name
+    try:
+        needed = backup.inspect_backup(config.source_image).required
+    except (OSError, RuntimeError):
+        needed = None
+    plan.notes.append(
+        f"{name} is written to {config.target}"
+        + (f", {human_size(needed)} of it" if needed else "")
+        + ". Its checksum is checked first"
+        + (" (waived)" if config.restore_skip_checksum else "")
+        + ", and a target too small for it is refused.")
+    if config.target_is_device:
+        plan.notes.append(f"Everything on {config.target} is erased.")
+
+
 def _partitions(config: builder.BuildConfig, total: int | None,
                 plan: Plan) -> None:
     mode = config.mode
@@ -257,6 +283,9 @@ def _partitions(config: builder.BuildConfig, total: int | None,
             f"Drives {', '.join(config.export_drives) or '(none chosen)'} are "
             f"read out of {Path(config.source_image).name} as .hdf files into "
             f"{config.export_dir}. No card is written.")
+        return
+    if mode in builder.COPY_MODES:
+        _copy_notes(config, plan)
         return
     if mode is builder.BuildMode.REWRITE:
         plan.notes.append(
@@ -571,7 +600,8 @@ def build_plan(config: builder.BuildConfig,
                 config.target)
     plan.problems = config.validate()
     plan.concerns = config.concerns()
-    if config.mode is builder.BuildMode.EXPORT:
+    if config.mode is builder.BuildMode.EXPORT \
+            or config.mode in builder.COPY_MODES:
         _partitions(config, None, plan)
         return plan
     plan.target_size = target_size if target_size is not None \

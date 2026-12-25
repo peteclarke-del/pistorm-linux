@@ -8,17 +8,19 @@ The same commands are perfectly usable by hand for a headless build.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import itertools
 import json
 import os
+import signal
 import sys
 from pathlib import Path
 
 if __package__ in (None, ""):  # allow "python3 cli.py", which pkexec needs
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from pistorm_imager.core import (builder, devices, emu68, hdfcheck, jobs,  # noqa: E402
-                                 jobshare, kickstart, plan)
+from pistorm_imager.core import (backup, builder, devices, emu68,  # noqa: E402
+                                 hdfcheck, jobs, jobshare, kickstart, plan)
 from pistorm_imager.core.util import Cancelled, Progress, console_progress, human_size  # noqa: E402
 
 
@@ -170,30 +172,94 @@ def cmd_dry_run(config) -> int:
     return 0 if made.ok else 1
 
 
-def cmd_build(args) -> int:
-    config = jobs.load(args.job)
-    if args.dry_run:
-        return cmd_dry_run(config)
-    progress = json_progress() if args.progress_json else console_progress()
+def _stop_on_terminate() -> None:
+    """Turn the signal a cancelling window sends into a cancel.
+
+    A backup or a restore writes under temporary names and tidies them up on
+    ``Cancelled``; the default action of SIGTERM would leave them behind.
+    """
+    def stop(_signo, _frame):
+        raise Cancelled()
+    signal.signal(signal.SIGTERM, stop)
+
+
+def _fail(message: str, progress_json: bool) -> int:
+    if progress_json:
+        sys.stdout.write(json.dumps({"type": "error", "value": message}) + "\n")
+        sys.stdout.flush()
+    else:
+        print(f"\nError: {message}", file=sys.stderr)
+    return 1
+
+
+def run_job(config, progress_json: bool) -> int:
+    """Run a job and report how it ended, in the form the caller reads."""
+    progress = json_progress() if progress_json else console_progress()
+    if config.mode in builder.COPY_MODES:
+        _stop_on_terminate()
     try:
         try:
             builder.run_build(config, progress)
         finally:
             _give_the_cache_back(config)
-    except Cancelled:
+    except (Cancelled, KeyboardInterrupt):
         print("Cancelled.", file=sys.stderr)
         return 130
     except Exception as error:  # noqa: BLE001 - the GUI needs the message, not a trace
-        if args.progress_json:
-            sys.stdout.write(json.dumps({"type": "error", "value": str(error)}) + "\n")
-            sys.stdout.flush()
-        else:
-            print(f"\nError: {error}", file=sys.stderr)
-        return 1
-    if args.progress_json:
+        return _fail(str(error), progress_json)
+    if progress_json:
         sys.stdout.write(json.dumps({"type": "done", "value": True}) + "\n")
         sys.stdout.flush()
     return 0
+
+
+def cmd_build(args) -> int:
+    config = jobs.load(args.job)
+    if args.dry_run:
+        return cmd_dry_run(config)
+    return run_job(config, args.progress_json)
+
+
+def cmd_backup(args) -> int:
+    """Read a card or image into a compressed file, with its checksum."""
+    config = builder.Task.BACKUP.shape(builder.BuildConfig(
+        target=args.source,
+        target_is_device=devices.is_block_device(args.source),
+        backup_file=args.output, backup_format=args.format,
+        backup_used_only=args.used_only))
+    if args.dry_run:
+        return cmd_dry_run(config)
+    return run_job(config, args.progress_json)
+
+
+def _confirmed_by_typing(target: str) -> bool:
+    """Ask for the device's name before it is erased; no terminal, no."""
+    if not sys.stdin.isatty():
+        print(f"{target} would be erased. Pass --yes to say that is meant.",
+              file=sys.stderr)
+        return False
+    print(f"Everything on {target} will be erased.", file=sys.stderr)
+    answer = input(f"Type {target} to go ahead: ")
+    return answer.strip() == target
+
+
+def cmd_restore(args) -> int:
+    """Write a backup to a card, or to an image file."""
+    on_device = devices.is_block_device(args.target)
+    config = builder.Task.RESTORE.shape(builder.BuildConfig(
+        source_image=args.image, target=args.target,
+        target_is_device=on_device,
+        restore_skip_checksum=args.skip_checksum))
+    if args.dry_run:
+        return cmd_dry_run(config)
+    problems = config.validate()
+    if problems:
+        return _fail("; ".join(problems), args.progress_json)
+    if on_device and not (args.yes or _confirmed_by_typing(args.target)):
+        print("Nothing was written.", file=sys.stderr)
+        return 1
+    config = dataclasses.replace(config, restore_confirmed=on_device)
+    return run_job(config, args.progress_json)
 
 
 def cmd_install_desktop(args) -> int:
@@ -292,6 +358,39 @@ def main(argv: list[str] | None = None) -> int:
         help="print what would be written and exit; the exit status is "
              "non-zero when the job has problems that would stop the build")
     build_parser.set_defaults(func=cmd_build)
+
+    backup_parser = sub.add_parser(
+        "backup", help="read a card or image into a compressed .img.xz or "
+                       ".img.zst, with a SHA-256 beside it")
+    backup_parser.add_argument("source", help="a device such as /dev/sdb, or "
+                                              "a card image")
+    backup_parser.add_argument("-o", "--output", required=True,
+                               help="the file to make; the format's suffix "
+                                    "is added if it is missing")
+    backup_parser.add_argument("--format", choices=backup.FORMATS,
+                               default="xz")
+    backup_parser.add_argument("--used-only", action="store_true",
+                               help="stop after the last partition rather "
+                                    "than copying the empty rest of the card")
+    backup_parser.add_argument("--progress-json", action="store_true")
+    backup_parser.add_argument("--dry-run", action="store_true")
+    backup_parser.set_defaults(func=cmd_backup)
+
+    restore_parser = sub.add_parser(
+        "restore", help="write a backup to a card or an image file, after "
+                        "checking its checksum")
+    restore_parser.add_argument("image", help="a .img.xz or .img.zst backup "
+                                              "with its .sha256 beside it")
+    restore_parser.add_argument("target", help="a device such as /dev/sdb, or "
+                                               "an image file")
+    restore_parser.add_argument("--yes", action="store_true",
+                                help="erase a device without asking")
+    restore_parser.add_argument("--skip-checksum", action="store_true",
+                                help="write a backup that has no checksum "
+                                     "file")
+    restore_parser.add_argument("--progress-json", action="store_true")
+    restore_parser.add_argument("--dry-run", action="store_true")
+    restore_parser.set_defaults(func=cmd_restore)
 
     export_parser = sub.add_parser(
         "export-job",

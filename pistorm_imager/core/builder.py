@@ -71,6 +71,17 @@ class BuildMode(enum.Enum):
     #  the same job, the same progress and the same button as everything else,
     #  rather than growing a second way to run.
     EXPORT = "export"
+    #  Reading a whole card into a compressed image, and writing one back. Like
+    #  EXPORT they go through the same job and progress as a build. A backup
+    #  reads ``target`` and writes ``backup_file``; a restore reads
+    #  ``source_image`` and writes ``target``.
+    BACKUP = "backup"
+    RESTORE = "restore"
+
+
+#  The modes that are not builds: nothing is put on a card but its own
+#  contents, so the settings of a build do not apply.
+COPY_MODES = (BuildMode.BACKUP, BuildMode.RESTORE)
 
 
 #  The tasks that format Amiga drives and fill them, and so can install
@@ -100,6 +111,8 @@ class Task(enum.Enum):
     REBUILD = "rebuild"             # one drive on an existing card
     UPDATE = "update"               # the boot partition of an existing card
     EXPORT = "export"               # drives read back out as .hdf files
+    BACKUP = "backup"               # a whole card read into a compressed file
+    RESTORE = "restore"             # a backup written back to a card
 
     @property
     def mode(self) -> BuildMode:
@@ -111,7 +124,9 @@ class Task(enum.Enum):
                 Task.DRIVE_IMAGE: BuildMode.HDF,
                 Task.REBUILD: BuildMode.REWRITE,
                 Task.UPDATE: BuildMode.CUSTOMISE,
-                Task.EXPORT: BuildMode.EXPORT}[self]
+                Task.EXPORT: BuildMode.EXPORT,
+                Task.BACKUP: BuildMode.BACKUP,
+                Task.RESTORE: BuildMode.RESTORE}[self]
 
     @property
     def emu68(self) -> bool | None:
@@ -129,7 +144,8 @@ class Task(enum.Enum):
 
     @property
     def writes_boot_partition(self) -> bool:
-        return self not in (Task.AMIGA_DRIVE, Task.REBUILD, Task.EXPORT)
+        return self not in (Task.AMIGA_DRIVE, Task.REBUILD, Task.EXPORT,
+                            Task.BACKUP, Task.RESTORE)
 
     @property
     def fills_drives(self) -> bool:
@@ -416,6 +432,16 @@ class BuildConfig:
 
     #  Output shape: a whole SD card, or just an Amiga hard disk image
     output_hdf: bool = False
+    #  BACKUP only: the compressed file to make, and how.
+    backup_file: str = dataclasses.field(
+        default="", metadata=_local('file to write the backup to'))
+    backup_format: str = "xz"          # "xz" or "zst"
+    backup_used_only: bool = False     # stop after the last partition
+    #  RESTORE only: the checksum file is required unless this waives it, and
+    #  a card is written only once the person has been asked.
+    restore_skip_checksum: bool = False
+    restore_confirmed: bool = dataclasses.field(
+        default=False, metadata=_local(''))
     #  EXPORT only: which drives to lift out, and where to put them.
     export_drives: list[str] = dataclasses.field(default_factory=list)
     export_dir: str = dataclasses.field(
@@ -453,6 +479,8 @@ class BuildConfig:
                      if c not in said]
             said.extend(self.wifi_concerns())
             return said
+        if self.mode in COPY_MODES:
+            return []                  # no machine, display or software
         said: list[str] = []
         keys = set(self.package_keys or ())
         left_out = self.unsuited_packages()
@@ -967,6 +995,7 @@ class BuildConfig:
                 continue
             if task.emu68 is not None and task.mode is not BuildMode.REWRITE \
                     and task.mode is not BuildMode.EXPORT \
+                    and task.mode not in COPY_MODES \
                     and self.install_emu68 != task.emu68:
                 continue
             #  The same shape as a new card; what makes it the PiMiga card is
@@ -1013,7 +1042,8 @@ class BuildConfig:
             problems.append("Only a new PiStorm card can have its drives "
                             "written somewhere else.")
         if self.mode in (BuildMode.EXPORT, BuildMode.REWRITE,
-                         BuildMode.CUSTOMISE, BuildMode.IMAGE):
+                         BuildMode.CUSTOMISE, BuildMode.IMAGE) \
+                or self.mode in COPY_MODES:
             if self.boot_only:
                 problems.append("Only a new card can be Emu68 and nothing "
                                 "else.")
@@ -1051,7 +1081,8 @@ class BuildConfig:
         one breaks something specific that nothing on the card will explain.
         """
         if not self.install_emu68 or self.amiga_only \
-                or self.mode in (BuildMode.EXPORT, BuildMode.REWRITE):
+                or self.mode in (BuildMode.EXPORT, BuildMode.REWRITE) \
+                or self.mode in COPY_MODES:
             return []
         from . import machines                              # noqa: PLC0415
         machine = self.machine()
@@ -1224,6 +1255,39 @@ class BuildConfig:
                 if rdb.dostype_name(p.dostype).startswith(("PFS", "PDS"))
                 and p.dostype not in have]
 
+    def copy_problems(self) -> list[str]:
+        """What stops a backup or a restore, from the settings alone."""
+        from . import backup                                # noqa: PLC0415
+        problems: list[str] = []
+        if not self.target:
+            problems.append("No card or image selected.")
+        elif not self.target_is_device and self.mode is BuildMode.BACKUP \
+                and not Path(self.target).is_file():
+            problems.append(f"Image not found: {self.target}")
+        if self.mode is BuildMode.BACKUP:
+            if self.backup_format not in backup.FORMATS:
+                problems.append(f"Backups are {' or '.join(backup.FORMATS)}, "
+                                f"not {self.backup_format}.")
+            if not self.backup_file:
+                problems.append("No file chosen to save the backup as.")
+            elif self.target and Path(self.backup_file).resolve() \
+                    == Path(self.target).resolve():
+                problems.append("The backup cannot replace the card or image "
+                                "it is made from.")
+            return problems
+        if not self.source_image:
+            problems.append("No backup chosen to restore.")
+        elif not Path(self.source_image).is_file():
+            problems.append(f"Backup not found: {self.source_image}")
+        elif not self.restore_skip_checksum \
+                and backup.read_sidecar(self.source_image) is None:
+            problems.append(
+                f"There is no checksum file beside "
+                f"{Path(self.source_image).name} "
+                f"({backup.sidecar(self.source_image).name}), so it cannot "
+                f"be checked.")
+        return problems
+
     def validate(self) -> list[str]:
         """Return a list of problems; an empty list means the config is usable."""
         if self.drives_target and not self.shape_problems():
@@ -1249,6 +1313,8 @@ class BuildConfig:
             if not self.export_drives:
                 problems.append("No drives chosen to export.")
             return problems
+        if self.mode in COPY_MODES:
+            return problems + self.copy_problems()
         if not self.target:
             problems.append("No target selected.")
         if self.mode is BuildMode.IMAGE and not self.source_image:
@@ -5132,6 +5198,24 @@ def _apply_boingbags(config: BuildConfig, release, staged: Path,
                                   in config.boot_options.extra_cmdline))
 
 
+def _run_copy(config: BuildConfig, progress: Progress) -> None:
+    """A backup or a restore, held to the same rules as any other job."""
+    from . import backup                                    # noqa: PLC0415
+    problems = config.validate()
+    if problems:
+        raise RuntimeError("; ".join(problems))
+    if config.mode is BuildMode.BACKUP:
+        backup.backup(config.target, config.backup_file,
+                      fmt=config.backup_format,
+                      used_only=config.backup_used_only,
+                      is_device=config.target_is_device, progress=progress)
+        return
+    backup.restore(config.source_image, config.target,
+                   is_device=config.target_is_device,
+                   skip_checksum=config.restore_skip_checksum,
+                   confirmed=config.restore_confirmed, progress=progress)
+
+
 def run_build(config: BuildConfig, progress: Progress) -> None:
     """Build the card, saying plainly when the card itself is what failed."""
     try:
@@ -5181,6 +5265,9 @@ def _run_build(config: BuildConfig, progress: Progress,
         progress.step(f"The Amiga drives: {config.drives_target}")
         _run_build(config.drives_part(), progress, checked=True)
         return
+    if config.mode in COPY_MODES:
+        _run_copy(config, progress)
+        return
     if config.mode is BuildMode.EXPORT:
         from . import export as export_module                # noqa: PLC0415
         written = export_module.export(config.source_image, config.export_drives,
@@ -5203,14 +5290,7 @@ def _run_build(config: BuildConfig, progress: Progress,
     ensure_pfs3_handler(config, progress)
 
     if config.target_is_device:
-        device = next((d for d in devices.list_devices(only_removable=False)
-                       if d.path == config.target), None)
-        if device is None:
-            raise RuntimeError(f"{config.target} is not a block device we can see")
-        devices.check_writable(device)
-        devices.unmount_all(device, progress.log)
-        #  Asked before the hour is spent, not discovered at the end of it.
-        devices.check_responds(device, progress.log)
+        devices.claim_for_writing(config.target, progress.log)
 
     target_size = _target_size(config)
     progress.log(f"Target {config.target} - {human_size(target_size)}")
