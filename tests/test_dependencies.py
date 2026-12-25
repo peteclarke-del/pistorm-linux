@@ -11,7 +11,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from pistorm_imager.core import builder, machines, packages      # noqa: E402
+from pistorm_imager.core import (builder, machines, netconf,    # noqa: E402
+                                 packages)
 from pistorm_imager.core.machines import Accelerator, Cpu, Display, Pi  # noqa: E402
 
 CATALOGUE = packages.CATALOGUE
@@ -287,6 +288,79 @@ class OneFileIsWrittenOnceWhateverIsChosen(unittest.TestCase):
                               if key in chosen and item.wanted(chosen)]
                     with self.subTest(place=place, chosen=chosen):
                         self.assertLessEqual(len(wanted), 1, wanted)
+
+
+class EveryPlaceholderInAWrittenFileIsFilled(unittest.TestCase):
+    """A file naming a setting nothing supplies is never written, and the
+    only sign is a line in a log. Every name a written file carries has to be
+    one the hardware or the network settings fill, for every card."""
+
+    def known(self):
+        values = packages.hardware_settings(machines.Pi.PI4)
+        values.update(netconf.settings())
+        values[packages.USB_UNIT] = "0"
+        return set(values)
+
+    def test_every_placeholder_in_a_written_file_has_a_value(self):
+        known = self.known()
+        for package in CATALOGUE:
+            if package.download is None:
+                continue
+            for item in package.download.write:
+                with self.subTest(package=package.key, name=item.name):
+                    named = set(packages.PLACEHOLDER.findall(item.text))
+                    self.assertLessEqual(named, known)
+                    if item.when:
+                        self.assertIn(item.when, known)
+
+    def test_every_network_setting_is_used_by_some_file(self):
+        used = set()
+        for package in CATALOGUE:
+            if package.download is not None:
+                for item in package.download.write:
+                    used |= set(packages.PLACEHOLDER.findall(item.text))
+                    used.add(item.when)
+                for made in package.download.made:
+                    used.add(made.name)
+        wired = {netconf.IF_SANA, netconf.IF_LWIP, netconf.IF_NETX,
+                 netconf.RESOLVER_NETX}
+        self.assertLessEqual(wired, used)
+
+
+class AStaticAddressIsGivenToOneInterface(unittest.TestCase):
+    """One address on two interfaces is a conflict on the network, so
+    whatever stack and cards are chosen, the address is in exactly one of the
+    interface files written - and a file is written for each card."""
+
+    STATIC = netconf.settings(netconf.STATIC, "192.168.1.50",
+                              "255.255.255.0", "192.168.1.1")
+
+    def test_one_file_holds_the_address_whatever_is_chosen(self):
+        stacks = [p.key for p in CATALOGUE
+                  if p.role == packages.ROLE_TCP_IP_STACK]
+        cards = [p.key for p in CATALOGUE if p.download is not None
+                 and any(item.destination.startswith(packages.NET_INTERFACES)
+                         for item in p.download.write)
+                 and p.key not in stacks]
+        for stack in stacks:
+            for size in range(1, len(cards) + 1):
+                for picked in itertools.combinations(cards, size):
+                    chosen = (stack, *picked)
+                    if packages.refused_pairs(chosen):
+                        continue
+                    files = []
+                    for key in picked:
+                        for item in BY_KEY[key].download.write:
+                            if item.destination.startswith(
+                                    packages.NET_INTERFACES) \
+                                    and item.wanted(chosen):
+                                files.append(item.text.format_map(
+                                    {**self.STATIC}))
+                    with self.subTest(chosen=chosen):
+                        holding = [f for f in files if "192.168.1.50" in f]
+                        self.assertLessEqual(len(holding), 1)
+                        if files:
+                            self.assertEqual(len(holding), 1)
 
 
 class RivalsAreNeverRequiredTogether(unittest.TestCase):

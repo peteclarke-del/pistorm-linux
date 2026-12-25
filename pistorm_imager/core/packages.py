@@ -38,7 +38,7 @@ import urllib.request
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from . import ahi, amigainfo
+from . import ahi, amigainfo, netconf
 from .compat import EMU68_BOARD
 from .machines import Chipset, Cpu, Display, Machine, Pi
 from .util import HUNK_HEADER, Progress, human_size
@@ -257,6 +257,10 @@ class Written:
     unless: tuple[str, ...] = ()
     only_with: tuple[str, ...] = ()
     not_with: tuple[str, ...] = ()
+    #  A setting that has to be non-empty for the file to be written: a file
+    #  that only carries what the person entered has nothing to say until
+    #  they enter something.
+    when: str = ""
     #  Said in the log when the file is left out, because a file that is
     #  silently not written is the thing this project keeps finding.
     because: str = ""
@@ -283,8 +287,10 @@ class Made:
     inside: str
     name: str
     destination: str
-    #  Given the file in the archive and everything chosen for the card.
-    make: Callable[[Path, frozenset[str]], bytes]
+    #  Given the file in the archive and everything chosen for the card -
+    #  and, where ``with_settings`` is set, the placeholder values too.
+    make: Callable[..., bytes]
+    with_settings: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -962,6 +968,8 @@ def hardware_settings(pi: Pi | None,
     if zone:
         out[TIME_ZONE] = zone
     out[TIME_ZONE_LINE] = f"TZ={zone}\n" if zone else ""
+    #  The network is DHCP and nothing else until somebody sets it.
+    out.update(netconf.settings())
     return out
 
 
@@ -2318,13 +2326,16 @@ CATALOGUE: list[Package] = [
             #  stack because it is a description of the device: whichever
             #  stack is on the card reads the same drawer, and a card with two
             #  network cards needs a file for each of them.
+            #  Which interface carries a static address is decided here: the
+            #  wired socket when the card has one, and this one when not.
+            #  Beside the socket this file always asks for a lease.
             write=(Written("wifipi", "Devs/NetInterfaces",
                            "# Written by the PiStorm imager.\n"
                            "# The Pi's own WiFi, as installed by the"
                            " network card package.\n"
                            "device=wifipi.device\n"
                            "unit=0\n"
-                           "configure=dhcp\n"
+                           "{net_if_sana}"
                            "requiresinitdelay=no\n",
                            #  A stack that carries one interface at a time,
                            #  with a wired socket on the same card: it would
@@ -2332,11 +2343,31 @@ CATALOGUE: list[Package] = [
                            #  to read first and skip the other in silence.
                            #  The template for writing this one by hand is on
                            #  the card, in Storage/NetInterfaces.
-                           unless=("lwip", "genet"),
-                           not_with=("aminetxduo",),
+                           not_with=("aminetxduo", "genet", "lwip"),
                            because="the stack installed here carries one "
                                    "interface at a time and the wired socket "
                                    "is the faster of the two"),
+                   Written("wifipi", "Devs/NetInterfaces",
+                           "# Written by the PiStorm imager.\n"
+                           "# The Pi's own WiFi, as installed by the"
+                           " network card package.\n"
+                           "device=wifipi.device\n"
+                           "unit=0\n"
+                           "configure=dhcp\n"
+                           "requiresinitdelay=no\n",
+                           only_with=("genet",),
+                           not_with=("aminetxduo", "lwip")),
+                   #  lwip-amiga's own keys, with the socket absent: this is
+                   #  the one interface the stack carries.
+                   Written("wifipi", "Devs/NetInterfaces",
+                           "; Written by the PiStorm imager.\n"
+                           "; The Pi's own WiFi, as installed by the"
+                           " network card package.\n"
+                           "DEVICE=wifipi.device\n"
+                           "UNIT=0\n"
+                           "{net_if_lwip}",
+                           only_with=("lwip",),
+                           not_with=("genet", "aminetxduo")),
                    #  AmiNetXDuo looks a bare driver name up in Devs: and
                    #  the driver is in Devs/Networks, so the file names the
                    #  path. It brings up every interface in the drawer, the
@@ -2347,8 +2378,17 @@ CATALOGUE: list[Package] = [
                            " network card package.\n"
                            "DEVICE=DEVS:Networks/wifipi.device\n"
                            "UNIT=0\n"
+                           "{net_if_netx}",
+                           only_with=("aminetxduo",),
+                           not_with=("genet",)),
+                   Written("wifipi", "Devs/NetInterfaces",
+                           "; Written by the PiStorm imager.\n"
+                           "; The Pi's own WiFi, as installed by the"
+                           " network card package.\n"
+                           "DEVICE=DEVS:Networks/wifipi.device\n"
+                           "UNIT=0\n"
                            "CONFIGURE=DHCP\n",
-                           only_with=("aminetxduo",))),
+                           only_with=("aminetxduo", "genet"))),
             source="the Emu68-tools release"),
         #  No wait for the link at boot. Emu68's WaitUntilConnected was run
         #  here before the stack, and booted where the WiFi cannot come up -
@@ -2379,7 +2419,26 @@ CATALOGUE: list[Package] = [
                                  "(Download, then Demoversion)",
                           #  Roadshow's own S/User-Startup is four lines meant
                           #  to be added to the card's, not to replace it.
-                          skip=("S/User-Startup",)),
+                          #  The routes and name_resolution files are made
+                          #  from the archive's, with the gateway and DNS
+                          #  servers that were set added.
+                          skip=("S/User-Startup", "Devs/Internet/routes",
+                                "Devs/Internet/name_resolution"),
+                          made=(Made("Workbench/Devs/Internet/routes",
+                                     "routes", "Devs/Internet",
+                                     lambda source, _chosen, values:
+                                     netconf.appended(
+                                         source.read_bytes(),
+                                         values.get(netconf.ROUTES, "")),
+                                     with_settings=True),
+                                Made("Workbench/Devs/Internet/"
+                                     "name_resolution",
+                                     "name_resolution", "Devs/Internet",
+                                     lambda source, _chosen, values:
+                                     netconf.appended(
+                                         source.read_bytes(),
+                                         values.get(netconf.NAMESERVERS, "")),
+                                     with_settings=True))),
         #  Two TCP/IP stacks on one card is not a preference: the second one
         #  replaces the first one's bsdsocket.library and eight of its
         #  commands, and there is no undo.
@@ -4300,7 +4359,7 @@ CATALOGUE: list[Package] = [
                            "the network card package.\n"
                            "device=genet.device\n"
                            "unit=0\n"
-                           "configure=dhcp\n"
+                           "{net_if_sana}"
                            "debug=no\n"
                            "iprequests=512\n"
                            "writerequests=64\n"
@@ -4317,7 +4376,7 @@ CATALOGUE: list[Package] = [
                            "the network card package.\n"
                            "DEVICE=genet.device\n"
                            "UNIT=0\n"
-                           "ADDRESS=DHCP\n",
+                           "{net_if_lwip}",
                            only_with=("lwip",)),
                    #  The same keys Roadshow reads, the driver named by its
                    #  path because AmiNetXDuo looks a bare name up in Devs:
@@ -4329,7 +4388,7 @@ CATALOGUE: list[Package] = [
                            "the network card package.\n"
                            "DEVICE=DEVS:Networks/genet.device\n"
                            "UNIT=0\n"
-                           "CONFIGURE=DHCP\n"
+                           "{net_if_netx}"
                            "PRIORITY=10\n",
                            only_with=("aminetxduo",))),
             source=DRIVER_STACK_SOURCE),
@@ -4375,9 +4434,14 @@ CATALOGUE: list[Package] = [
              #  picked up by the boot line that globs Devs/NetInterfaces.
              ("Storage/NetInterfaces/genet", "Storage/NetInterfaces")),
             #  The stack-wide settings file, under the name the stack looks
-            #  for rather than the name the archive ships it as.
-            rename=(("ENVARC/netstack.prefs.default", "Prefs/Env-Archive",
-                     "netstack.prefs"),),
+            #  for rather than the name the archive ships it as, with the
+            #  host name and DNS servers from the network settings.
+            made=(Made("ENVARC/netstack.prefs.default", "netstack.prefs",
+                       "Prefs/Env-Archive",
+                       lambda source, _chosen, values: netconf.appended(
+                           source.read_bytes(),
+                           values.get(netconf.PREFS_LWIP, ""), ";"),
+                       with_settings=True),),
             #  The boot script the archive's own installer writes, word for
             #  word: every interface file in the drawer, brought up quietly.
             write=(Written("Network-Startup", "S",
@@ -4450,7 +4514,14 @@ CATALOGUE: list[Package] = [
                            "DEVS:NetInterfaces/.\n"
                            "FailAt 30\n"
                            "C:AddNetInterface DEVS:NetInterfaces/~(#?.info) "
-                           "QUIET\n"),),
+                           "QUIET\n"),
+                   #  The archive has no resolver file: with DHCP the lease
+                   #  names the servers, so one is written only where the
+                   #  person gave a server or a host name.
+                   Written("name_resolution", "Devs/Internet",
+                           "# Written by the PiStorm imager.\n"
+                           "{net_resolver_netx}",
+                           when="net_resolver_netx")),
             source="https://aminet.net/comm/net/AmiNetXDuo.readme"),
         startup=("IF EXISTS S:Network-Startup",
                  "   Execute S:Network-Startup",
@@ -5070,13 +5141,16 @@ def _stage(package: Package, kind: str, destination: str, name: str,
 
 
 def _made(package: Package, root: Path, progress: Progress,
-          chosen: Iterable[str] = ()) -> list[tuple[str, str]]:
+          chosen: Iterable[str] = (),
+          settings: dict[str, str] | None = None) -> list[tuple[str, str]]:
     """The files made from the archive's own, for ``Download.made``."""
     out: list[tuple[str, str]] = []
     for item in package.download.made:
         source = inside_archive(root, item.inside)
         try:
-            data = item.make(source, frozenset(chosen))
+            data = (item.make(source, frozenset(chosen), dict(settings or {}))
+                    if item.with_settings
+                    else item.make(source, frozenset(chosen)))
         except (OSError, ValueError) as error:
             progress.log(f"  {package.label}: {item.destination}/{item.name} "
                          f"not written - {error}")
@@ -5187,12 +5261,17 @@ def _written(package: Package, progress: Progress,
     the log says why.
     """
     out: list[tuple[str, str]] = []
-    values = dict(settings or {})
+    #  A card nobody set a network for is on DHCP.
+    values = {**netconf.settings(), **(settings or {})}
     for item in package.download.write:
         if not item.wanted(chosen):
             progress.log(f"  {package.label}: {item.destination}/{item.name} "
                          f"left out" + (f" - {item.because}" if item.because
                                         else ""))
+            continue
+        if item.when and not values.get(item.when):
+            progress.log(f"  {package.label}: {item.destination}/{item.name} "
+                         f"not needed - no {item.when} was set")
             continue
         text = PLACEHOLDER.sub(
             lambda found: values.get(found.group(1), found.group(0)),
@@ -5270,11 +5349,22 @@ def _drawer(drawer: Path, target: str,
     all - is never placed whole: the package adds its lines through the
     startup mechanism instead.
     """
-    inside = [f"{target}/{e.name}".lower() for e in drawer.iterdir()]
-    if not any(name in skip for name in inside):
+    def inside(entry: Path) -> bool:
+        name = f"{target}/{entry.name}".lower()
+        return name in skip or any(s.startswith(name + "/") for s in skip)
+
+    if not any(inside(entry) for entry in drawer.iterdir()):
         return [(str(drawer), target)]
-    return [(str(entry), target) for entry in sorted(drawer.iterdir())
-            if f"{target}/{entry.name}".lower() not in skip]
+    out: list[tuple[str, str]] = []
+    for entry in sorted(drawer.iterdir()):
+        name = f"{target}/{entry.name}".lower()
+        if name in skip:
+            continue
+        if entry.is_dir() and inside(entry):
+            out += _drawer(entry, f"{target}/{entry.name}", skip)
+        else:
+            out.append((str(entry), target))
+    return out
 
 
 def inside_archive(root: Path, named: str) -> Path:
@@ -5318,7 +5408,8 @@ def fetch(package: Package, progress: Progress,
         return []
     if download.merge:
         return (_merged(package, root, progress)
-                + _written(package, progress, chosen, settings))
+                + _written(package, progress, chosen, settings)
+                + _made(package, root, progress, chosen, settings))
     #  Placed whole - the archive is the program, and goes where `stage` says.
     #  This used to be chosen on `items` alone, so a package that placed its
     #  files by `rename` or wrote its own returned here instead, and its whole
@@ -5330,7 +5421,7 @@ def fetch(package: Package, progress: Progress,
         whole = [(str(source), download.stage)]
         return whole + _named_icons(package, whole, progress)
     out: list[tuple[str, str]] = _written(package, progress, chosen, settings)
-    out += _made(package, root, progress, chosen)
+    out += _made(package, root, progress, chosen, settings)
     for inside, destination, newname, entries in download.tooltypes:
         source = inside_archive(root, inside)
         if not source.exists():
@@ -5912,7 +6003,8 @@ def overlays_by_package(keys: list[str],
                         insisted: Iterable[str] = (),
                         release: tuple[int, ...] | None = None,
                         emu68: bool | None = None,
-                        own_installers: bool = False
+                        own_installers: bool = False,
+                        network: dict[str, str] | None = None
                         ) -> list[tuple[str, list[tuple[str, str]]]]:
     """Turn chosen packages into (source, destination) pairs to copy.
 
@@ -5943,7 +6035,7 @@ def overlays_by_package(keys: list[str],
     #  them anyway - and so is what each needs, which came with the choice.
     overruled = set(expand(list(insisted)))
     #  Once for the card, not per package: it reads the host's time zone.
-    settings = hardware_settings(pi)
+    settings = {**hardware_settings(pi), **(network or {})}
     for key in wanted:
         package = CATALOGUE_BY_KEY.get(key)
         if package is None or (key not in overruled and not package.suits(
