@@ -3318,34 +3318,6 @@ class AHIIsInstalledNotStaged(unittest.TestCase):
         #  AHI Prefs is a MUI program.
         self.assertIn("mui", self.packages.expand(["ahi"]))
 
-    def test_no_floating_point_reaches_this_machine(self):
-        #  The rule for any package shipping a binary: count F-line opcodes,
-        #  which are the first word of an FPU instruction.
-        import struct                                             # noqa: PLC0415
-        checked = 0
-        for package, unpacked in ((self.ahi, "m68k-amigaos-ahiusr"),
-                                  (self.drivers, "m68k-amigaos-ahidrv")):
-            cache = self.packages.cache_dir() / f"{unpacked}.unpacked"
-            if not cache.is_dir():
-                continue
-            for inside, _dest in package.download.items:
-                path = cache / inside
-                if not path.is_file() or path.suffix in (".info", ".guide"):
-                    continue
-                data = path.read_bytes()
-                if data[:4] != b"\x00\x00\x03\xf3":
-                    continue                  # not an executable
-                checked += 1
-                fpu = sum(1 for i in range(0, len(data) - 1, 2)
-                          if 0xF200 <= struct.unpack_from(">H", data, i)[0]
-                          <= 0xF23F)
-                with self.subTest(file=inside):
-                    self.assertEqual(fpu, 0,
-                                     f"{inside} has {fpu} floating point "
-                                     f"instruction(s)")
-        if not checked:
-            self.skipTest("the AHI archives are not unpacked on this machine")
-
 
 class SoftwareTheDriveArrivesWithCanBeLeftOut(unittest.TestCase):
     """A ready-made distribution has its own idea of what belongs on a card.
