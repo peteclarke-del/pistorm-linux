@@ -331,6 +331,13 @@ NO_IMAGE = "Choose an image first"
 NO_DRIVES = "No Amiga drive could be read from this image"
 
 
+VERIFY_TITLE = "Read the card back to check it"
+VERIFY_SUBTITLE = ("After writing, read everything back and compare it with "
+                   "what was sent. It catches fake-capacity cards, failing "
+                   "cards and bad readers, and adds about as long again as "
+                   "the write.")
+
+
 class PartitionRow(Adw.ExpanderRow):
     """Editor for one Amiga partition inside the RDB."""
 
@@ -3674,6 +3681,10 @@ class ImagerWindow(Adw.ApplicationWindow):
                                              self._refresh_rewrite_drives(),
                                              self._update_summary()))
         self.device_group.add(self.device_row)
+        self.verify_row = Adw.SwitchRow(
+            title=VERIFY_TITLE, subtitle=VERIFY_SUBTITLE)
+        self.verify_row.set_active(True)
+        self.device_group.add(self.verify_row)
         page.add(self.device_group)
 
         self.file_group = Adw.PreferencesGroup(
@@ -3967,6 +3978,10 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.restore_device_row.connect(
             "notify::selected", lambda *_a: self._update_summary())
         where.add(self.restore_device_row)
+        self.restore_verify_row = Adw.SwitchRow(
+            title=VERIFY_TITLE, subtitle=VERIFY_SUBTITLE)
+        self.restore_verify_row.set_active(True)
+        where.add(self.restore_verify_row)
         self.restore_target_row = SaveRow(
             "Image file", filters=IMAGE_FILTERS,
             on_change=lambda _p: self._update_summary())
@@ -3986,6 +4001,8 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.backup_image_row.set_visible(
             self.backup_from_row.get_selected() != 0)
         self.restore_device_row.set_visible(
+            self.restore_to_row.get_selected() == 0)
+        self.restore_verify_row.set_visible(
             self.restore_to_row.get_selected() == 0)
         self.restore_target_row.set_visible(
             self.restore_to_row.get_selected() != 0)
@@ -4036,7 +4053,8 @@ class ImagerWindow(Adw.ApplicationWindow):
             backup_format=("xz", "zst")[self.backup_format_row.get_selected()],
             backup_used_only=backing_up and self.backup_used_row.get_active(),
             restore_skip_checksum=(not backing_up
-                                   and self.restore_skip_row.get_active())))
+                                   and self.restore_skip_row.get_active()),
+            verify_write=self.restore_verify_row.get_active()))
 
     def _apply_copy(self, config: builder.BuildConfig) -> None:
         """Put a loaded backup or restore back on its pages."""
@@ -4060,6 +4078,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.restore_file_row.set_path(
             config.source_image if not backing_up else "")
         self.restore_skip_row.set_active(config.restore_skip_checksum)
+        self.restore_verify_row.set_active(config.verify_write)
         self._copy_source_settled()
 
     def _refresh_export_drives(self) -> None:
@@ -6534,6 +6553,7 @@ class ImagerWindow(Adw.ApplicationWindow):
             drives_target_is_device=drives_on_card,
             drives_image_size=drives_size,
             target_is_device=is_device,
+            verify_write=self.verify_row.get_active(),
             image_size=image_size,
             variant=emu68.VARIANTS[self.variant_row.get_selected()].key,
             release_tag=release_tag,
@@ -7522,6 +7542,7 @@ class ImagerWindow(Adw.ApplicationWindow):
 
         self.replace_older_row.set_active(config.replace_older_software)
         self.patch_display_row.set_active(config.patch_display)
+        self.verify_row.set_active(config.verify_write)
         self.expand_row.set_active(config.expand_to_fill)
         self.boot_only_row.set_active(config.boot_only)
         self.amiga_only_row.set_active(config.amiga_only)
