@@ -6,6 +6,7 @@ written into the widgets and read back out.
 """
 import dataclasses
 import os
+import shutil
 import sys
 import tempfile as _tempfile
 import types
@@ -16,7 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 #  Applying a quick setup saves the session, and the real one belongs to
 #  whoever is running the test.  Point the config directory somewhere of our
 #  own before anything can read it.
-os.environ["XDG_CONFIG_HOME"] = _tempfile.mkdtemp(prefix="pistorm-gui-config-")
+CONFIG_HOME = _tempfile.mkdtemp(prefix="pistorm-gui-config-")
+os.environ["XDG_CONFIG_HOME"] = CONFIG_HOME
 
 from pistorm_imager.app import ImagerApplication  # noqa: E402  (also scrubs snap GTK env)
 
@@ -2775,6 +2777,46 @@ def on_activate(app: ImagerApplication) -> None:
         window._count_software()
         close_dialogs(window)
 
+        #  A package's questions are rows under the software, shown only while
+        #  it is ticked, and what is picked is stored in the setup.
+        asker = next(p for p in _pk.CATALOGUE if p.choices)
+        question = asker.choices[0]
+        other = next(o for o in question.values if o != question.default)
+        row = window.choice_rows[(asker.key, question.key)]
+        page = window.choice_group.get_ancestor(Adw.PreferencesPage)
+        check(page is window._step_pages["packages"],
+              "the software choices are on the Software step")
+        was = window.package_rows[asker.key].get_active()
+        for ticked in (True, False):
+            window.package_rows[asker.key].set_active(ticked)
+            window._count_software()
+            check(row.get_visible() is ticked
+                  and window.choice_group.get_visible() is ticked,
+                  f"a package's choice is shown only while it is ticked "
+                  f"({ticked})")
+        window.package_rows[asker.key].set_active(True)
+        window._count_software()
+        check(row.get_selected() == question.values.index(question.default),
+              "the choice starts on its default")
+        check(window.gather().package_choices == {},
+              "and a default is not stored")
+        row.set_selected(question.values.index(other))
+        gathered = window.gather()
+        check(gathered.package_choices == {asker.key: {question.key: other}},
+              f"a picked option is stored ({gathered.package_choices})")
+        option = next(o for o in question.options if o.value == other)
+        check(row.get_subtitle() == GLib.markup_escape_text(
+            option.help or question.help),
+              "and its help is shown")
+        row.set_selected(question.values.index(question.default))
+        window.apply(gathered)
+        check(row.get_selected() == question.values.index(other),
+              "a loaded setup restores the pick")
+        row.set_selected(question.values.index(question.default))
+        window.package_rows[asker.key].set_active(was)
+        window._count_software()
+        close_dialogs(window)
+
         #  One tile writes any image; the file decides whether it is a card
         #  written as it is or a drive with a boot partition built round it.
         check(builder.Task.DRIVE_IMAGE not in window.task_tiles
@@ -3842,6 +3884,9 @@ if __name__ == "__main__":
     #  Leave without tearing GTK down: its teardown can crash after every
     #  check has run, which hid a pass behind a signal.
     code = main()
+    #  os._exit skips atexit, so remove the scratch folders here.
+    shutil.rmtree(SCRATCH, ignore_errors=True)
+    shutil.rmtree(CONFIG_HOME, ignore_errors=True)
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(code)
