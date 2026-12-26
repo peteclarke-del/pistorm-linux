@@ -707,6 +707,21 @@ same way.
 
 ![The System step of Write an image to a card, with an Amiga drive image recognised as a drive](docs/images/12-write-image.png)
 
+### Checking the card after a write
+
+Whenever a card is written - a build, a prepared image, a restore, a
+card made by AmiPi603 - the card is read back afterwards and compared with
+what was sent. A fake-capacity card, a failing one or a bad reader accepts the
+write and returns something else, and this is the only way to find out. The
+build fails naming the first byte that differs; the log says when the card
+was checked. The read bypasses the kernel's cache, so it tests the card and
+not memory, and takes about as long as the write. A direct build checks every
+byte range it wrote, including later patches to the boot partition.
+
+**Read the card back to check it** on the Target and Restore pages turns it
+off, as does `--no-verify` on `build` and `restore`; a saved job holds it as
+`verify_write`, on when a job does not say. Image files are never read back.
+
 ### Exporting
 
 **Export drives as .hdf** is the one task with no card at the end of it, and its
