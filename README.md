@@ -1774,6 +1774,19 @@ sets `rtg_nocustom=true` - so on a machine watched on the Amiga's own 15 kHz
 video there is a desktop nobody can see. The tool says so, and says it more
 loudly when the display is set to native.
 
+CaffeineOS is an entry in the prepared-system list on the image page, which
+sits above the file chooser. The entry opens its author's download page and
+lists the steps: download the zip, choose it here as it is, and write the card
+from it; later updates are installed from inside CaffeineOS. The zip is read
+directly when writing. To name the system, the image is unpacked once into the
+cache folder, which needs free space for it, and the cached copy is replaced
+when another image is chosen. A zip with no disk image in it is refused with
+the names of what it does hold. Choosing a CaffeineOS image selects the entry;
+choosing the entry and then another image says the image is not CaffeineOS.
+The entry says why when the machine is not an A500, A600, A1200 or A2000, or
+the processor is not a PiStorm. There is no automatic download: CaffeineOS
+ships AmigaOS 3.9 and a Kickstart, so it comes from its author.
+
 **PiMiga** is in the catalogue as well, not because it can be used this way but
 because it cannot: it is a Raspberry Pi system running the Amiberry emulator,
 and its Amiga drives are ordinary folders inside its Linux root partition.

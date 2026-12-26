@@ -2267,6 +2267,27 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.image_info = Adw.ActionRow(title="Image details", subtitle="No image selected")
         self.image_info.set_sensitive(False)
         self.image_group.add(self.image_info)
+        #  Systems that are chosen by downloading their image from the
+        #  author: which one the file is names itself when it is chosen.
+        self._systems = distributions.downloadable()
+        self.system_row = Adw.ComboRow(
+            title="Prepared system",
+            model=combo(["Any image"] + [d.label for d in self._systems]))
+        self.system_row.connect("notify::selected",
+                                lambda *_a: self._on_system_picked())
+        show_full_value(self.system_row)
+        self.image_group.add(self.system_row)
+        self.system_steps = Adw.ActionRow(title="How to get it", subtitle="")
+        self.system_steps.set_subtitle_lines(0)
+        self.system_steps.set_sensitive(False)
+        self.system_page = Gtk.Button(label="Open the download page",
+                                      valign=Gtk.Align.CENTER)
+        self.system_page.connect("clicked", lambda b: open_uri(
+            b, self._picked_system().download_url))
+        self.system_steps.add_suffix(self.system_page)
+        self.system_steps.set_visible(False)
+        self.image_group.add(self.system_steps)
+        self._image_system = None
         page.add(self.image_group)
 
         page.add(self.group_primary)
@@ -4024,6 +4045,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.image_group.set_visible(mode in (builder.BuildMode.IMAGE,
                                               builder.BuildMode.HDF))
         self.hdf_group.set_visible(mode is builder.BuildMode.HDF)
+        self._show_system()
         rebuilding = mode is builder.BuildMode.REWRITE
         self.partition_group.set_visible(mode is builder.BuildMode.FRESH)
         self.os_group.set_visible(mode is builder.BuildMode.FRESH
@@ -5429,8 +5451,78 @@ class ImagerWindow(Adw.ApplicationWindow):
         except Exception:                        # noqa: BLE001 - not set yet
             return 0
 
+    def _picked_system(self):
+        """The prepared system chosen in the list, or None for any image."""
+        index = self.system_row.get_selected()
+        return self._systems[index - 1] if index > 0 else None
+
+    def _on_system_picked(self) -> None:
+        self._show_system()
+        if self._ready:
+            self._update_summary()
+
+    def _show_system(self) -> None:
+        """Steps, a note on the machine and on the image, for the system picked."""
+        system = self._picked_system()
+        self.system_steps.set_visible(system is not None)
+        if system is None:
+            return
+        machine = self._machine()
+        lines = list(system.steps)
+        why = distributions.unsuitable(
+            system, machine.key, machine.label,
+            self._accelerator() is machines.Accelerator.PISTORM)
+        if why:
+            lines.append(why)
+        if self.image_row.path:
+            said = distributions.mismatch(system, self._image_system)
+            if said and self._image_system is not False:
+                lines.append(said)
+        self.system_steps.set_subtitle("\n".join(
+            f"{n}. {t}" for n, t in enumerate(lines[:len(system.steps)], 1))
+            + "".join("\n" + t for t in lines[len(system.steps):]))
+
+    def _identify_image(self, path: str) -> None:
+        """Name the system the image is, unpacking a compressed one off-thread."""
+        self._image_system = False        # not known yet
+        found_text = "Reading the image to see which system it is..."
+
+        def work() -> None:
+            try:
+                found, error = distributions.identify(path), ""
+            except Exception as problem:  # noqa: BLE001
+                found, error = None, str(problem)
+            GLib.idle_add(self._image_identified, path, found, error)
+
+        self.image_info.set_subtitle(
+            self.image_info.get_subtitle() + "\n" + found_text)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _image_identified(self, path: str, found, error: str) -> bool:
+        if path != self.image_row.path:
+            return False
+        self._image_system = found
+        base = (self.image_info.get_subtitle() or "").replace(
+            "\nReading the image to see which system it is...", "")
+        if error:
+            base += "\nWhich system it is could not be told: " + error
+        elif found is not None:
+            notes = distributions.describe(found, self._known_card_size())
+            if found.rtg_only and not self._display().uses_rtg:
+                notes.append("The display is set to the Amiga's own video "
+                             "output, where this system shows nothing.")
+            base = f"{found.label} - " + base + "\n" + "\n".join(
+                "- " + line for line in notes)
+            if found in self._systems:
+                self.system_row.set_selected(1 + self._systems.index(found))
+        self.image_info.set_subtitle(base)
+        self._show_system()
+        self._update_summary()
+        return False
+
     def _on_image_chosen(self) -> None:
         from ..core import imgsrc
+        self._image_system = None
         if not self.image_row.path:
             self.image_info.set_subtitle("No image selected")
             self.hdf_row.set_path("")
@@ -5457,15 +5549,8 @@ class ImagerWindow(Adw.ApplicationWindow):
                             "it is.")
         #  Naming the system, and saying what it expects, is worth more than
         #  the file's dimensions: a card gets committed to one of these.
-        found = distributions.identify(self.image_row.path)
-        if found is not None:
-            notes = distributions.describe(found, self._known_card_size())
-            if found.rtg_only and not self._display().uses_rtg:
-                notes.append("The display is set to the Amiga's own video "
-                             "output, where this system shows nothing.")
-            description = f"{found.label} - " + description + "\n" + "\n".join(
-                "- " + line for line in notes)
         self.image_info.set_subtitle(description)
+        self._identify_image(self.image_row.path)
         self._update_summary()
 
     def _scan_adfs(self) -> None:
