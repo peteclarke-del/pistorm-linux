@@ -2795,6 +2795,51 @@ def on_activate(app: ImagerApplication) -> None:
         check("left empty" not in plan and HDF_IMAGE.name in plan,
               "the plan describes the drives inside the image")
 
+        #  A prepared system is chosen by downloading its image: the entry
+        #  names it, says where to get it, and follows what the file is.
+        import zipfile as _zipfile                          # noqa: PLC0415
+        from test_distributions import TestIdentify         # noqa: PLC0415
+        helper = TestIdentify("test_the_match_ignores_case")
+        os.environ["XDG_CACHE_HOME"] = str(SCRATCH / "cache")
+        caffeine = SCRATCH / "caffeine.zip"
+        with _zipfile.ZipFile(caffeine, "w") as archive:
+            archive.write(helper.card_with_volume("CaffeineOS"),
+                          "CaffeineOS/system.img")
+        helper.doCleanups()
+        notes = SCRATCH / "notes.zip"
+        with _zipfile.ZipFile(notes, "w") as archive:
+            archive.writestr("readme.txt", "hello")
+        window.task_tiles[builder.Task.PREPARED].emit("clicked")
+        window.image_row.set_path("")
+        window.system_row.set_selected(0)
+        window.system_row.set_selected(1)
+        window._sync_visibility()
+        check(window._picked_system().key == "caffeineos"
+              and window.system_steps.get_visible()
+              and "download" in window.system_steps.get_subtitle().lower(),
+              "the CaffeineOS entry shows how to get it")
+        window.image_row.set_path(str(notes))
+        settle(0.5)
+        check("holds no disk image" in window.image_info.get_subtitle(),
+              "a zip with no image says so")
+        window.system_row.set_selected(0)
+        window.image_row.set_path(str(caffeine))
+        for _ in range(100):
+            settle(0.1)
+            if window._image_system:
+                break
+        check(window.system_row.get_selected() == 1
+              and "CaffeineOS" in window.image_info.get_subtitle(),
+              "a zipped CaffeineOS image selects its entry")
+        window.system_row.set_selected(0)
+        window.image_row.set_path(str(SOURCE_IMAGE))
+        settle(0.5)
+        window.system_row.set_selected(1)
+        check("not CaffeineOS" in window.system_steps.get_subtitle(),
+              "another image is said not to be CaffeineOS")
+        window.system_row.set_selected(0)
+        window.image_row.set_path("")
+
         #  A card built from floppies has to be able to be pointed at the
         #  floppies.  The quick start reported what it had found and offered
         #  no way to correct it, because the choosers live on pages it does
