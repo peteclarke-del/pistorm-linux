@@ -893,7 +893,8 @@ Zorro asks how it starts, as its own installer does:
 | `none` | neither; Zorro is in `SYS:Utilities` and is opened by hand |
 
 `zorro.meter` is `no` by default; `yes` adds `WBStartup/ZorroMeter` and its
-icon, which Zorro's installer offers with the answer yes.
+icon. Zorro's installer defaults to yes; the default here is `no` so a job
+saved before the question existed builds the same.
 
 ## Layout
 

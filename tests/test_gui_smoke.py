@@ -6,6 +6,7 @@ written into the widgets and read back out.
 """
 import dataclasses
 import os
+import shutil
 import sys
 import tempfile as _tempfile
 import types
@@ -16,7 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 #  Applying a quick setup saves the session, and the real one belongs to
 #  whoever is running the test.  Point the config directory somewhere of our
 #  own before anything can read it.
-os.environ["XDG_CONFIG_HOME"] = _tempfile.mkdtemp(prefix="pistorm-gui-config-")
+CONFIG_HOME = _tempfile.mkdtemp(prefix="pistorm-gui-config-")
+os.environ["XDG_CONFIG_HOME"] = CONFIG_HOME
 
 from pistorm_imager.app import ImagerApplication  # noqa: E402  (also scrubs snap GTK env)
 
@@ -3882,6 +3884,9 @@ if __name__ == "__main__":
     #  Leave without tearing GTK down: its teardown can crash after every
     #  check has run, which hid a pass behind a signal.
     code = main()
+    #  os._exit skips atexit, so remove the scratch folders here.
+    shutil.rmtree(SCRATCH, ignore_errors=True)
+    shutil.rmtree(CONFIG_HOME, ignore_errors=True)
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(code)
