@@ -2747,6 +2747,17 @@ advises against running both as the desktop. The file manager window and
 no-start modes are reached only through the staged installer. The
 author has tested it in emulation only, not yet on a real Amiga or a PiStorm.
 
+**PiStorm3D** (Aminet `util/libs/PiStorm3D.lha`, 30.0) is a `minigl.library`
+that draws through the Pi 4's VideoCore GPU. It is covered by the Hyperion
+MiniGL licence and the V3D third-party notices, which are kept beside the
+readme and FAQ in `Storage/Install/PiStorm3D`. The library goes into `Libs`. It
+is off by default, needs Picasso96, and is offered only on a Pi 4 or CM4: its
+readme says the Pi 3 is not supported. Only programs built with
+`minigl.library` 29 or newer, or with its SDK, use it. The readme also asks for
+BGRA32 as the only 32-bit mode in the Picasso96 setup and for `fast_page_zero`
+to stay out of `config.txt`; the Imager writes neither, so the package note
+repeats them.
+
 The **Lumi** datatypes (Aminet `util/dtype/Lumi*.lha`, Matthias Muench) are one
 picture format each, laid out alike: a class per processor in
 `Classes/DataTypes`, `DataTypes-68030` and so on, and a descriptor in
