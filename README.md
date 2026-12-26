@@ -2778,30 +2778,28 @@ hardware rather than fighting over it, and a stock machine gets 14-bit output
 instead of 8. That only works if `ahi.device` is in `DEVS:`, so it is installed
 there rather than left as an archive to unpack on the Amiga.
 
-Three decisions in it are worth writing down, because each was a check rather
-than a guess:
+AHI 6.0 comes in two Aminet archives by Martin Blom, and the card takes files
+from both. `m68k-amigaos-ahiusr.lha` holds `ahi.device`, the prefs program, the
+`AUDIO:` handler and `AddAudioModes`. The Paula driver is in
+`m68k-amigaos-ahidrv.lha`, with the drivers for sound cards this machine has
+not got. The catalogue lists the second as a hidden package, `ahidrv`, that
+`ahi` requires.
 
-- Which `ahi.device`. The archive ships `.000`, `.060` and a plain 68020+
-  build. Emu68 presents a 68040, so the plain one is right - and none of the
-  binaries copied contains a floating point instruction, which was counted
-  rather than assumed.
-- Which prefs program. AHI ships MUI and BGUI builds side by side. The MUI
-  build is used and `mui` is declared as a requirement. The BGUI one would
-  avoid that dependency, and was passed over because its `bgui.library` carries
-  floating point instructions - reasoning that [no longer
-  holds](#the-fpu-and-a-wrong-answer-held-for-a-long-time), though the choice
-  is unaffected: MUI is on the card anyway for iGame and the browsers, so the
-  dependency costs nothing. It also has to be **renamed**
-  to `AHI` as it lands, because the icon in the archive is `AHI.info` and would
-  otherwise point at nothing.
+Three decisions in it are worth writing down:
+
+- Which binaries. 6.0 needs a 68020 or better and ships one `ahi.device`. The
+  driver archive has `paula.audio` for the 68020 and `paula.audio.000` for the
+  68000; the first is copied.
+- Which prefs program. 6.0 ships one, a MUI program, so `mui` is declared as a
+  requirement.
 - The `AUDIO:` handler ships with its mountlist, or not at all. ClassicWB's
   Startup-Sequence runs `C:Mount >NIL: DEVS:DOSDrivers/~(#?.info)`, so a
   DOSDriver copied without `L:AHI-Handler` beside it is an error requester on
   every boot.
 
 Only the Paula driver is copied. The Toccata, Delfina, Prelude and Melody
-drivers in the archive are for sound cards this machine has not got, and a mode
-list full of hardware that is not there is worse than a short one.
+drivers are for sound cards this machine has not got, and a mode list full of
+hardware that is not there is worse than a short one.
 
 **And it is set up, not only installed.** AHI chooses no audio mode until AHI
 Prefs has been saved once, and until then whatever plays through it is silent
