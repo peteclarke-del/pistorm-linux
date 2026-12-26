@@ -331,7 +331,7 @@ class FakeCardMaker(unittest.TestCase):
 
 class Environment(unittest.TestCase):
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp(dir="/home/pclarke/tmp/amipi603"))
+        self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.folder = self.dir / "mkcard"
         self.folder.mkdir()

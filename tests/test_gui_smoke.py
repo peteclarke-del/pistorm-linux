@@ -1833,6 +1833,9 @@ def on_activate(app: ImagerApplication) -> None:
                 window.package_rows[key].set_active(True)
         saved_config = window.gather()
         saved_state = window.interface_state()
+        #  Ticking WHDLoad here asks whether it suits; the question is not
+        #  this check's, and left open it holds up every dialog after it.
+        close_dialogs(window)
         session = SCRATCH / "session.json"
         jobs.save_session(saved_config, saved_state, session)
 
@@ -2470,6 +2473,7 @@ def on_activate(app: ImagerApplication) -> None:
               f"chosen software reaches the build ({chosen})")
         check(config.package_chipset and config.package_display,
               "the machine and display travel with it")
+        close_dialogs(window)
 
         #  A folder is genuinely hard to pick in the GTK dialog - you have to
         #  highlight it from its parent, and once inside it nothing is
@@ -2769,6 +2773,7 @@ def on_activate(app: ImagerApplication) -> None:
                   f"and shown only while WHDLoad is ticked ({ticked})")
         window.package_rows[whdload].set_active(was)
         window._count_software()
+        close_dialogs(window)
 
         #  One tile writes any image; the file decides whether it is a card
         #  written as it is or a drive with a boot partition built round it.

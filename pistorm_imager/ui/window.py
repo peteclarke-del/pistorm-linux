@@ -4554,8 +4554,14 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.partition_group.remove(row)
         self._update_summary()
 
-    def _apply_suggested_packages(self) -> None:
-        """Tick the set that suits the machine and screen that are chosen."""
+    def _apply_suggested_packages(
+            self, release: tuple[int, ...] | None = None) -> None:
+        """Tick the set that suits the machine and screen that are chosen.
+
+        ``release`` is the AmigaOS the set is for, where it is not yet the
+        one the window reads: a suggested CD release is chosen before any
+        disc is, and its software load is still the one for that release.
+        """
         wanted = set(packages.suggested(
             self._machine(), self._display(),
             #  ssid_row, not wifi_ssid: there is no such widget, so pressing
@@ -4568,7 +4574,8 @@ class ImagerWindow(Adw.ApplicationWindow):
             cpu=self._machine().cpu_fitted(self._accelerator(),
                                            self._accelerator_cpu()),
             emu68_tag=self._release_tag(),
-            release=self._os_release(), emu68=self._runs_emu68()))
+            release=release or self._os_release(),
+            emu68=self._runs_emu68()))
         #  A whole set arriving at once is the suggestion being taken, not a
         #  person weighing one package against another; asking about each
         #  clash inside it would be a queue of dialogs answering nothing.
@@ -6051,7 +6058,7 @@ class ImagerWindow(Adw.ApplicationWindow):
                                           and self.os_cd_row.path):
             self.rom_row.set_path(str(found.rom.path))
             self._on_rom_chosen()
-        self._apply_suggested_packages()
+        self._apply_suggested_packages(found.release)
         said = f"{choice.label} chosen, with its software"
         if found.missing:
             said += " - still needed: " + "; ".join(found.missing)
