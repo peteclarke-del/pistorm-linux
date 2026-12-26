@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from pistorm_imager import cli                                    # noqa: E402
 from pistorm_imager.core import (backup, builder, devices, jobs,   # noqa: E402
                                  readback)
-from pistorm_imager.core.util import Progress                     # noqa: E402
+from pistorm_imager.core.util import Cancelled, Progress                     # noqa: E402
 
 MIB = 1 << 20
 SIZE = 4 * MIB + 4096
@@ -102,11 +102,9 @@ class WritesThroughAHandle(Scratch):
 
     def test_a_bad_byte_in_a_patched_range_is_found(self):
         reference, _runs = self.written()
-        def stored(offset, length):
-            return self.card.read_bytes()[offset:offset + length]
-        with corrupting(5003), self.assertRaisesRegex(readback.ReadBackError,
-                                                      f"{5003:,}"):
-            readback.verify(str(self.card), reference, self.progress, stored)
+        with corrupting(5003), self.assertRaisesRegex(
+                readback.ReadBackError, "within the block"):
+            readback.verify(str(self.card), reference, self.progress)
 
     def test_the_end_of_a_build_checks_a_device_and_not_a_file(self):
         config = builder.BuildConfig(target=str(self.card),
@@ -126,6 +124,21 @@ class WritesThroughAHandle(Scratch):
         with self.assertRaises(Exception) as caught:
             readback.verify(str(self.card), reference, stop)
         self.assertEqual(type(caught.exception).__name__, "Cancelled")
+
+
+    def test_a_cancel_still_refreshes_the_partition_table(self):
+        config = builder.BuildConfig(target=str(self.card),
+                                     target_is_device=True)
+        with open(self.card, "r+b") as raw:
+            handle = readback.TrackedHandle(raw)
+            handle.write(b"x" * 10000)
+            reference = handle.reference(self.progress)
+        stop = Progress(cancelled=lambda: True)
+        with unittest.mock.patch.object(
+                devices, "reread_partition_table") as reread, \
+                self.assertRaises(Cancelled):
+            builder._verify_then_reread(config, reference, stop)
+        reread.assert_called_once()
 
 
 class HandingOverAnImage(Scratch):

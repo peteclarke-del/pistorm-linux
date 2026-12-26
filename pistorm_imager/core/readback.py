@@ -147,12 +147,6 @@ class TrackedHandle:
                 progress.fraction(done / total)
         return out
 
-    def reader(self) -> Callable[[int, int], bytes]:
-        def read(offset: int, length: int) -> bytes:
-            self._handle.seek(offset)
-            return self._handle.read(length)
-        return read
-
 
 def flush_device_cache(fd: int) -> None:
     """Drop the block device's cache where the caller is allowed to."""

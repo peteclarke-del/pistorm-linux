@@ -42,7 +42,7 @@ from . import (amigacd, amigafs, amigainfo, amigaos, amipi603, bootaddon, bootcf
                content, devices, emu68, firstboot, hdfcheck, imgsrc,
                kickstart, mbr, netconf, packages, pfs3, postwrite, rdb, readback)
 from .fat32 import Fat32
-from .util import (MIB, Progress, align_up, copy_stream, human_size,
+from .util import (MIB, Cancelled, Progress, align_up, copy_stream, human_size,
                    require_tool, run)
 
 if TYPE_CHECKING:                       # the machine profiles are imported
@@ -5384,6 +5384,19 @@ NOT_READ_BACK = ("The card was not read back to check it: the check is "
                  "switched off.")
 
 
+def _verify_then_reread(config: BuildConfig, reference, progress: Progress,
+                        reader=None) -> None:
+    """Read the card back; if that is cancelled, still refresh the kernel's
+    view of the partitions the finished write left."""
+    try:
+        readback.verify(config.target, reference, progress, reader)
+    except Cancelled:
+        progress.log("Cancelled while checking the card: it was written but "
+                     "not fully checked.")
+        devices.reread_partition_table(config.target, progress.log)
+        raise
+
+
 def _finish_writes(config: BuildConfig, handle, progress: Progress) -> None:
     """Flush a build's writes to the device, then read them back.
 
@@ -5396,7 +5409,7 @@ def _finish_writes(config: BuildConfig, handle, progress: Progress) -> None:
     os.fsync(handle.fileno())
     if tracked:
         subprocess.run(["sync"], check=False)
-        readback.verify(config.target, reference, progress, handle.reader())
+        _verify_then_reread(config, reference, progress)
     elif config.target_is_device:
         progress.log(NOT_READ_BACK)
 
@@ -5431,7 +5444,7 @@ def _hand_over_image(config: BuildConfig, image: Path,
                 def written(offset: int, length: int) -> bytes:
                     source.seek(offset)
                     return source.read(length)
-                readback.verify(config.target, reference, progress, written)
+                _verify_then_reread(config, reference, progress, written)
         else:
             progress.log(NOT_READ_BACK)
         devices.reread_partition_table(config.target, progress.log)
