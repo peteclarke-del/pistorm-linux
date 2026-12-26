@@ -70,7 +70,12 @@ class Entry(unittest.TestCase):
         self.assertIn(("FAQ", stage), placed)
 
     def test_demos_and_sdk_are_not_installed(self):
-        self.assertFalse([k for k in _placed() if k[0] in ("cube",)])
+        stage = packages.STAGING + "/PiStorm3D"
+        self.assertEqual(set(_placed()), {
+            ("minigl.library", "Libs"),
+            ("License_MiniGL_Library.txt", stage + "/licences"),
+            ("License_V3D_ThirdParty.txt", stage + "/licences"),
+            ("Readme.md", stage), ("FAQ", stage)})
 
     def test_pi4_and_cm4_only(self):
         for model, expected in ((machines.Pi.PI4, True),
