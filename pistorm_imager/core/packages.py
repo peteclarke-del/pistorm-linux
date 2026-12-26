@@ -200,6 +200,7 @@ def top_drawers(package: "Package") -> set[str]:
              + [entry[1] for entry in download.rename]
              + [entry[1] for entry in download.retool]
              + [entry[1] for entry in download.tooltypes]
+             + [icon.destination for icon in download.icons]
              + [entry[-1] for entry in download.cpu_items])
     return {name.strip("/").partition("/")[0].lower()
             for name in named if name.strip("/")}
@@ -233,6 +234,72 @@ def owns_drawer(key: str, top: str) -> bool:
 
 
 @dataclasses.dataclass(frozen=True)
+class Option:
+    """One answer to a :class:`Choice`: the value stored and what it means."""
+
+    value: str
+    label: str
+    help: str = ""
+
+
+@dataclasses.dataclass(frozen=True)
+class Choice:
+    """A question a package asks the person building the card.
+
+    What an answer changes is written on the files it affects, as a ``choice``
+    rule naming this choice's key and the values it applies to, not here.
+    """
+
+    key: str
+    label: str
+    options: tuple[Option, ...]
+    default: str
+    help: str = ""
+
+    @property
+    def values(self) -> tuple[str, ...]:
+        return tuple(option.value for option in self.options)
+
+
+def picks_for(package: "Package",
+              given: dict[str, str] | None = None) -> dict[str, str]:
+    """Every choice of ``package`` with its answer: ``given``, else the default.
+
+    An answer that is not one of the options is ignored; ``validate`` refuses
+    it before a build gets here.
+    """
+    given = given or {}
+    return {choice.key: given[choice.key] if given.get(choice.key)
+            in choice.values else choice.default
+            for choice in package.choices}
+
+
+def rule_holds(rule: tuple[str, ...], picks: dict[str, str] | None) -> bool:
+    """Whether a ``choice`` rule - the choice's key, then the values it applies
+    to - holds for ``picks``. An empty rule always holds. Without answers, as
+    for a caller that knows of no choices, only an empty rule holds."""
+    if not rule:
+        return True
+    key, *values = rule
+    return (picks or {}).get(key) in values
+
+
+@dataclasses.dataclass(frozen=True)
+class Icon:
+    """An icon from the archive placed under another name with tool types set.
+
+    The same as a ``Download.tooltypes`` entry, and limited to the answers of
+    a package's choice by ``choice``.
+    """
+
+    inside: str
+    destination: str
+    name: str
+    tooltypes: tuple[str, ...]
+    choice: tuple[str, ...] = ()
+
+
+@dataclasses.dataclass(frozen=True)
 class Written:
     """A file this tool writes itself, rather than taking from an archive.
 
@@ -249,6 +316,9 @@ class Written:
     ``not_with`` names packages that each make the file wrong to write: a
     file that names its driver by a bare name is found by one stack and not
     by another, which needs the full path.
+
+    ``choice`` limits the file to some answers of the package's choice: the
+    choice's key, then the values it is written for.
     """
 
     name: str
@@ -264,8 +334,12 @@ class Written:
     #  Said in the log when the file is left out, because a file that is
     #  silently not written is the thing this project keeps finding.
     because: str = ""
+    choice: tuple[str, ...] = ()
 
-    def wanted(self, chosen: Iterable[str]) -> bool:
+    def wanted(self, chosen: Iterable[str],
+               picks: dict[str, str] | None = None) -> bool:
+        if not rule_holds(self.choice, picks):
+            return False
         installed = set(chosen)
         if not all(key in installed for key in self.only_with):
             return False
@@ -367,6 +441,9 @@ class Download:
     #  through the Pi's device tree. So the guess failed and the boot said
     #  "Could not create graphics board context for 'Picasso96'".
     tooltypes: tuple[tuple[str, str, str, tuple[str, ...]], ...] = ()
+    #  Icons placed like ``tooltypes``, each limited to some answers of the
+    #  package's choice.
+    icons: tuple[Icon, ...] = ()
     #  Publishers who build one archive per processor rather than one archive
     #  holding several binaries, as ``(a machines.Cpu value, the path)``.  The
     #  ``rename`` field above covers the other shape - one archive, a binary
@@ -421,7 +498,7 @@ class Download:
         """
         return bool(self.items or self.pi_items or self.with_items
                     or self.rename or self.write or self.retool
-                    or self.tooltypes or self.made)
+                    or self.tooltypes or self.icons or self.made)
 
     def for_kernel(self, flavour: str) -> "Download":
         """This download, built for the Emu68 kernel the card will run.
@@ -709,6 +786,9 @@ class Package:
     #  software and is offered rather than assumed, described for the
     #  question that offers it. Empty for a package that has none.
     media: str = ""
+    #  Questions the package asks of whoever builds the card, each answer
+    #  changing which files the package writes. The files carry the rule.
+    choices: tuple[Choice, ...] = ()
     #  A game for ScummVM, registered in its scummvm.ini when both are on
     #  the card. Its path is where the package puts it.
     scummvm: ScummGame | None = None
@@ -1029,13 +1109,20 @@ PCMCIA_CD_MOUNTLIST = (
     "StackSize      = 600\n"
     "Control        = \"LC BL=8 FB=32\"\n")
 
-#  The WBStartup script Install-Zorro writes for the desktop start.
+#  The WBStartup scripts Install-Zorro writes: Zorro as the desktop, Zorro as
+#  a file manager window, and the meter.
 ZORRO_START = (
     "; Starts Zorro with Workbench (written by Install-Zorro)\n"
     "Run >NIL: \"SYS:Utilities/Zorro\" DESKTOP\n"
     "; wait until it watches for AppIcons, before the other WBStartup "
     "programs\n"
     "SYS:Rexxc/WaitForPort ZORRO.DESKTOP\n")
+ZORRO_WINDOW_START = (
+    "; Starts Zorro with Workbench (written by Install-Zorro)\n"
+    "Run >NIL: \"SYS:Utilities/Zorro\"\n")
+ZORRO_METER_START = (
+    "; Starts ZorroMeter with Workbench (written by Install-Zorro)\n"
+    "Run >NIL: \"SYS:Utilities/ZorroMeter\"\n")
 
 #  The SD card's FAT32 boot partition as an Amiga volume. Emu68's SD driver
 #  hands AmigaOS the whole card as unit 0, and the imager puts the boot
@@ -3826,12 +3913,22 @@ CATALOGUE: list[Package] = [
              ("Zorro-1.71/Themes", "Utilities/Themes"),
              ("Zorro-1.71/Licences", "Utilities/Licences"),
              ("Zorro-1.71/C", "C")),
-            write=(Written("Zorro", "WBStartup", ZORRO_START),
+            write=(Written("Zorro", "WBStartup", ZORRO_START,
+                           choice=("start", "desktop")),
+                   Written("Zorro", "WBStartup", ZORRO_WINDOW_START,
+                           choice=("start", "window")),
+                   Written("ZorroMeter", "WBStartup", ZORRO_METER_START,
+                           choice=("meter", "yes")),
                    Written("Zorro.prefs", "Prefs/Env-Archive/Zorro",
                            "# Zorro settings\nIconTheme=\n")),
-            tooltypes=(("Zorro-1.71/Zorro-Startup.info", "WBStartup",
+            icons=(Icon("Zorro-1.71/Zorro-Startup.info", "WBStartup",
                         "Zorro.info",
-                        ("STARTPRI=100", "DELAY=1", "WINDOW=NIL:")),),
+                        ("STARTPRI=100", "DELAY=1", "WINDOW=NIL:"),
+                        choice=("start", "desktop", "window")),
+                   Icon("Zorro-1.71/Zorro-Startup.info", "WBStartup",
+                        "ZorroMeter.info",
+                        ("STARTPRI=-99", "DONOTWAIT=", "WINDOW=NIL:"),
+                        choice=("meter", "yes"))),
             source="https://github.com/DeltaSoft-Amiga/Zorro/releases"),
         #  Its own installer asks where to put it, how to start it and about
         #  the optional parts, and is run on the first boot or left staged.
@@ -3840,6 +3937,31 @@ CATALOGUE: list[Package] = [
             "Zorro-1.71-small.lha",
             stage=STAGING + "/Zorro",
             source="https://github.com/DeltaSoft-Amiga/Zorro/releases"),
+        #  Install-Zorro's start question, answered as it recommends, and its
+        #  meter question, which it answers yes: here the default is no, so
+        #  that a card built before the question existed comes out the same.
+        choices=(
+            Choice("start", "How Zorro starts",
+                   (Option("desktop", "Desktop",
+                           "Zorro replaces the Workbench desktop at boot: "
+                           "the disks, icons left out, AppIcons and the "
+                           "Tools menu. Workbench keeps running underneath. "
+                           "Recommended."),
+                    Option("window", "File manager window",
+                           "Zorro opens its window when Workbench starts "
+                           "and leaves the desktop to Workbench."),
+                    Option("none", "Not started",
+                           "Nothing in WBStartup; open Zorro from "
+                           "SYS:Utilities.")),
+                   "desktop"),
+            Choice("meter", "Start ZorroMeter with Workbench",
+                   (Option("no", "No"),
+                    Option("yes", "Yes",
+                           "Clock, processor, memory, disks and network at "
+                           "the edge of the screen. The weather needs a "
+                           "TCP/IP stack.")),
+                   "no"),
+        ),
         needs_cpu=Cpu.M68020,
         clashes=(
             Clash('dopus5',
@@ -3855,9 +3977,10 @@ CATALOGUE: list[Package] = [
              "ReAction classes of AmigaOS 3.2, and starts as the Workbench "
              "desktop; delete WBStartup/Zorro to undo that. The author has "
              "tested it in emulation only, not yet on a real Amiga or a "
-             "PiStorm. Its own installer, staged in Storage/Install and run on "
-             "the first boot, is the only way to the file manager window or "
-             "no-start modes. It works better with a TCP/IP stack (FTP, SFTP, SMB), "
+             "PiStorm. The start mode and the meter are chosen here; its own "
+             "installer, staged in Storage/Install and run on the first "
+             "boot, asks them itself. It works better with a TCP/IP stack "
+             "(FTP, SFTP, SMB), "
              "AmiSSL 5 (SFTP), XAD (archives) and LhA (making .lha files); "
              "none is required.",
         evidence=("Utilities/Zorro",),
@@ -5333,7 +5456,8 @@ def scummvm_ini(source: Path, chosen: Iterable[str], drawer: str) -> bytes:
 
 def _written(package: Package, progress: Progress,
              chosen: Iterable[str] = (),
-             settings: dict[str, str] | None = None) -> list[tuple[str, str]]:
+             settings: dict[str, str] | None = None,
+             picks: dict[str, str] | None = None) -> list[tuple[str, str]]:
     """The files this tool writes itself for a package.
 
     Any download can have them, not only one laid out drawer by drawer: a
@@ -5352,7 +5476,9 @@ def _written(package: Package, progress: Progress,
     #  A card nobody set a network for is on DHCP.
     values = {**netconf.settings(), **(settings or {})}
     for item in package.download.write:
-        if not item.wanted(chosen):
+        if not rule_holds(item.choice, picks):
+            continue
+        if not item.wanted(chosen, picks):
             progress.log(f"  {package.label}: {item.destination}/{item.name} "
                          f"left out" + (f" - {item.because}" if item.because
                                         else ""))
@@ -5482,8 +5608,17 @@ def fetch(package: Package, progress: Progress,
           chosen: Iterable[str] = (),
           kernel: str = "",
           settings: dict[str, str] | None = None,
-          pi: Pi | None = None) -> list[tuple[str, str]]:
-    """Download and unpack one package, as (host path, destination) pairs."""
+          pi: Pi | None = None,
+          choices: dict[str, str] | None = None) -> list[tuple[str, str]]:
+    """Download and unpack one package, as (host path, destination) pairs.
+
+    ``choices`` are the answers given to the package's questions; any left
+    out take their default.
+    """
+    picks = picks_for(package, choices)
+    if picks:
+        progress.log(f"  {package.label}: " + ", ".join(
+            f"{key} = {value}" for key, value in picks.items()))
     archive = download_archive(package, progress, cpu, kernel)
     if archive is None:
         return []
@@ -5496,7 +5631,7 @@ def fetch(package: Package, progress: Progress,
         return []
     if download.merge:
         return (_merged(package, root, progress)
-                + _written(package, progress, chosen, settings)
+                + _written(package, progress, chosen, settings, picks)
                 + _made(package, root, progress, chosen, settings))
     #  Placed whole - the archive is the program, and goes where `stage` says.
     #  This used to be chosen on `items` alone, so a package that placed its
@@ -5508,9 +5643,12 @@ def fetch(package: Package, progress: Progress,
         source = inner[0] if len(inner) == 1 else root
         whole = [(str(source), download.stage)]
         return whole + _named_icons(package, whole, progress)
-    out: list[tuple[str, str]] = _written(package, progress, chosen, settings)
+    out: list[tuple[str, str]] = _written(package, progress, chosen, settings, picks)
     out += _made(package, root, progress, chosen, settings)
-    for inside, destination, newname, entries in download.tooltypes:
+    icons = list(download.tooltypes) + [
+        (icon.inside, icon.destination, icon.name, icon.tooltypes)
+        for icon in download.icons if rule_holds(icon.choice, picks)]
+    for inside, destination, newname, entries in icons:
         source = inside_archive(root, inside)
         if not source.exists():
             progress.log(f"  {package.label}: {inside} is not in the archive")
@@ -6092,7 +6230,8 @@ def overlays_by_package(keys: list[str],
                         release: tuple[int, ...] | None = None,
                         emu68: bool | None = None,
                         own_installers: bool = False,
-                        network: dict[str, str] | None = None
+                        network: dict[str, str] | None = None,
+                        choices: dict[str, dict[str, str]] | None = None
                         ) -> list[tuple[str, list[tuple[str, str]]]]:
     """Turn chosen packages into (source, destination) pairs to copy.
 
@@ -6134,7 +6273,8 @@ def overlays_by_package(keys: list[str],
             continue
         if own_installers:
             package = for_own_installer(package)
-        fetched = fetch(package, progress, cpu, wanted, kernel, settings, pi)
+        fetched = fetch(package, progress, cpu, wanted, kernel, settings, pi,
+                        (choices or {}).get(key))
         if not fetched:
             progress.log(f"  WARNING: {package.label} could not be fetched "
                          f"from {package.download.where}, so it is not on "

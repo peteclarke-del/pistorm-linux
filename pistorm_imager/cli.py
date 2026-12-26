@@ -213,8 +213,31 @@ def run_job(config, progress_json: bool) -> int:
     return 0
 
 
+def parse_choices(entries: list[str]) -> dict[str, dict[str, str]]:
+    """``package.choice=value`` entries as {package: {choice: value}}."""
+    out: dict[str, dict[str, str]] = {}
+    for entry in entries:
+        name, equals, value = entry.partition("=")
+        package, dot, choice = name.partition(".")
+        if not (equals and dot and package and choice and value):
+            raise ValueError(f"{entry!r} is not package.choice=value, as in "
+                             f"zorro.start=window.")
+        out.setdefault(package, {})[choice] = value
+    return out
+
+
 def cmd_build(args) -> int:
     config = jobs.load(args.job)
+    if args.choice:
+        try:
+            given = parse_choices(args.choice)
+        except ValueError as error:
+            return _fail(str(error), args.progress_json)
+        merged = {key: dict(answers)
+                  for key, answers in config.package_choices.items()}
+        for key, answers in given.items():
+            merged.setdefault(key, {}).update(answers)
+        config = dataclasses.replace(config, package_choices=merged)
     if args.dry_run:
         return cmd_dry_run(config)
     return run_job(config, args.progress_json)
@@ -298,6 +321,27 @@ def cmd_export_job(args) -> int:
     return 0
 
 
+def cmd_choices(args) -> int:
+    """List the questions packages ask, with their options and defaults."""
+    from .core import packages                                # noqa: PLC0415
+    asking = [p for p in packages.CATALOGUE if p.choices
+              and (not args.package or p.key == args.package)]
+    if not asking:
+        print(f"{args.package} is not a package that asks anything."
+              if args.package else "No package asks anything.",
+              file=sys.stderr)
+        return 1
+    for package in asking:
+        print(f"{package.key}  {package.label}")
+        for choice in package.choices:
+            print(f"  {package.key}.{choice.key}  {choice.label}")
+            for option in choice.options:
+                mark = " (default)" if option.value == choice.default else ""
+                print(f"    {option.value}  {option.label}{mark}"
+                      + (f" - {option.help}" if option.help else ""))
+    return 0
+
+
 def cmd_job_template(_args) -> int:
     print(json.dumps(jobshare.template(), indent=2))
     return 0
@@ -357,7 +401,17 @@ def main(argv: list[str] | None = None) -> int:
         "--dry-run", action="store_true",
         help="print what would be written and exit; the exit status is "
              "non-zero when the job has problems that would stop the build")
+    build_parser.add_argument(
+        "--choice", action="append", default=[], metavar="PKG.CHOICE=VALUE",
+        help="answer a package's question, over the job's own answer, as in "
+             "zorro.start=window; repeatable (see the choices command)")
     build_parser.set_defaults(func=cmd_build)
+
+    choices_parser = sub.add_parser(
+        "choices", help="list the questions packages ask and their options")
+    choices_parser.add_argument("package", nargs="?",
+                                help="only this package")
+    choices_parser.set_defaults(func=cmd_choices)
 
     backup_parser = sub.add_parser(
         "backup", help="read a card or image into a compressed .img.xz or "

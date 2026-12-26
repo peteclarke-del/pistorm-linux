@@ -48,6 +48,8 @@ class PlannedPackage:
     version: str
     why: str                   # "chosen", or what needs it
     drive: str
+    #  "Question: answer" for each choice the package asks.
+    choices: list[str] = dataclasses.field(default_factory=list)
 
 
 @dataclasses.dataclass
@@ -110,6 +112,7 @@ def render(plan: Plan) -> str:
         for item in plan.packages:
             out.append(f"  {item.label}  {item.version}  on {item.drive}"
                        + ("" if item.why == "chosen" else f"  ({item.why})"))
+            out += [f"    {line}" for line in item.choices]
     if plan.left_out:
         out += ["", "Chosen but left out"] + [f"  {line}"
                                               for line in plan.left_out]
@@ -476,11 +479,17 @@ def _package_files(config: builder.BuildConfig, package: packages.Package,
         put(destination, name, source, "icon set to open its file")
     for _inside, destination, name, _types in download.tooltypes:
         put(destination, name, source, "icon with tool types set")
+    picks = packages.picks_for(
+        package, (config.package_choices or {}).get(package.key))
+    for icon in download.icons:
+        if packages.rule_holds(icon.choice, picks):
+            put(icon.destination, icon.name, source,
+                "icon with tool types set")
     for made in download.made:
         put(made.destination, made.name, f"{source}: {made.inside}",
             "made for this card")
     for item in download.write:
-        if not item.wanted(chosen):
+        if not item.wanted(chosen, picks):
             continue
         if item.when and not settings.get(item.when):
             continue
@@ -491,6 +500,22 @@ def _package_files(config: builder.BuildConfig, package: packages.Package,
             continue
         put(item.destination, item.name, "written by this tool")
     return out, unknown
+
+
+def _answers(config: builder.BuildConfig,
+             package: packages.Package) -> list[str]:
+    """What each question of a package is answered, as the person reads it.
+
+    Empty when the package's own installer asks them instead.
+    """
+    if config.installers != firstboot.NOW and package.staged:
+        return []
+    picks = packages.picks_for(
+        package, (config.package_choices or {}).get(package.key))
+    return [f"{choice.label}: "
+            + next(o.label for o in choice.options
+                   if o.value == picks[choice.key])
+            for choice in package.choices]
 
 
 def _software(config: builder.BuildConfig, plan: Plan) -> None:
@@ -528,7 +553,7 @@ def _software(config: builder.BuildConfig, plan: Plan) -> None:
         plan.packages.append(PlannedPackage(
             key, package.label,
             _version(package.archive(config.cpu(), config.driver_flavour())),
-            why, home or boot))
+            why, home or boot, _answers(config, package)))
         for destination, entry in found[key]:
             away = home and not packages.in_amigaos(destination)
             plan.drives.setdefault((home if away else boot) + ":",

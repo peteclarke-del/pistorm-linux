@@ -297,6 +297,10 @@ class BuildConfig:
     #  Optional software, fetched from its publisher while the card is built
     #  and cached between builds.
     package_keys: list[str] = dataclasses.field(default_factory=list)
+    #  The answers to packages' questions, as {package key: {choice key:
+    #  value}}. A question not answered takes its default.
+    package_choices: dict[str, dict[str, str]] = dataclasses.field(
+        default_factory=dict)
     #  What to do when a drive being imported already has a program that was
     #  ticked here. The file system creates files and never overwrites them,
     #  so whichever lands first wins - and that used to be settled by the
@@ -486,6 +490,48 @@ class BuildConfig:
     extra_boot_files: list[str] = dataclasses.field(
         default_factory=list, metadata=_local('extra boot files'))
 
+    def choice_problems(self) -> list[str]:
+        """Answers that name no package, question or option."""
+        problems: list[str] = []
+        for key, answers in (self.package_choices or {}).items():
+            package = packages.CATALOGUE_BY_KEY.get(key)
+            if package is None:
+                problems.append(f"Choices are given for {key}, which is not "
+                                f"a package.")
+                continue
+            asked = {choice.key: choice for choice in package.choices}
+            for name, value in answers.items():
+                choice = asked.get(name)
+                if choice is None:
+                    problems.append(
+                        f"{package.label} has no choice called {name}"
+                        + (f"; it has {', '.join(asked)}." if asked
+                           else " or any other."))
+                elif value not in choice.values:
+                    problems.append(
+                        f"{value} is not an option of {package.label} "
+                        f"{choice.key}; the options are "
+                        f"{', '.join(choice.values)}.")
+        return problems
+
+    def choice_concerns(self) -> list[str]:
+        """Answers that will not be used, and why."""
+        said: list[str] = []
+        on_card = set(packages.expand(self.package_keys or [],
+                                      self.os_release()))
+        for key in self.package_choices or {}:
+            package = packages.CATALOGUE_BY_KEY.get(key)
+            if package is None:
+                continue
+            if key not in on_card:
+                said.append(f"{package.label} is not chosen, so its choices "
+                            f"are ignored.")
+            elif self.installers != firstboot.NOW and package.staged:
+                said.append(f"{package.label} is installed by its own "
+                            f"installer, which asks its questions itself, so "
+                            f"the choices made here are ignored.")
+        return said
+
     def concerns(self, boot_card_built: bool = False) -> list[str]:
         """Choices that will build, and probably are not what was meant.
 
@@ -517,6 +563,7 @@ class BuildConfig:
                 said.append(f"{label} is not advised: " + " ".join(reasons))
         said.extend(self.unverified_emu68_concerns())
         said.extend(self.wifi_concerns())
+        said.extend(self.choice_concerns())
         said.extend(self.boot_option_concerns())
         #  Floppies chosen, and the drive they would go on filled from
         #  somewhere else: the drive wins and the install is skipped. That is
@@ -1506,6 +1553,7 @@ class BuildConfig:
                     f"written to an FFS or PFS3 partition.")
         problems += self._software_problems()
         problems += packages.refused_pairs(self.package_keys or [])
+        problems += self.choice_problems()
         problems += self.boot_options.problems()
         if self.boot_options.one_slot and self.install_emu68 \
                 and self.variant != bootcfg.ONE_SLOT_VARIANT:
@@ -3185,7 +3233,8 @@ def _package_overlays(config: "BuildConfig", existing: list[tuple[str, str]],
         machine=config.machine(), insisted=config.against_advice or (),
         release=config.os_release(), emu68=config.runs_emu68(),
         own_installers=config.installers != firstboot.NOW,
-        network=config.network_settings())
+        network=config.network_settings(),
+        choices=config.package_choices)
     resolved = [pair for _key, pairs in by_package for pair in pairs]
 
     def credited(pairs: list[tuple[str, str]],

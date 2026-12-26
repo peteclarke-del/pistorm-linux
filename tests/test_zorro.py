@@ -30,7 +30,7 @@ def _archive():
     return files
 
 
-def _placed():
+def _placed(choices=None):
     """(name, destination) -> bytes for what ``fetch`` places; nothing is
     downloaded."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -48,7 +48,8 @@ def _placed():
                 unittest.mock.patch.object(packages, "unpack",
                                            lambda *a, **k: root):
             pairs = packages.fetch(packages.CATALOGUE_BY_KEY["zorro"],
-                                   Progress(), machines.Cpu.M68040)
+                                   Progress(), machines.Cpu.M68040,
+                                   choices=choices)
         out = {}
         for source, destination in pairs:
             path = Path(source)
@@ -160,6 +161,53 @@ class Placed(unittest.TestCase):
     def test_the_icon_theme_is_the_amiga_icons(self):
         prefs = self.placed[("Zorro.prefs", "Prefs/Env-Archive/Zorro")]
         self.assertEqual(prefs.decode(), "# Zorro settings\nIconTheme=\n")
+
+
+def _script(placed, name):
+    text = placed[(name, "WBStartup")].decode("latin-1")
+    return [line for line in text.splitlines() if not line.startswith(";")]
+
+
+class StartModes(unittest.TestCase):
+    """The three answers Install-Zorro offers, and the meter question."""
+
+    def test_the_window_starts_without_the_desktop_or_the_wait(self):
+        placed = _placed({"start": "window"})
+        self.assertEqual(_script(placed, "Zorro"),
+                         ['Run >NIL: "SYS:Utilities/Zorro"'])
+        entries = amigainfo.read_tooltypes(placed[("Zorro.info", "WBStartup")])
+        for entry in ("STARTPRI=100", "DELAY=1", "WINDOW=NIL:"):
+            self.assertIn(entry, entries)
+
+    def test_not_started_writes_no_script_and_no_icon(self):
+        placed = _placed({"start": "none"})
+        self.assertNotIn(("Zorro", "WBStartup"), placed)
+        self.assertNotIn(("Zorro.info", "WBStartup"), placed)
+        self.assertIn(("Zorro", "Utilities"), placed)
+
+    def test_the_meter_is_off_unless_asked_for(self):
+        placed = _placed()
+        self.assertNotIn(("ZorroMeter", "WBStartup"), placed)
+        self.assertNotIn(("ZorroMeter.info", "WBStartup"), placed)
+
+    def test_the_meter_script_and_icon(self):
+        placed = _placed({"meter": "yes"})
+        self.assertEqual(_script(placed, "ZorroMeter"),
+                         ['Run >NIL: "SYS:Utilities/ZorroMeter"'])
+        entries = amigainfo.read_tooltypes(
+            placed[("ZorroMeter.info", "WBStartup")])
+        for entry in ("STARTPRI=-99", "DONOTWAIT=", "WINDOW=NIL:"):
+            self.assertIn(entry, entries)
+        self.assertEqual(_script(placed, "Zorro")[0],
+                         'Run >NIL: "SYS:Utilities/Zorro" DESKTOP')
+
+    def test_the_meter_goes_with_any_start_mode(self):
+        placed = _placed({"start": "none", "meter": "yes"})
+        self.assertIn(("ZorroMeter", "WBStartup"), placed)
+        self.assertNotIn(("Zorro", "WBStartup"), placed)
+
+    def test_the_default_is_the_desktop(self):
+        self.assertEqual(_placed(), _placed({"start": "desktop"}))
 
 
 class Staged(unittest.TestCase):

@@ -2874,6 +2874,28 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.media_group.set_visible(False)
         page.add(self.media_group)
 
+        #  The questions a package asks, one row for each, under the Software
+        #  list and only while the package is ticked.
+        self.choice_group = Adw.PreferencesGroup(
+            title="Software choices",
+            description="How the software you ticked is set up. Software "
+                        "installed by its own installer on the first boot "
+                        "asks these there instead.")
+        self.choice_rows: dict[tuple[str, str], Adw.ComboRow] = {}
+        for package in packages.CATALOGUE:
+            for choice in package.choices:
+                row = Adw.ComboRow(
+                    title=GLib.markup_escape_text(
+                        f"{package.label}: {choice.label}"),
+                    model=combo([o.label for o in choice.options]))
+                row.set_selected(choice.values.index(choice.default))
+                self._explain_choice(row, choice)
+                row.connect("notify::selected", self._choice_changed, choice)
+                self.choice_rows[(package.key, choice.key)] = row
+                self.choice_group.add(row)
+        self.choice_group.set_visible(False)
+        page.add(self.choice_group)
+
         #  WHDLoad wants Commodore's ROMs under its own names beside its
         #  relocation tables; these can be a different set from the one
         #  Kickstart the card boots. Asked here, under the software, and only
@@ -3254,6 +3276,32 @@ class ImagerWindow(Adw.ApplicationWindow):
             text += "\n" + GLib.markup_escape_text(says + ".")
         self.software_details.set_markup(text)
 
+    @staticmethod
+    def _explain_choice(row: Adw.ComboRow, choice: packages.Choice) -> None:
+        """Show the help for the option the row is on, or the question's."""
+        option = choice.options[min(row.get_selected(),
+                                    len(choice.options) - 1)]
+        row.set_subtitle(GLib.markup_escape_text(option.help or choice.help))
+
+    def _choice_changed(self, row: Adw.ComboRow, _param,
+                        choice: packages.Choice) -> None:
+        self._explain_choice(row, choice)
+        self._update_summary()
+
+    def _package_choices(self) -> dict[str, dict[str, str]]:
+        """What is picked for each ticked package that asks, as the job keeps
+        it. Only answers that differ from the default are recorded."""
+        out: dict[str, dict[str, str]] = {}
+        for (key, name), row in getattr(self, "choice_rows", {}).items():
+            if not self.package_rows[key].get_active():
+                continue
+            choice = next(c for c in packages.CATALOGUE_BY_KEY[key].choices
+                          if c.key == name)
+            value = choice.values[row.get_selected()]
+            if value != choice.default:
+                out.setdefault(key, {})[name] = value
+        return out
+
     def _count_software(self) -> None:
         """Keep the counts in the sidebar in step with the ticks."""
         if not getattr(self, "software_counts", None):
@@ -3266,6 +3314,13 @@ class ImagerWindow(Adw.ApplicationWindow):
                 row.set_visible(ticked)
                 shown |= ticked
             self.media_group.set_visible(shown)
+        if hasattr(self, "choice_rows"):
+            shown = False
+            for (key, _name), row in self.choice_rows.items():
+                ticked = self.package_rows[key].get_active()
+                row.set_visible(ticked)
+                shown |= ticked
+            self.choice_group.set_visible(shown)
         if hasattr(self, "whdload_rom_group"):
             wanted = any(self.package_rows[p.key].get_active()
                          for p in packages.CATALOGUE
@@ -6560,6 +6615,7 @@ class ImagerWindow(Adw.ApplicationWindow):
             #  only by the Quick setup page, so ticking a package and writing
             #  from the other pages quietly built a card without it.
             package_keys=self._chosen_packages(),
+            package_choices=self._package_choices(),
             #  Only for software that is going on, and only where asked.
             with_media=[key for key, row in getattr(self, "media_rows",
                                                     {}).items()
@@ -6670,7 +6726,8 @@ class ImagerWindow(Adw.ApplicationWindow):
                          amipi603_network="ethernet",
                          amipi603_console=False)
         if "packages" not in steps:
-            blank.update(package_keys=[], with_media=[], against_advice=[],
+            blank.update(package_keys=[], package_choices={}, with_media=[],
+                         against_advice=[],
                          replace_older_software=False)
         if "source" not in steps:
             blank.update(os_cd="", os_cd_release="", os_cd_options=[],
@@ -7481,6 +7538,12 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.file_size_row.set_text(exact_size_text(config.image_size))
         for key, row in getattr(self, "media_rows", {}).items():
             row.set_active(key in (config.with_media or []))
+        for (key, name), row in getattr(self, "choice_rows", {}).items():
+            choice = next(c for c in packages.CATALOGUE_BY_KEY[key].choices
+                          if c.key == name)
+            given = (config.package_choices or {}).get(key, {}).get(name)
+            row.set_selected(choice.values.index(
+                given if given in choice.values else choice.default))
         if not config.target_is_device:
             self.file_row.set_path(config.target)
         #  Before the software, which is offered on the strength of it: a
