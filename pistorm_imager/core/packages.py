@@ -2231,6 +2231,38 @@ CATALOGUE: list[Package] = [
         ),
     ),
     Package(
+        "emu68pwm", "Emu68PWM",
+        "An AHI driver for the 3.5 mm headphone jack of a Raspberry Pi 4B "
+        "or 3 on a PiStorm: two 16-bit 48 kHz stereo modes, chosen in AHI "
+        "Prefs.",
+        category=Category.MEDIA,
+        requires=("ahi",),
+        download=Download(
+            "driver/audio/Emu68PWM.lha",
+            (("Emu68PWM/Devs/AHI/emu68pwm.audio", "Devs/AHI"),
+             ("Emu68PWM/Devs/AudioModes/Emu68PWM", "Devs/AudioModes"),
+             ("Emu68PWM/Emu68PWM.guide", STAGING + "/Emu68PWM")),
+            #  The driver polls without it; with it, it takes the DMA
+            #  interrupt. Nothing on a Pi 4 opens it.
+            pi_items=(("Emu68PWM/Libs/arm-intc.library", "Libs",
+                       (Pi.PI3,)),)),
+        #  The driver refuses boards with no jack, which the Pi choice cannot
+        #  tell from the ones that have it: a Pi 400 is a Pi 4 here, and a
+        #  Zero 2 W a Pi 3.
+        pi_models=(Pi.PI3, Pi.PI4),
+        #  The Pi 4 needs Emu68 1.1 or newer; the Pi 3 runs on 1.0.7. The
+        #  gate takes one version for both, so it is left to the note rather
+        #  than refusing a Pi 3 the driver works on.
+        note="A beta (version 4.10). The Pi 3 needs the 3B, 3B+ or 3A+ and "
+             "the Pi 4 the 4B: the driver refuses the Pi 400, Zero 2 W and "
+             "Compute Modules, which have no jack. On a Pi 4 it needs "
+             "Emu68 1.1 or newer. Installed into DEVS:, with the Pi 3's "
+             "arm-intc.library into LIBS:. Then choose an Emu68PWM mode in "
+             "AHI Prefs. Its mixer, which needs MUI 3.8 or newer, is not "
+             "installed.",
+        evidence=("Devs/AHI/emu68pwm.audio",),
+    ),
+    Package(
         "amplifier", "AMPlifier",
         "A multiformat audio player: modules, MP3 and the rest, with skins.",
         category=Category.MEDIA,

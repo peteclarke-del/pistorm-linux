@@ -562,7 +562,8 @@ class NiceToHaves(unittest.TestCase):
     def test_media_and_extras_are_offered_as_their_own_groups(self):
         for category, expected in ((packages.Category.MEDIA,
                                     {"amplifier", "hippoplayer",
-                                     "digibooster", "ahi", "amigaamp", "lumiamp",
+                                     "digibooster", "ahi", "emu68pwm", "amigaamp",
+                                     "lumiamp",
                                      "mintvid",
                                      "riva", "frogger", "warpjpeg",
                                      "warppng", "akgif", "lumipng",
