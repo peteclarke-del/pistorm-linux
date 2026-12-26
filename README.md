@@ -713,11 +713,14 @@ Whenever a card is written - a build, a prepared image, a restore, a
 card made by AmiPi603 - the card is read back afterwards and compared with
 what was sent. A fake-capacity card, a failing one or a bad reader accepts the
 write and returns something else, and this is the only way to find out. The
-build fails naming where the difference is (the first byte for a prepared
-image, the 1 MiB block otherwise); the log says when the card
+build fails naming the first byte that differs; the log says when the card
 was checked. The read bypasses the kernel's cache, so it tests the card and
 not memory, and takes about as long as the write. A direct build checks every
-byte range it wrote, including later patches to the boot partition.
+byte range it wrote, including later patches to the boot partition. What was
+written is kept in a temporary file in the cache folder while the build runs,
+and compared with the card, never read from the card. If that file cannot be
+written (the disk is full, say), the build carries on and the log says the
+card was not read back.
 
 **Read the card back to check it** on the Target and Restore pages turns it
 off, as does `--no-verify` on `build` and `restore`; a saved job holds it as
