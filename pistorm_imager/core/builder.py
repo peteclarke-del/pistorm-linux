@@ -38,7 +38,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import (amigacd, amigafs, amigainfo, amigaos, bootaddon, bootcfg, compat,
+from . import (amigacd, amigafs, amigainfo, amigaos, amipi603, bootaddon, bootcfg, compat,
                content, devices, emu68, firstboot, hdfcheck, imgsrc,
                kickstart, mbr, netconf, packages, pfs3, postwrite, rdb)
 from .fat32 import Fat32
@@ -77,6 +77,9 @@ class BuildMode(enum.Enum):
     #  ``source_image`` and writes ``target``.
     BACKUP = "backup"
     RESTORE = "restore"
+    #  A whole card made by AmiPi603's own card maker: AmigaOS 4.1 on an
+    #  A1200. None of the other settings of a build apply to it.
+    AMIPI603 = "amipi603"
 
 
 #  The modes that are not builds: nothing is put on a card but its own
@@ -113,6 +116,7 @@ class Task(enum.Enum):
     EXPORT = "export"               # drives read back out as .hdf files
     BACKUP = "backup"               # a whole card read into a compressed file
     RESTORE = "restore"             # a backup written back to a card
+    AMIPI603 = "amipi603"           # AmigaOS 4.1 on an A1200, by AmiPi603
 
     @property
     def mode(self) -> BuildMode:
@@ -126,7 +130,8 @@ class Task(enum.Enum):
                 Task.UPDATE: BuildMode.CUSTOMISE,
                 Task.EXPORT: BuildMode.EXPORT,
                 Task.BACKUP: BuildMode.BACKUP,
-                Task.RESTORE: BuildMode.RESTORE}[self]
+                Task.RESTORE: BuildMode.RESTORE,
+                Task.AMIPI603: BuildMode.AMIPI603}[self]
 
     @property
     def emu68(self) -> bool | None:
@@ -139,6 +144,8 @@ class Task(enum.Enum):
         """
         if self in (Task.PREPARED, Task.UPDATE):
             return None
+        if self is Task.AMIPI603:
+            return False                #  its firmware replaces Emu68
         return self in (Task.NEW_CARD, Task.PIMIGA, Task.SPLIT,
                         Task.BOOT_CARD, Task.DRIVE_IMAGE)
 
@@ -406,6 +413,23 @@ class BuildConfig:
     #  Windows PC for.
     boot_addons: list[str] = dataclasses.field(default_factory=list)
 
+    #  AmigaOS 4.1 by AmiPi603's own card maker (BuildMode.AMIPI603). The
+    #  Kickstart and Wi-Fi settings below are the ones other builds use.
+    #  The AmiPi603 release tag; empty is the newest.
+    amipi603_tag: str = ""
+    amipi603_iso: str = dataclasses.field(
+        default="", metadata=_local('AmigaOS 4.1 FE Classic ISO'))
+    #  Official OS4 update archives, in the order they are applied.
+    amipi603_updates: list[str] = dataclasses.field(
+        default_factory=list, metadata=_local('OS4 update files'))
+    amipi603_video: str = "pal"        # "pal" or "ntsc"
+    #  MB; 0 fits the system drive to the card, and no Work drive is none.
+    amipi603_system_mb: int = 0
+    amipi603_work_mb: int = 0
+    amipi603_network: str = "ethernet"  # "ethernet" or "wifi"
+    #  A remote console with no password.
+    amipi603_console: bool = False
+
     #  Boot configuration
     boot_options: bootcfg.BootOptions = dataclasses.field(
         default_factory=bootcfg.BootOptions)
@@ -481,6 +505,8 @@ class BuildConfig:
             return said
         if self.mode in COPY_MODES:
             return []                  # no machine, display or software
+        if self.mode is BuildMode.AMIPI603:
+            return amipi603.config_concerns(self)
         said: list[str] = []
         keys = set(self.package_keys or ())
         left_out = self.unsuited_packages()
@@ -1288,6 +1314,20 @@ class BuildConfig:
                 f"be checked.")
         return problems
 
+    def amipi603_problems(self) -> list[str]:
+        """What stops an AmiPi603 card: hardware, inputs, sizes."""
+        problems = amipi603.config_problems(self)
+        card = None
+        if self.target_is_device:
+            try:
+                card = devices.device_size(self.target)
+            except OSError:
+                card = None
+        elif self.target and Path(self.target).is_file():
+            card = None                #  an image file takes any size
+        return problems + amipi603.size_problems(
+            card, self.amipi603_system_mb, self.amipi603_work_mb)
+
     def validate(self) -> list[str]:
         """Return a list of problems; an empty list means the config is usable."""
         if self.drives_target and not self.shape_problems():
@@ -1301,6 +1341,8 @@ class BuildConfig:
                                 "same target; they have to be two.")
             return problems
         problems: list[str] = self.shape_problems()
+        if self.mode is BuildMode.AMIPI603:
+            return problems + self.amipi603_problems()
         if self.mode is BuildMode.EXPORT:
             #  Nothing is written to a card here, so the target is not the
             #  question - the image to read and the folder to fill are.
@@ -5244,6 +5286,71 @@ def _scratch(prefix: str) -> Path:
     return Path(tempfile.mkdtemp(prefix=prefix, dir=_BUILD_SCRATCH.get()))
 
 
+def _run_amipi603(config: BuildConfig, progress: Progress) -> None:
+    """A card made by AmiPi603's own card maker, then written as it is.
+
+    The imager's Emu68, AmigaOS 3.x layout and packages play no part: the
+    card maker makes the whole card, from the release fetched into the cache
+    and the user's own disc and Kickstart. Its image goes to the card, or is
+    kept as the output file.
+    """
+    if config.cache_root:
+        emu68.use_cache(config.cache_root)
+    for concern in config.concerns():
+        progress.log(f"NOTE: {concern}")
+    problems = config.validate()
+    if problems:
+        raise RuntimeError("; ".join(problems))
+    card = None
+    if config.target_is_device:
+        devices.claim_for_writing(config.target, progress.log)
+        card = devices.device_size(config.target)
+    options = amipi603.options_of(config, card)
+    progress.step("Fetching AmiPi603")
+    tools = amipi603.prepare_tools(config.amipi603_tag, config.amipi603_video,
+                                   progress)
+    work = Path(tempfile.mkdtemp(prefix="work-", dir=amipi603.cache_root()))
+    try:
+        need = amipi603.image_size(options.system_mb, options.work_mb)
+        free = shutil.disk_usage(work).free
+        if free < need:
+            raise RuntimeError(
+                f"The card image needs {human_size(need)} in the download "
+                f"cache folder and only {human_size(free)} is free there.")
+        image = amipi603.make_image(tools, options, work, progress)
+        _hand_over_image(config, image, progress)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    progress.step("Done")
+    for line in amipi603.summary(tools, options):
+        progress.log(line)
+    progress.fraction(1.0)
+
+
+def _hand_over_image(config: BuildConfig, image: Path,
+                     progress: Progress) -> None:
+    """Write a finished card image to the card, or keep it as the file."""
+    size = image.stat().st_size
+    if config.target_is_device:
+        card = devices.device_size(config.target)
+        if size > card:
+            raise RuntimeError(f"The image is {human_size(size)} and the "
+                               f"card holds {human_size(card)}.")
+    progress.step(f"Writing the image to {config.target}")
+    if not config.target_is_device:
+        Path(config.target).parent.mkdir(parents=True, exist_ok=True)
+        handle = open(config.target, "wb")
+    else:
+        handle = _open_target(config)
+    with handle, open(image, "rb") as source:
+        copy_stream(source, handle, size, progress)
+        handle.flush()
+        os.fsync(handle.fileno())
+    if config.target_is_device:
+        subprocess.run(["sync"], check=False)
+        devices.reread_partition_table(config.target, progress.log)
+
+
 def _run_build(config: BuildConfig, progress: Progress,
                checked: bool = False) -> None:
     if config.drives_target:
@@ -5267,6 +5374,9 @@ def _run_build(config: BuildConfig, progress: Progress,
         return
     if config.mode in COPY_MODES:
         _run_copy(config, progress)
+        return
+    if config.mode is BuildMode.AMIPI603:
+        _run_amipi603(config, progress)
         return
     if config.mode is BuildMode.EXPORT:
         from . import export as export_module                # noqa: PLC0415

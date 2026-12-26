@@ -40,6 +40,7 @@ build adds up to, what is still needed, and Write once nothing is.
 | **A PiStorm with its drives elsewhere** | the same | [Two things written by one build](#a-pistorm-with-its-drives-elsewhere): the Pi's boot card with Emu68, and the Amiga drives - Workbench and your software - on a CF card or disk for the IDE port, or an image of one. |
 | **A PiStorm boot card only** | Machine, Emu68, Target, Review | Emu68 and its settings and nothing else, for drives that already exist elsewhere. |
 | **A PiStorm card from PiMiga** | Machine, System, Drives, Software, Emu68, Target, Review | [PiMiga's System, Games, Demos and Work drives on a real Amiga](#a-pistorm-card-from-pimiga), taken from its `.img` or the folder it is mounted on. What only works in an emulator is left behind, the emulator's graphics driver is swapped for Emu68's, and PiMiga's own requirements - an RTG screen, a 68040 with an FPU, Kickstart 3.1 or 3.2 - are checked before anything is written. |
+| **AmigaOS 4.1 FE via AmiPi603 (preview)** | Machine, AmiPi603, Target, Review | [A whole card made by AmiPi603's own card maker](#amigaos-41-on-an-a1200-by-amipi603), from your OS4.1 FE Classic disc and a 512 KB Kickstart. Offered only for an A1200 with a PiStorm32-lite and a Raspberry Pi 4. |
 | **A drive for the Amiga's IDE or SCSI port** | Machine, System, Drives, Software, Target, Review | Amiga drives with no boot partition: the Rigid Disk Block at block 0, where the controller looks for it. |
 | **Write an image to a card** | Machine, System, Drives, Emu68, Target, Review | One chooser for any image; the file says which it is. **A whole card** - PiMiga, an Emu68 Hatcher image, a backup of your own card - is streamed onto the target as it is, then your Emu68 build and settings are re-applied, optionally turning leftover space into a new Amiga partition. **An Amiga drive** - a WinUAE/FS-UAE/HstWB `.hdf`, the drive on its own - gets the boot partition built around it; one with no Rigid Disk Block gets one generated, and every imported drive is checked for PiStorm compatibility and repaired. The start of the file decides, compressed or not, because both kinds are often called `.img`. |
 | **Rebuild one drive** | Target, Machine, System, Software, Review | Formats one Amiga drive on a card or image you already have and fills it again, leaving the partition table, the boot partition and every other drive [exactly as they were](#rebuilding-one-drive). |
@@ -428,6 +429,72 @@ accelerator, and the reason a release is offered or refused should be stated
 where the decision is made rather than left implicit in the fact that nothing
 currently violates it.
 
+## AmigaOS 4.1 on an A1200, by AmiPi603
+
+[AmiPi603](https://github.com/itk80/AmiPi603) (by itk80, MPL-2.0) is a
+separate firmware built on Emu68 that adds PowerPC 603e and Blizzard PPC
+emulation, so an A1200 boots AmigaOS 4.1 Final Edition Classic to Workbench
+over HDMI. It is preview software: every release is a pre-release, joining
+Wi-Fi is not verified upstream, and one PAL A1200 is reported to freeze after
+Workbench. It is validated only on an A1200 with a PiStorm32-lite and a
+Raspberry Pi 4; a Compute Module 4 gave SD card errors.
+
+The **AmigaOS 4.1 FE via AmiPi603 (preview)** task is therefore offered only
+for that hardware, and its tile says why when it is not. Choosing it hands the
+whole card to AmiPi603's own card maker. This program's Emu68, its AmigaOS 3.x
+layout, packages, drives, boot add-ons and installers do not apply: the task
+has no steps for them, and a saved job that sets any of them is refused with a
+sentence saying so.
+
+What you supply:
+
+* your own AmigaOS 4.1 Final Edition **Classic** disc, as an `.iso`. It is
+  checked to be an ISO 9660 image with the files the card maker reads;
+* the Kickstart, on the Machine step: a 512 KB Kickstart 3.x ROM as a plain
+  file, which is what the card maker accepts;
+* optionally the official OS4 update archives (`.lha`), applied in order;
+* PAL or NTSC, taken from the machine's video setting and PAL if there is
+  none. The two builds differ only in the Paula clock used for HDMI audio;
+* the system drive size and an optional empty Work drive. A system drive of 0
+  fits the card, leaving the 128 MB the card maker reserves ahead of the Amiga
+  partition and a little slack; writing an image file uses the card maker's
+  2048 MB default. The drives total at most 128000 MB;
+* ethernet or Wi-Fi, using the same network name and password as other tasks
+  (the password is not saved in a job). The remote console is off, and when on
+  it is warned about, because it has no password.
+
+At build time the program fetches the chosen release from GitHub into the
+download cache: the artifacts zip for PAL or NTSC, checked against the size
+and SHA-256 GitHub lists for it, and the card maker's Python source from the
+tag's source archive, whose SHA-256 is recorded since upstream publishes none.
+Archives are untrusted data and are unpacked, path-checked, into folders of
+their own. The newest release is the default, and a tag can be chosen from the
+list; with no network, a release fetched before is used.
+
+The card maker needs `amitools`, `pyfatfs` and `setuptools<81`, pinned by the
+release, and Python 3.11 or 3.12. They are installed from PyPI into a private
+virtual environment in the cache, one per set of pins, with `python3 -m venv`
+and its `pip`; all of them are pure Python, so no compiler is needed. The
+card maker also downloads the pinned Raspberry Pi and Wi-Fi firmware, each
+file checked against a SHA-256 in the release. **The first build therefore
+needs the network** (and the `python3-venv` package where the distribution
+splits it out); the environment and the firmware are kept in the cache, and
+later builds run offline.
+
+The card maker runs in that environment with `-I`, as the user and not as
+root: when the card is written through the privileged helper it is started
+with the requesting user's identity. Its output is streamed into the build
+progress. The Wi-Fi name and password reach it on standard input, not on its
+command line. Its image is written to the card by the same writer as any other
+whole-card image, or kept as the output file when the target is a file.
+
+The build summary names the AmiPi603 tag, the SHA-256 of the artifacts and of
+the card-maker source used, and that it is preview software. A dry run
+(`build --job job.json --dry-run`) shows the route and the partitions.
+
+**Do not share the image or the card: it contains your Kickstart and
+AmigaOS 4.1.**
+
 ## Requirements
 
 Installed from the release package, everything it needs comes with it: apt
@@ -442,6 +509,10 @@ sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 dosfstools 7zip
 
 There is no `mtools`, `amitools` or `parted` dependency: the FAT32 and RDB
 layers are implemented in this project.
+
+The AmiPi603 task is the one exception: it runs upstream's card maker, which
+needs Python 3.11 or 3.12 with `venv`, and the network the first time (see
+[above](#amigaos-41-on-an-a1200-by-amipi603)).
 
 ## Running it
 

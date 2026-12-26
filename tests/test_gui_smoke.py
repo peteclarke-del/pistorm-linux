@@ -240,6 +240,82 @@ def settle(seconds: float) -> None:
     wait_for(lambda: time.monotonic() > deadline, "the main loop", seconds + 5)
 
 
+def _check_amipi603(window) -> None:
+    """The AmiPi603 task: offered only where it works, and its settings go
+    into a job and come back."""
+    from pistorm_imager.core import amipi603                # noqa: PLC0415
+    print("\nthe AmiPi603 task")
+    tile = window.task_tiles[builder.Task.AMIPI603]
+    a1200 = next(i for i, m in enumerate(machines.MACHINES)
+                 if m.key == "a1200")
+    window.quick_machine.set_selected(a1200)
+    pis = list(machines.MACHINES[a1200].pi_models)
+    window.quick_pi.set_selected(pis.index(machines.Pi.PI3))
+    pump()
+    check(not tile.get_sensitive()
+          and "Raspberry Pi 4" in (tile.get_tooltip_text() or ""),
+          "it is not offered with a Pi 3, and says why")
+    window.quick_pi.set_selected(pis.index(machines.Pi.PI4))
+    pump()
+    check(tile.get_sensitive(), "it is offered for an A1200 with a Pi 4")
+    a500 = next(i for i, m in enumerate(machines.MACHINES)
+                if m.key == "a500")
+    window.quick_machine.set_selected(a500)
+    pump()
+    check(not tile.get_sensitive(), "and not for another Amiga")
+    window.quick_machine.set_selected(a1200)
+    window.quick_pi.set_selected(pis.index(machines.Pi.PI4))
+    pump()
+
+    window._start_task(builder.Task.AMIPI603)
+    pump()
+    from pistorm_imager.ui.window import TASK_STEPS as steps  # noqa: PLC0415
+    check(steps[builder.Task.AMIPI603] == ("amiga", "amipi603", "target",
+                                           "review"),
+          "its steps leave out the system, drives, software and Emu68")
+    window.amipi_iso.set_path("/discs/os4.iso")
+    window.amipi_updates[0].set_path("/discs/update1.lha")
+    window.amipi_video.set_selected(1)
+    window.amipi_system.set_value(4096)
+    window.amipi_work.set_value(512)
+    window.amipi_console.set_active(True)
+    window.amipi_network.set_selected(1)
+    window.amipi_ssid.set_text("home")
+    window.amipi_psk.set_text("secret99")
+    config = window.gather(require_target=False)
+    check(config.mode is builder.BuildMode.AMIPI603
+          and config.task is builder.Task.AMIPI603,
+          "the build is the AmiPi603 task")
+    check(config.amipi603_iso == "/discs/os4.iso"
+          and config.amipi603_updates == ["/discs/update1.lha"]
+          and config.amipi603_video == "ntsc"
+          and config.amipi603_system_mb == 4096
+          and config.amipi603_work_mb == 512
+          and config.amipi603_console
+          and config.amipi603_network == "wifi"
+          and config.wifi_ssid == "home"
+          and config.wifi_password == "secret99",
+          "its choices reach the job")
+    check(not config.install_emu68 and not config.package_keys
+          and not config.boot_addons and not config.os_cd,
+          "and nothing of this program's own card does")
+    window.apply(dataclasses.replace(
+        config, amipi603_iso="/other.iso", amipi603_video="pal",
+        amipi603_network="ethernet", amipi603_console=False,
+        wifi_ssid="", wifi_password=""))
+    back = window.gather(require_target=False)
+    check(back.amipi603_iso == "/other.iso" and back.amipi603_video == "pal"
+          and back.amipi603_network == "ethernet"
+          and not back.amipi603_console and not back.wifi_ssid,
+          "a saved job comes back onto the page")
+    window._start_task(builder.Task.NEW_CARD)
+    other = window.gather(require_target=False)
+    check(not other.amipi603_iso and other.amipi603_network == "ethernet",
+          "another task carries none of it")
+    window._leave_task()
+    pump()
+
+
 def _check_application_updates(window) -> None:
     """Check for Application Updates, in the About dialog, without GitHub.
 
@@ -2556,6 +2632,7 @@ def on_activate(app: ImagerApplication) -> None:
                   f"menu action {name} exists")
 
         _check_application_updates(window)
+        _check_amipi603(window)
 
         #  A combo row cuts its value off on the right and its items at the
         #  popup's width, which hid the end of every card name in the split
