@@ -3565,9 +3565,9 @@ CATALOGUE: list[Package] = [
              "included: copy pak0.pak, and the other .pak files, from your "
              "own copy of Quake II or its demo into "
              "Games/AmiQuake2/baseq2. Its author asks for a 32-bit screen "
-             "mode, a Raspberry Pi 4 or better and AHI 4.18, since later "
-             "versions are too slow. Music needs the digital music packs, "
-             "which are not installed.",
+             "mode and a Raspberry Pi 4 or better. It recommends AHI 4.18 "
+             "for speed; the card carries AHI 6.0. Music needs the digital "
+             "music packs, which are not installed.",
         os_advice=(
             OsAdvice(below='3.1',
                      why='It needs AmigaOS 3.1 or newer.',
