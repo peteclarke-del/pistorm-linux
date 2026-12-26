@@ -5406,10 +5406,15 @@ def _finish_writes(config: BuildConfig, handle, progress: Progress) -> None:
     handle.flush()
     tracked = isinstance(handle, readback.TrackedHandle)
     try:
-        if tracked and handle.shadowed:
-            reference = handle.reference(progress)
-        else:
-            reference = None
+        try:
+            reference = (handle.reference(progress)
+                         if tracked and handle.shadowed else None)
+        except Cancelled:
+            os.fsync(handle.fileno())
+            progress.log("Cancelled before the card was checked: it was "
+                         "written but not read back.")
+            devices.reread_partition_table(config.target, progress.log)
+            raise
         os.fsync(handle.fileno())
         if reference is not None:
             subprocess.run(["sync"], check=False)

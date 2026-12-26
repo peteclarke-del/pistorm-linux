@@ -261,10 +261,20 @@ class TheShadow(Scratch):
         handle = self.handle()
         handle.write(b"x" * 10000)
         stop = Progress(cancelled=lambda: True)
-        with unittest.mock.patch.object(devices, "reread_partition_table"), \
+        with unittest.mock.patch.object(
+                devices, "reread_partition_table") as reread, \
                 self.assertRaises(Cancelled):
             builder._finish_writes(self.config(), handle, stop)
+        reread.assert_called_once()
         self.assertEqual(shadows(self.dir), [])
+
+    def test_a_killed_build_leaves_no_file(self):
+        handle = self.handle()
+        handle.write(b"x" * 10000)
+        self.assertTrue(handle.shadowed)
+        self.assertEqual(shadows(self.dir), [])
+        self.assertEqual(handle.shadow_reader(0, 3), b"xxx")
+        handle.discard()
 
     def test_it_is_removed_when_the_device_write_fails(self):
         handle = self.handle()

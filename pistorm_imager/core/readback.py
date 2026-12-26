@@ -124,14 +124,16 @@ class TrackedHandle:
         self.written = Extents(gap=0)
         self.shadow_error: str | None = None
         self._fd = -1
-        self._path: str | None = None
         try:
             fd, path = tempfile.mkstemp(prefix="readback-", suffix=".shadow",
                                         dir=shadow_dir)
         except OSError as error:
             self.shadow_error = error.strerror or str(error)
         else:
-            self._fd, self._path = fd, path
+            #  Unlinked at once: the open descriptor keeps it, and a build
+            #  that is killed leaves nothing behind in the cache.
+            os.unlink(path)
+            self._fd = fd
 
     def write(self, data) -> int:
         start = self._handle.tell()
@@ -165,16 +167,10 @@ class TrackedHandle:
         return self._fd >= 0
 
     def discard(self) -> None:
-        """Close and delete the shadow file; safe to call again."""
-        fd, path = self._fd, self._path
-        self._fd, self._path = -1, None
+        """Close the shadow file, which frees it; safe to call again."""
+        fd, self._fd = self._fd, -1
         if fd >= 0:
             os.close(fd)
-        if path:
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
 
     def shadow_reader(self, offset: int, length: int) -> bytes:
         return _pread_all(self._fd, offset, length)
