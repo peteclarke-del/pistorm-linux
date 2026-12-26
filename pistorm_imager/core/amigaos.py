@@ -1538,8 +1538,12 @@ class StartupSequenceEditor:
     #  run IPrefs at all.
     ANCHORS = ("c:iprefs", "iprefs", "c:conclip")
 
-    def __init__(self, lines: Iterable[str], progress: Progress):
+    def __init__(self, lines: Iterable[str], progress: Progress,
+                 first: bool = False):
         self.lines = [line for line in lines if line.strip()]
+        #  Put the lines at the very top of the file instead of in front of
+        #  IPrefs, for a command that has to be the first the script runs.
+        self.first = first
         self.progress = progress
         self.inserted = False
         self.replaced: list[str] = []
@@ -1573,6 +1577,13 @@ class StartupSequenceEditor:
             return data
         out: list[str] = []
         done = False
+        if self.first:
+            out += [entry + "\n" for entry in self.lines]
+            out.append(text)
+            self.inserted = True
+            self.progress.log(f"  S:Startup-Sequence: added {len(self.lines)} "
+                              f"line(s) at the top")
+            return "".join(out).encode("latin-1")
         for line in text.splitlines(keepends=True):
             if not done and line.strip().lower().split()[:1] \
                     and line.strip().lower().split()[0] in self.ANCHORS:

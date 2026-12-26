@@ -724,6 +724,13 @@ class Package:
     #  of ROM modules the drive holds - in the drawers named for the machine
     #  - in place of the ROM's, and restarting once so they take over.
     loads_modules: bool = False
+    #  A module this asks LoadModule to make reset-resident by name, as a
+    #  path on the card, in the one command at the very top of
+    #  S:Startup-Sequence that every such package shares.
+    boot_module: str = ""
+    #  Writes to the boot partition from the Amiga, which Emu68 mounts
+    #  read-only unless the command line says unit0=rw.
+    writes_boot: bool = False
     #  For a card in the PCMCIA slot of an A600 or A1200, and nothing at all
     #  on a machine without one.
     needs_pcmcia: bool = False
@@ -1546,6 +1553,43 @@ CATALOGUE: list[Package] = [
                      why='AmigaOS 3.2 carries LoadModule on its Modules disk.',
                      source='https://aminet.net/docs/help/AmigaOS_3.2-FAQ.txt',
                      provided=True),
+        ),
+    ),
+    Package(
+        "pistormboot", "PiStormBoot",
+        "A setup menu for Emu68 that opens at boot while the right mouse "
+        "button is held: JIT settings, the options of cmdline.txt and "
+        "config.txt, and backup slots for both files.",
+        category=Category.HARDWARE,
+        #  Freeware that may be passed on only complete and unchanged, so the
+        #  archive is fetched whole from Aminet; the module goes into DEVS:
+        #  and the guide, readme and the backup slot files into the staging
+        #  drawer. Not placed: IsResident, which the readme gives to a classic
+        #  PiStorm in an A500 and which Emu68 does not use.
+        download=Download(
+            "util/boot/PiStormBoot.lha",
+            (("PiStormBoot/PiStormBoot", "Devs"),
+             ("PiStormBoot/PiStormBoot.guide", STAGING + "/PiStormBoot"),
+             ("PiStormBoot/PiStormBoot.readme", STAGING + "/PiStormBoot"),
+             ("PiStormBoot/SD-Card", STAGING + "/PiStormBoot/SD-Card"))),
+        requires=("loadmodule",),
+        boot_module="DEVS:PiStormBoot",
+        writes_boot=True,
+        note="Loaded by LoadModule from the first line of "
+             "S:Startup-Sequence, in the same command as any other module. "
+             "Hold the right mouse button at boot for the menu, or the left "
+             "to skip it. The boot partition is made writable from the "
+             "Amiga so it can save. It rewrites the card's config.txt and "
+             "cmdline.txt, so an Update from the Imager replaces what was "
+             "set in the menu, and a wrong clock or voltage can stop the Pi "
+             "booting: keep copies of both files on another computer. The "
+             "backup page needs the slot files in Storage/Install/"
+             "PiStormBoot/SD-Card copied to the boot partition. Freeware: "
+             "the archive is kept complete.",
+        os_advice=(
+            OsAdvice(below='3.0',
+                     why='It needs Kickstart 3.0 or newer.',
+                     source='https://aminet.net/util/boot/PiStormBoot.readme'),
         ),
     ),
     Package(

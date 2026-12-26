@@ -978,7 +978,9 @@ class BuildConfig:
         Asked here rather than set in the interface alone, so a build driven
         from the command line or a saved job gets it too.
         """
-        return any(addon.writable_boot for addon in self.chosen_addons())
+        return (any(addon.writable_boot for addon in self.chosen_addons())
+                or any(package.writes_boot for package in packages.CATALOGUE
+                       if package.key in packages.expand(self.package_keys)))
 
     def usb_socket(self) -> "machines.UsbPort | None":
         """Which USB path the Amiga is being given, or None when there is none.
@@ -2054,7 +2056,7 @@ def _populate_boot(fs: Fat32, config: BuildConfig, emu68_files: list[Path],
     if config.needs_writable_boot() and not options.sd_unit0_rw:
         options.sd_unit0_rw = True
         progress.log("The boot partition is made writable from the Amiga, "
-                     "which the add-on's own installer needs")
+                     "which the chosen software needs")
 
     if emu68_files:
         progress.step("Copying Emu68 to the boot partition")
@@ -2474,16 +2476,48 @@ def _startup_sequence_editor(config: BuildConfig, progress: Progress):
     wait for ``S:User-Startup``.
     """
     chosen = packages.expand(config.package_keys)
-    if not any((p.boot_library or p.loads_modules) and p.key in chosen
-               for p in packages.CATALOGUE):
-        return None
+    #  Modules named on the command, which LoadModule takes several of and
+    #  restarts once for.
+    named = [p.boot_module for p in packages.CATALOGUE
+             if p.boot_module and p.key in chosen]
+    #  AUTO is for what the drive carries: icon.library, or the IDE driver
+    #  where LoadModule itself was asked for. LoadModule pulled in only to
+    #  load a named module has nothing to scan for.
+    auto = any(p.boot_library and p.key in chosen for p in packages.CATALOGUE) \
+        or any(p.loads_modules and p.key in config.package_keys
+               for p in packages.CATALOGUE)
     if config.os_cd:
         from . import amigacd                                 # noqa: PLC0415
         release = amigacd.RELEASES_BY_KEY.get(config.os_cd_release)
         if release is not None and release.loads_its_own_modules:
             #  Its ROM update brings the driver and icon.library, and on a
             #  3.1 ROM loading more over it crashed the machine.
-            return None
+            auto = False
+    if named and not auto:
+        return amigaos.StartupSequenceEditor(
+            ["IF EXISTS C:LoadModule",
+             "   FailAt 21",
+             f"   C:LoadModule {' '.join(named)}",
+             "   FailAt 10",
+             "EndIF"], progress, first=True)
+    if not auto:
+        return None
+    if named:
+        #  One command, first in the file: PiStormBoot has to be loaded
+        #  before anything else runs, and icon.library before IPrefs, which
+        #  the top of the file is ahead of. AUTO only below Kickstart 3.1.4,
+        #  as below.
+        return amigaos.StartupSequenceEditor(
+            ["IF EXISTS C:LoadModule",
+             "   FailAt 21",
+             f"   Version >NIL: exec.library {LARGE_DRIVE_KICKSTART}",
+             "   IF WARN",
+             f"      C:LoadModule AUTO {' '.join(named)}",
+             "   Else",
+             f"      C:LoadModule {' '.join(named)}",
+             "   EndIF",
+             "   FailAt 10",
+             "EndIF"], progress, first=True)
     #  LoadModule, not LoadResident.  LoadResident cannot displace a library
     #  that is already in the system list, and icon.library is there from the
     #  moment the machine starts; LoadModule loads the replacement and soft
