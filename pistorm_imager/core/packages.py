@@ -1585,7 +1585,9 @@ CATALOGUE: list[Package] = [
              "booting: keep copies of both files on another computer. The "
              "backup page needs the slot files in Storage/Install/"
              "PiStormBoot/SD-Card copied to the boot partition. Freeware: "
-             "the archive is kept complete.",
+             "the archive is kept complete. Not loaded over the 3.2 disc "
+             "install's ROM update, which crashed when more modules were "
+             "loaded over it.",
         os_advice=(
             OsAdvice(below='3.0',
                      why='It needs Kickstart 3.0 or newer.',

@@ -90,6 +90,13 @@ class Entry(unittest.TestCase):
 
 
 class SharedLoadModule(unittest.TestCase):
+    def test_nothing_is_loaded_over_the_32_disc_update(self):
+        config = builder.BuildConfig(package_keys=["pistormboot"],
+                                     os_cd="/tmp/AmigaOS3.2CD.iso",
+                                     os_cd_release="3.2")
+        self.assertIsNone(builder._startup_sequence_editor(config,
+                                                           Progress()))
+
     def test_alone_it_is_one_unconditional_command_with_no_auto(self):
         lines = _editor(["pistormboot"]).lines
         self.assertEqual(

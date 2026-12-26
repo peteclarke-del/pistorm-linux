@@ -2491,8 +2491,9 @@ def _startup_sequence_editor(config: BuildConfig, progress: Progress):
         release = amigacd.RELEASES_BY_KEY.get(config.os_cd_release)
         if release is not None and release.loads_its_own_modules:
             #  Its ROM update brings the driver and icon.library, and on a
-            #  3.1 ROM loading more over it crashed the machine.
-            auto = False
+            #  3.1 ROM loading more over it crashed the machine, so nothing
+            #  is loaded over it, a named module included.
+            return None
     if named and not auto:
         return amigaos.StartupSequenceEditor(
             ["IF EXISTS C:LoadModule",

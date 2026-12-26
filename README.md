@@ -2753,9 +2753,10 @@ the options of `cmdline.txt` and `config.txt`, and backup slots for both. It is
 freeware that may be passed on only complete and unchanged, so the whole archive
 is fetched from Aminet; the module goes into `Devs` and the guide, readme and
 backup slot files into `Storage/Install/PiStormBoot`. It needs LoadModule, and
-its line, `C:LoadModule DEVS:PiStormBoot`, is the first in `S:Startup-Sequence`.
+its line, `C:LoadModule DEVS:PiStormBoot`, is the first command in `S:Startup-Sequence`, behind an `IF EXISTS` guard.
 Ticked with PeterK's icon.library, the two share one `LoadModule` command, with
-`AUTO` below Kickstart 3.1.4 as before. Saving needs the Amiga to write to the
+`AUTO` below Kickstart 3.1.4. On a 3.2 disc install it is not loaded, as that
+ROM update crashed when more modules were loaded over it. Saving needs the Amiga to write to the
 card, so the boot partition is made writable (`unit0=rw`) when it is chosen. The
 menu rewrites `config.txt` and `cmdline.txt`: an Update from the Imager replaces
 what was set in it, and a wrong clock or voltage can stop the Pi booting. Its
