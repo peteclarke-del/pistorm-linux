@@ -82,7 +82,7 @@ class TheCheck(Scratch):
 class WritesThroughAHandle(Scratch):
     def written(self):
         with open(self.card, "r+b") as raw:
-            handle = readback.TrackedHandle(raw)
+            handle = readback.TrackedHandle(raw, self.dir)
             handle.seek(0)
             handle.write(b"a" * (2 * MIB))
             handle.seek(5000)
@@ -90,7 +90,9 @@ class WritesThroughAHandle(Scratch):
             handle.seek(3 * MIB)
             handle.write(b"b" * 1000)
             handle.flush()
-            return handle.reference(self.progress), handle.written.runs()
+            self.reader = handle.shadow_reader
+            reference = handle.reference(self.progress)
+            return reference, handle.written.runs()
 
     def test_overlapping_writes_are_one_range_each(self):
         _reference, runs = self.written()
@@ -103,21 +105,22 @@ class WritesThroughAHandle(Scratch):
     def test_a_bad_byte_in_a_patched_range_is_found(self):
         reference, _runs = self.written()
         with corrupting(5003), self.assertRaisesRegex(
-                readback.ReadBackError, "within the block"):
-            readback.verify(str(self.card), reference, self.progress)
+                readback.ReadBackError, "byte 5,003"):
+            readback.verify(str(self.card), reference, self.progress,
+                            self.reader)
 
     def test_the_end_of_a_build_checks_a_device_and_not_a_file(self):
         config = builder.BuildConfig(target=str(self.card),
                                      target_is_device=True)
         with open(self.card, "r+b") as raw:
-            handle = readback.TrackedHandle(raw)
+            handle = readback.TrackedHandle(raw, self.dir)
             handle.write(b"x" * 10000)
             builder._finish_writes(config, handle, self.progress)
         self.assertTrue(any("matches" in line for line in self.log))
 
     def test_a_cancel_while_reading_back_stops(self):
         with open(self.card, "r+b") as raw:
-            handle = readback.TrackedHandle(raw)
+            handle = readback.TrackedHandle(raw, self.dir)
             handle.write(b"x" * (3 * MIB))
             reference = handle.reference(self.progress)
         stop = Progress(cancelled=lambda: True)
@@ -130,7 +133,7 @@ class WritesThroughAHandle(Scratch):
         config = builder.BuildConfig(target=str(self.card),
                                      target_is_device=True)
         with open(self.card, "r+b") as raw:
-            handle = readback.TrackedHandle(raw)
+            handle = readback.TrackedHandle(raw, self.dir)
             handle.write(b"x" * 10000)
             reference = handle.reference(self.progress)
         stop = Progress(cancelled=lambda: True)
@@ -139,6 +142,162 @@ class WritesThroughAHandle(Scratch):
                 self.assertRaises(Cancelled):
             builder._verify_then_reread(config, reference, stop)
         reread.assert_called_once()
+
+
+def shadows(directory):
+    return sorted(Path(directory).glob("readback-*"))
+
+
+class ACardThatLosesWrites(Scratch):
+    """A card that drops writes past ``CAP``: later blocks read as earlier ones."""
+    CAP = 2 * MIB
+
+    def fake(self, handle):
+        """Make the card's file look like a fake-capacity card."""
+        handle.flush()
+        with open(self.card, "r+b") as raw:
+            head = raw.read(self.CAP)
+            raw.seek(self.CAP)
+            rest = SIZE - self.CAP
+            raw.write((head * (rest // len(head) + 1))[:rest])
+
+    def build(self, config=None):
+        data = pattern()
+        raw = open(self.card, "r+b")
+        handle = readback.TrackedHandle(raw, self.dir)
+        for start in range(0, SIZE, 512 * 1024):
+            handle.seek(start)
+            handle.write(data[start:start + 512 * 1024])
+        handle.seek(10)
+        handle.write(b"patch")
+        handle.flush()
+        return raw, handle
+
+    def test_the_reference_is_not_read_from_the_handle(self):
+        raw, handle = self.build()
+        self.addCleanup(raw.close)
+        self.fake(handle)
+        with unittest.mock.patch.object(
+                handle, "_handle", wraps=handle._handle) as inner:
+            inner.read.side_effect = AssertionError("device was read")
+            inner.seek.side_effect = AssertionError("device was sought")
+            reference = handle.reference(self.progress)
+        handle.discard()
+        want = bytearray(pattern())
+        want[10:15] = b"patch"
+        self.assertEqual(reference[0][2], readback.block_digest(
+            bytes(want[:MIB])))
+
+    def test_the_fake_card_is_caught(self):
+        raw, handle = self.build()
+        self.addCleanup(raw.close)
+        reference = handle.reference(self.progress)
+        self.fake(handle)
+        with self.assertRaisesRegex(readback.ReadBackError,
+                                    f"byte {self.CAP:,}"):
+            readback.verify(str(self.card), reference, self.progress,
+                            handle.shadow_reader)
+        handle.discard()
+
+    def test_a_card_that_is_fine_passes(self):
+        raw, handle = self.build()
+        self.addCleanup(raw.close)
+        reference = handle.reference(self.progress)
+        readback.verify(str(self.card), reference, self.progress,
+                        handle.shadow_reader)
+        handle.discard()
+
+
+class TheShadow(Scratch):
+    def config(self):
+        return builder.BuildConfig(target=str(self.card),
+                                   target_is_device=True)
+
+    def handle(self):
+        raw = open(self.card, "r+b")
+        self.addCleanup(raw.close)
+        return readback.TrackedHandle(raw, self.dir)
+
+    def test_it_holds_the_final_bytes_of_overlapping_writes(self):
+        handle = self.handle()
+        handle.write(b"aaaaaaaaaa")
+        handle.seek(3)
+        handle.write(b"BB")
+        handle.seek(8)
+        handle.write(b"ZZZZ")
+        self.assertEqual(handle.shadow_reader(0, 12), b"aaaBBaaaZZZZ")
+        self.assertEqual(handle.written.runs(), [(0, 12)])
+        handle.discard()
+
+    def test_a_gap_between_writes_is_not_one_range(self):
+        handle = self.handle()
+        handle.write(b"a")
+        handle.seek(100)
+        handle.write(b"b")
+        self.assertEqual(handle.written.runs(), [(0, 1), (100, 101)])
+        handle.discard()
+
+    def test_writelines_is_tracked(self):
+        handle = self.handle()
+        handle.writelines([b"ab", b"cd"])
+        self.assertEqual(handle.shadow_reader(0, 4), b"abcd")
+
+    def test_it_is_removed_after_a_good_check(self):
+        handle = self.handle()
+        handle.write(b"x" * 10000)
+        builder._finish_writes(self.config(), handle, self.progress)
+        self.assertEqual(shadows(self.dir), [])
+        self.assertTrue(any("matches" in line for line in self.log))
+
+    def test_it_is_removed_after_a_mismatch(self):
+        handle = self.handle()
+        handle.write(b"x" * 10000)
+        with corrupting(7), self.assertRaisesRegex(
+                readback.ReadBackError, "byte 7"):
+            builder._finish_writes(self.config(), handle, self.progress)
+        self.assertEqual(shadows(self.dir), [])
+
+    def test_it_is_removed_after_a_cancel(self):
+        handle = self.handle()
+        handle.write(b"x" * 10000)
+        stop = Progress(cancelled=lambda: True)
+        with unittest.mock.patch.object(devices, "reread_partition_table"), \
+                self.assertRaises(Cancelled):
+            builder._finish_writes(self.config(), handle, stop)
+        self.assertEqual(shadows(self.dir), [])
+
+    def test_it_is_removed_when_the_device_write_fails(self):
+        handle = self.handle()
+        handle.write(b"x")
+        with self.assertRaises(OSError), handle:
+            raise OSError("gone")
+        self.assertEqual(shadows(self.dir), [])
+
+    def test_a_shadow_that_cannot_be_written_is_dropped(self):
+        handle = self.handle()
+        handle.write(b"x" * 10)
+        with unittest.mock.patch.object(
+                readback.os, "pwrite",
+                side_effect=OSError(28, "No space left on device")):
+            handle.write(b"y" * 10)
+        handle.write(b"z" * 10)
+        self.assertFalse(handle.shadowed)
+        self.assertEqual(shadows(self.dir), [])
+        builder._finish_writes(self.config(), handle, self.progress)
+        self.assertTrue(any("not read back" in line and
+                            "No space left" in line for line in self.log))
+        self.assertFalse(any("matches" in line for line in self.log))
+
+    def test_a_shadow_that_cannot_be_made_is_reported(self):
+        with unittest.mock.patch.object(
+                readback.tempfile, "mkstemp",
+                side_effect=OSError(13, "Permission denied")):
+            handle = self.handle()
+        handle.write(b"x" * 10)
+        builder._finish_writes(self.config(), handle, self.progress)
+        self.assertTrue(any("not read back" in line and
+                            "Permission denied" in line
+                            for line in self.log))
 
 
 class HandingOverAnImage(Scratch):

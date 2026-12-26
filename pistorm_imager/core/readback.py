@@ -10,10 +10,14 @@ of up to ``BLOCK`` bytes. It comes from one of three places:
 * ``copy_and_hash`` copies a stream and hashes it on the way, for the
   routes that write one contiguous run from the start of the card.
 * ``TrackedHandle`` records every byte range a build writes through its
-  handle, and ``reference`` hashes those ranges once all writing is done, so
-  later patches over earlier writes are accounted for.
+  handle and repeats each write at the same offset in a sparse shadow file.
+  ``reference`` hashes the written ranges from the shadow once all writing
+  is done, so later patches over earlier writes are accounted for. The
+  reference never comes from the device: by then the written pages have left
+  the page cache, and reading them back would compare the card with itself.
 
-``verify`` then reads the same ranges from the device and compares.
+``verify`` then reads the same ranges from the device and compares. Given a
+reader over the shadow, it names the first wrong byte.
 
 The read has to reach the card. After ``fsync`` the written pages are clean
 but still cached, so a plain read would be answered from memory. ``verify``
@@ -28,6 +32,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import os
+import tempfile
 from typing import Callable
 
 from .util import MIB, Progress, human_size, write_all
@@ -69,7 +74,8 @@ def copy_and_hash(src, dst, total: int | None, progress: Progress) -> Reference:
 class Extents:
     """A set of byte ranges, kept as sorted, non-overlapping runs."""
 
-    def __init__(self) -> None:
+    def __init__(self, gap: int = GAP) -> None:
+        self._gap = gap
         self._runs: list[tuple[int, int]] = []
         self._pending: list[tuple[int, int]] = []
 
@@ -89,7 +95,7 @@ class Extents:
         self._pending = []
         merged: list[tuple[int, int]] = []
         for start, end in runs:
-            if merged and start - merged[-1][1] <= GAP:
+            if merged and start - merged[-1][1] <= self._gap:
                 merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
             else:
                 merged.append((start, end))
@@ -101,18 +107,77 @@ class Extents:
 
 
 class TrackedHandle:
-    """A writable file that notes which bytes have been written to it."""
+    """A writable file that notes which bytes have been written to it.
 
-    def __init__(self, handle) -> None:
+    Every write is also made at the same offset in a sparse shadow file, so
+    the shadow holds the final intended content of each range written, later
+    patches included. ``reference`` hashes the shadow and never the device.
+    If the shadow cannot be written it is dropped, ``shadow_error`` says why,
+    and the build carries on without a read-back.
+    """
+
+    def __init__(self, handle, shadow_dir: str | os.PathLike | None = None
+                 ) -> None:
         self._handle = handle
-        self.written = Extents()
+        #  Touching ranges are joined, but a gap is not: the shadow holds
+        #  nothing between two writes, while the card may.
+        self.written = Extents(gap=0)
+        self.shadow_error: str | None = None
+        self._fd = -1
+        self._path: str | None = None
+        try:
+            fd, path = tempfile.mkstemp(prefix="readback-", suffix=".shadow",
+                                        dir=shadow_dir)
+        except OSError as error:
+            self.shadow_error = error.strerror or str(error)
+        else:
+            self._fd, self._path = fd, path
 
     def write(self, data) -> int:
         start = self._handle.tell()
         count = self._handle.write(data)
-        self.written.add(start, start + (len(data) if count is None
-                                         else count))
+        length = memoryview(data).nbytes if count is None else count
+        self.written.add(start, start + length)
+        self._shadow(start, data, length)
         return count
+
+    def writelines(self, lines) -> None:
+        for line in lines:
+            self.write(line)
+
+    def truncate(self, *_args):
+        raise RuntimeError("a card is not resized while it is read back")
+
+    def _shadow(self, start: int, data, length: int) -> None:
+        if self._fd < 0:
+            return
+        try:
+            view = memoryview(data).cast("B")[:length]
+            done = 0
+            while done < length:
+                done += os.pwrite(self._fd, view[done:], start + done)
+        except OSError as error:
+            self.shadow_error = error.strerror or str(error)
+            self.discard()
+
+    @property
+    def shadowed(self) -> bool:
+        return self._fd >= 0
+
+    def discard(self) -> None:
+        """Close and delete the shadow file; safe to call again."""
+        fd, path = self._fd, self._path
+        self._fd, self._path = -1, None
+        if fd >= 0:
+            os.close(fd)
+        if path:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+    def shadow_reader(self, offset: int, length: int) -> bytes:
+        return _pread_all(self._fd, offset, length)
 
     def __getattr__(self, name):
         return getattr(self._handle, name)
@@ -121,13 +186,15 @@ class TrackedHandle:
         return self
 
     def __exit__(self, *exc):
+        self.discard()
         return self._handle.__exit__(*exc)
 
     def reference(self, progress: Progress) -> Reference:
-        """Digest what the handle now holds in every range written.
+        """Digest what was written, in every range written.
 
-        The data is read through the handle, so it is what the kernel was
-        given however the writes overlapped; ``verify`` then asks the card.
+        The bytes come from the shadow file, so they are what the program
+        sent however the writes overlapped and whatever the card did with
+        them; ``verify`` then asks the card.
         """
         self._handle.flush()
         out: Reference = []
@@ -139,13 +206,22 @@ class TrackedHandle:
             while offset < end:
                 progress.check_cancelled()
                 length = min(BLOCK, end - offset)
-                self._handle.seek(offset)
-                data = self._handle.read(length)
+                data = _pread_all(self._fd, offset, length)
                 out.append((offset, len(data), block_digest(data)))
                 offset += length
                 done += length
                 progress.fraction(done / total)
         return out
+
+
+def _pread_all(fd: int, offset: int, length: int) -> bytes:
+    out = bytearray()
+    while len(out) < length:
+        data = os.pread(fd, length - len(out), offset + len(out))
+        if not data:
+            break
+        out += data
+    return bytes(out)
 
 
 def flush_device_cache(fd: int) -> None:
@@ -158,13 +234,7 @@ def flush_device_cache(fd: int) -> None:
 
 def _uncached_read(fd: int, offset: int, length: int) -> bytes:
     os.posix_fadvise(fd, offset, length, os.POSIX_FADV_DONTNEED)
-    out = bytearray()
-    while len(out) < length:
-        data = os.pread(fd, length - len(out), offset + len(out))
-        if not data:
-            break
-        out += data
-    return bytes(out)
+    return _pread_all(fd, offset, length)
 
 
 FAILURE = (

@@ -5400,18 +5400,30 @@ def _verify_then_reread(config: BuildConfig, reference, progress: Progress,
 def _finish_writes(config: BuildConfig, handle, progress: Progress) -> None:
     """Flush a build's writes to the device, then read them back.
 
-    The reference is taken before the flush reaches the card, from what the
-    handle holds, so it is what was sent and not what the card made of it.
+    The reference comes from the handle's shadow copy of what was sent, never
+    from the device, so a card that loses writes cannot vouch for itself.
     """
     handle.flush()
     tracked = isinstance(handle, readback.TrackedHandle)
-    reference = handle.reference(progress) if tracked else None
-    os.fsync(handle.fileno())
-    if tracked:
-        subprocess.run(["sync"], check=False)
-        _verify_then_reread(config, reference, progress)
-    elif config.target_is_device:
-        progress.log(NOT_READ_BACK)
+    try:
+        if tracked and handle.shadowed:
+            reference = handle.reference(progress)
+        else:
+            reference = None
+        os.fsync(handle.fileno())
+        if reference is not None:
+            subprocess.run(["sync"], check=False)
+            _verify_then_reread(config, reference, progress,
+                                handle.shadow_reader)
+        elif tracked:
+            progress.log(f"The card was not read back to check it: the "
+                         f"copy of what was written could not be kept "
+                         f"({handle.shadow_error}).")
+        elif config.target_is_device:
+            progress.log(NOT_READ_BACK)
+    finally:
+        if tracked:
+            handle.discard()
 
 
 def _hand_over_image(config: BuildConfig, image: Path,
@@ -5504,6 +5516,7 @@ def _run_build(config: BuildConfig, progress: Progress,
     target_size = _target_size(config)
     progress.log(f"Target {config.target} - {human_size(target_size)}")
 
+    shadowed = None
     workdir = Path(tempfile.mkdtemp(prefix="pistorm-imager-"))
     scratch = _BUILD_SCRATCH.set(workdir)
     software = _BUILD_SOFTWARE.set({})
@@ -5526,7 +5539,8 @@ def _run_build(config: BuildConfig, progress: Progress,
                                       and not config.target_is_device) else None
         with _open_target(config, create_size) as handle:
             if config.target_is_device and config.verify_write:
-                handle = readback.TrackedHandle(handle)
+                handle = shadowed = readback.TrackedHandle(
+                    handle, emu68.cache_dir())
             if config.output_hdf:
                 _build_hdf_output(config, handle, target_size, progress)
                 _finish_writes(config, handle, progress)
@@ -5626,6 +5640,8 @@ def _run_build(config: BuildConfig, progress: Progress,
         progress.fraction(1.0)
         progress.step("Done")
     finally:
+        if shadowed is not None:
+            shadowed.discard()
         _BUILD_SCRATCH.reset(scratch)
         _BUILD_SOFTWARE.reset(software)
         shutil.rmtree(workdir, ignore_errors=True)
