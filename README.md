@@ -855,6 +855,46 @@ said at Review as a concern, not refused: the build goes ahead, and the network
 is on the card with nothing to use it. Packages that drive the WiFi say so in
 the catalogue (`drives_wifi`), so the check follows whatever the catalogue holds.
 
+### Questions a package asks
+
+A package can ask the person building the card how it is set up. The
+catalogue holds each question as a `Choice` on the package: a key, a label,
+the options with their help text, and the default. What an answer changes is
+written on the files it affects: a file this tool writes, or an icon it places
+with tool types, carries a `choice` rule naming the question and the values it
+is written for, so no code names a package.
+
+The Software step shows each question of a ticked package as a row under the
+list, with the chosen option's help below it; the row is hidden while the
+package is not ticked. A job stores only the answers that differ from the
+default, as `package_choices`, `{package: {question: option}}`, and a job
+saved before there were questions builds with every default. The build refuses
+an answer that names no package, question or option, and says in a concern
+that the answers for a package that is not chosen are ignored. A package that
+is left to its own installer on the first boot asks its questions there, and
+the answers made here are ignored.
+
+```
+python3 -m pistorm_imager.cli choices zorro
+python3 -m pistorm_imager.cli build --job card.json --dry-run \
+    --choice zorro.start=window --choice zorro.meter=yes
+```
+
+`choices` lists the questions, their options and the defaults; `--choice`
+answers one over the job's own answer and can be given more than once. The
+plan and the build log name the answer each package got.
+
+Zorro asks how it starts, as its own installer does:
+
+| `zorro.start` | Writes |
+| --- | --- |
+| `desktop` (default) | `WBStartup/Zorro` running `Zorro DESKTOP` and waiting for the `ZORRO.DESKTOP` port, and its icon |
+| `window` | `WBStartup/Zorro` running `Zorro` alone, and its icon |
+| `none` | neither; Zorro is in `SYS:Utilities` and is opened by hand |
+
+`zorro.meter` is `no` by default; `yes` adds `WBStartup/ZorroMeter` and its
+icon, which Zorro's installer offers with the answer yes.
+
 ## Layout
 
 ```
