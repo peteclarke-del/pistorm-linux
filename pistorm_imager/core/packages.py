@@ -2399,6 +2399,33 @@ CATALOGUE: list[Package] = [
                      source='https://aminet.net/driver/video/Picasso96.readme'),
         ),
     ),
+    Package(
+        "pistorm3d", "PiStorm3D (MiniGL on the Pi's GPU)",
+        "A minigl.library that draws through the Pi 4's VideoCore GPU. Off "
+        "unless chosen: only programs built against its SDK (minigl.library "
+        "29 or newer) use it.",
+        category=Category.HARDWARE,
+        #  The licences and the readme go with the library: the Hyperion
+        #  MiniGL licence asks that its text travels with the code.
+        download=Download(
+            "util/libs/PiStorm3D.lha",
+            (("PiStorm3D/bin/minigl.library", "Libs"),
+             ("PiStorm3D/licences", STAGING + "/PiStorm3D/licences"),
+             ("PiStorm3D/Readme.md", STAGING + "/PiStorm3D"),
+             ("PiStorm3D/FAQ", STAGING + "/PiStorm3D"))),
+        requires=("picasso96",),
+        rtg_only=True,
+        #  The readme: "Raspberry Pi 3 systems are not supported".
+        pi_models=(Pi.PI4, Pi.CM4),
+        evidence=("Libs/minigl.library",),
+        note="Only programs built with minigl.library 29 or newer, or with "
+             "this package's SDK, use it; programs built against the beta "
+             "release must be recompiled. Its readme asks for BGRA32 as the "
+             "only 32-bit mode in the Picasso96 setup, or fullscreen fails, "
+             "and for fast_page_zero to stay out of config.txt; the Imager "
+             "never writes that option, so leave it out of any line added by "
+             "hand. The licences and readme are in Storage/Install/PiStorm3D.",
+    ),
 
     # -------------------------------------------------------- networking
     Package(
