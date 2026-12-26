@@ -2257,10 +2257,16 @@ CATALOGUE: list[Package] = [
              "the Pi 4 the 4B: the driver refuses the Pi 400, Zero 2 W and "
              "Compute Modules, which have no jack. On a Pi 4 it needs "
              "Emu68 1.1 or newer. Installed into DEVS:, with the Pi 3's "
-             "arm-intc.library into LIBS:. Then choose an Emu68PWM mode in "
-             "AHI Prefs. Its mixer, which needs MUI 3.8 or newer, is not "
-             "installed.",
+             "arm-intc.library into LIBS:, replacing any newer copy there. "
+             "Then choose an Emu68PWM mode in AHI Prefs. Its mixer, which "
+             "needs MUI 3.8 or newer, is not installed.",
         evidence=("Devs/AHI/emu68pwm.audio",),
+        os_advice=(
+            OsAdvice(below='3.1',
+                     why='The driver needs AmigaOS 3.1 or newer.',
+                     source='https://aminet.net/driver/audio/'
+                            'Emu68PWM.readme'),
+        ),
     ),
     Package(
         "amplifier", "AMPlifier",
