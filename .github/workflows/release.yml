@@ -29,8 +29,24 @@ jobs:
       - name: Unit tests
         run: /usr/bin/python3 -m unittest discover -s tests -p 'test_*.py'
 
+  # The window built for real on a virtual display: every page, the task
+  # modes and the settings round trip. zstd is a Recommends of the package
+  # and the backup checks write a .zst.
+  gui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install what the window uses
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 \
+            dosfstools 7zip genisoimage zstd xvfb xauth
+      - name: GUI smoke test
+        run: xvfb-run -a /usr/bin/python3 tests/test_gui_smoke.py
+
   package:
-    needs: test
+    needs: [test, gui]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
