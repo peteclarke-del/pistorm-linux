@@ -1029,6 +1029,14 @@ PCMCIA_CD_MOUNTLIST = (
     "StackSize      = 600\n"
     "Control        = \"LC BL=8 FB=32\"\n")
 
+#  The WBStartup script Install-Zorro writes for the desktop start.
+ZORRO_START = (
+    "; Starts Zorro with Workbench (written by Install-Zorro)\n"
+    "Run >NIL: \"SYS:Utilities/Zorro\" DESKTOP\n"
+    "; wait until it watches for AppIcons, before the other WBStartup "
+    "programs\n"
+    "SYS:Rexxc/WaitForPort ZORRO.DESKTOP\n")
+
 #  The SD card's FAT32 boot partition as an Amiga volume. Emu68's SD driver
 #  hands AmigaOS the whole card as unit 0, and the imager puts the boot
 #  partition in the first MBR slot, which is what FAT\1 selects.
@@ -3782,6 +3790,82 @@ CATALOGUE: list[Package] = [
              "it is read-only unless the card lets the Amiga write to the "
              "whole SD card.",
         evidence=("L/fat95",),
+    ),
+    Package(
+        "zorro", "Zorro (file manager and desktop)",
+        "A file manager and optional desktop for AmigaOS 3.2: one window with "
+        "list and icon views, two panes and tabs, archives that open like "
+        "folders, and FTP, SFTP and SMB servers. It takes over the Workbench "
+        "desktop at boot, and Workbench keeps running underneath.",
+        category=Category.FILES,
+        #  Version 1.71, the build without AmiSSL and Zip, 1027603 bytes by
+        #  the release's own listing. The author states no licence, so it is
+        #  fetched from the release and never bundled. The files are those
+        #  Install-Zorro copies into SYS:Utilities (it makes no drawer of
+        #  its own), the Shell commands it offers for C:, and the icon themes.
+        #  The start script is what it writes for its recommended choice, the
+        #  desktop: Zorro has to be running before the programs that make
+        #  AppIcons, hence the wait for its port.
+        download=Download(
+            "https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.71/"
+            "Zorro-1.71-small.lha",
+            (("Zorro-1.71/Zorro", "Utilities"),
+             ("Zorro-1.71/Zorro.info", "Utilities"),
+             ("Zorro-1.71/Zorro.sftp", "Utilities"),
+             ("Zorro-1.71/Zorro.smb", "Utilities"),
+             ("Zorro-1.71/Zorro.guide", "Utilities"),
+             ("Zorro-1.71/Zorro.guide.info", "Utilities"),
+             ("Zorro-1.71/ZorroUpdate", "Utilities"),
+             ("Zorro-1.71/ZorroUpdate.info", "Utilities"),
+             ("Zorro-1.71/ZorroMeter", "Utilities"),
+             ("Zorro-1.71/ZorroMeter.info", "Utilities"),
+             ("Zorro-1.71/ZorroNet", "Utilities"),
+             ("Zorro-1.71/ZorroNet.info", "Utilities"),
+             ("Zorro-1.71/ZorroTheme", "Utilities"),
+             ("Zorro-1.71/ZorroTheme.info", "Utilities"),
+             ("Zorro-1.71/Themes", "Utilities/Themes"),
+             ("Zorro-1.71/Licences", "Utilities/Licences"),
+             ("Zorro-1.71/C", "C")),
+            write=(Written("Zorro", "WBStartup", ZORRO_START),
+                   Written("Zorro.prefs", "Prefs/Env-Archive/Zorro",
+                           "# Zorro settings\nIconTheme=\n")),
+            tooltypes=(("Zorro-1.71/Zorro-Startup.info", "WBStartup",
+                        "Zorro.info",
+                        ("STARTPRI=100", "DELAY=1", "WINDOW=NIL:")),),
+            source="https://github.com/DeltaSoft-Amiga/Zorro/releases"),
+        #  Its own installer asks where to put it, how to start it and about
+        #  the optional parts, and is run on the first boot or left staged.
+        staged=Download(
+            "https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.71/"
+            "Zorro-1.71-small.lha",
+            stage=STAGING + "/Zorro",
+            source="https://github.com/DeltaSoft-Amiga/Zorro/releases"),
+        needs_cpu=Cpu.M68020,
+        clashes=(
+            Clash('dopus5',
+                  why='Zorro\'s guide says that on CaffeineOS it can be the '
+                      'desktop "in the place of Directory Opus Magellan"; '
+                      'it does not say the two cannot run together, so '
+                      'avoid running both as the desktop.',
+                  source='https://github.com/DeltaSoft-Amiga/Zorro/blob/'
+                         'master/Zorro.guide'),
+        ),
+        note="Version 1.71, fetched from its author's release: no licence is "
+             "stated, so it is not bundled. It needs 4 MB of Fast RAM and the "
+             "ReAction classes of AmigaOS 3.2, and starts as the Workbench "
+             "desktop; delete WBStartup/Zorro to undo that. The author has "
+             "tested it in emulation only, not yet on a real Amiga or a "
+             "PiStorm. Its own installer, staged in Storage/Install and run on "
+             "the first boot, is the only way to the file manager window or "
+             "no-start modes. It works better with a TCP/IP stack (FTP, SFTP, SMB), "
+             "AmiSSL 5 (SFTP), XAD (archives) and LhA (making .lha files); "
+             "none is required.",
+        evidence=("Utilities/Zorro",),
+        os_advice=(
+            OsAdvice(below='3.2', on=('3.5', '3.9'),
+                     why='It is for AmigaOS 3.2 and newer, not 3.1 or 3.9.',
+                     source='https://github.com/DeltaSoft-Amiga/Zorro/blob/master/docs/DESIGN.md'),
+        ),
     ),
     Package(
         "pcmciacd", "PCMCIA CD-ROM drive (PcmciaCD)",

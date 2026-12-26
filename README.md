@@ -2661,6 +2661,29 @@ carries an IDE drive on a driver such as `lide.device` 40.12 or newer, and it
 refuses any unit that is not a plain ATA disk, so it cannot be pointed at an
 optical drive by mistake.
 
+**Zorro** (`DeltaSoft-Amiga/Zorro`, release 1.71, the build without AmiSSL and
+Zip) is a file manager and optional desktop for AmigaOS 3.2 and newer. No
+licence is stated, so it is fetched from its author's release when a card is
+built and never bundled. It needs a 68020, 4 MB of Fast RAM and the ReAction
+classes of 3.2, and is advised against on 3.1, 3.5 and 3.9, which its design
+notes exclude; the catalogue cannot express a Fast RAM need, so the package
+note says it. It is off by default. The files go where `Install-Zorro` puts
+them: the programs, their icons and the manual into `Utilities` (no drawer of
+its own), the icon themes into `Utilities/Themes`, and the Shell commands into
+`C:`. The start mode is the installer's recommended one, the desktop: a
+`WBStartup/Zorro` script runs `Zorro DESKTOP` and waits for its port, so Zorro
+is up before any program that makes AppIcons, and its icon carries the
+installer's `STARTPRI`, `DELAY` and `WINDOW` tool types. Deleting that script
+and icon leaves the file manager to be opened by hand. With installers run on
+the first boot or left alone, the archive is staged in `Storage/Install/Zorro`
+and `Install-Zorro` asks its own questions, including the start mode. A TCP/IP
+stack, AmiSSL 5, XAD and LhA make more of it work and none is required. Its
+guide says that on CaffeineOS it can be the desktop in the place of Directory
+Opus Magellan; it does not say they cannot run together, so the package only
+advises against running both as the desktop. The file manager window and
+no-start modes are reached only through the staged installer. The
+author has tested it in emulation only, not yet on a real Amiga or a PiStorm.
+
 The **Lumi** datatypes (Aminet `util/dtype/Lumi*.lha`, Matthias Muench) are one
 picture format each, laid out alike: a class per processor in
 `Classes/DataTypes`, `DataTypes-68030` and so on, and a descriptor in
