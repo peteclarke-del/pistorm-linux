@@ -20,7 +20,7 @@ import subprocess
 from pathlib import Path
 from typing import BinaryIO, Iterator
 
-from . import devices, imgsrc, mbr, rdb
+from . import devices, imgsrc, mbr, rdb, readback
 from .util import MIB, Cancelled, Progress, human_size, write_all
 
 FORMATS = ("xz", "zst")
@@ -314,7 +314,7 @@ def target_capacity(target: str, is_device: bool) -> int:
 
 def restore(image: str, target: str, *, is_device: bool = False,
             skip_checksum: bool = False, confirmed: bool = False,
-            progress: Progress) -> None:
+            verify_write: bool = True, progress: Progress) -> None:
     """Write a backup to a card, or to an image file standing in for one.
 
     The order is the safety: the checksum, then the size, then - for a card -
@@ -350,12 +350,22 @@ def restore(image: str, target: str, *, is_device: bool = False,
         with open(target, "wb" if created else "r+b") as handle:
             progress.step(f"Writing {target}")
             done = 0
+            check = is_device and verify_write
+            reference: readback.Reference = []
+            offset = 0
             while True:
                 progress.check_cancelled()
                 block = stream.read(CHUNK)
                 if not block:
                     break
                 write_all(handle, block)
+                if check:
+                    #  CHUNK is a whole number of read-back blocks.
+                    for start in range(0, len(block), readback.BLOCK):
+                        part = block[start:start + readback.BLOCK]
+                        reference.append((offset + start, len(part),
+                                          readback.block_digest(part)))
+                offset += len(block)
                 done += len(block)
                 if needed:
                     progress.fraction(done / needed)
@@ -373,6 +383,12 @@ def restore(image: str, target: str, *, is_device: bool = False,
         if proc is not None and proc.poll() is None:
             proc.kill()
             proc.wait()
+    if check:
+        subprocess.run(["sync"], check=False)
+        readback.verify(target, reference, progress)
+    elif is_device:
+        progress.log("The card was not read back to check it: the check is "
+                     "switched off.")
     progress.fraction(1.0)
     progress.step("Done")
     progress.log(f"{human_size(done)} written to {target}")
