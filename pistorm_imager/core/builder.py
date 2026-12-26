@@ -40,9 +40,9 @@ from typing import TYPE_CHECKING
 
 from . import (amigacd, amigafs, amigainfo, amigaos, amipi603, bootaddon, bootcfg, compat,
                content, devices, emu68, firstboot, hdfcheck, imgsrc,
-               kickstart, mbr, netconf, packages, pfs3, postwrite, rdb)
+               kickstart, mbr, netconf, packages, pfs3, postwrite, rdb, readback)
 from .fat32 import Fat32
-from .util import (MIB, Progress, align_up, copy_stream, human_size,
+from .util import (MIB, Cancelled, Progress, align_up, copy_stream, human_size,
                    require_tool, run)
 
 if TYPE_CHECKING:                       # the machine profiles are imported
@@ -468,6 +468,9 @@ class BuildConfig:
     #  RESTORE only: the checksum file is required unless this waives it, and
     #  a card is written only once the person has been asked.
     restore_skip_checksum: bool = False
+    #  Read a card back after writing it and compare, to catch a fake or
+    #  failing card or a bad reader. Only a device is read back.
+    verify_write: bool = True
     restore_confirmed: bool = dataclasses.field(
         default=False, metadata=_local(''))
     #  EXPORT only: which drives to lift out, and where to put them.
@@ -5304,7 +5307,8 @@ def _run_copy(config: BuildConfig, progress: Progress) -> None:
     backup.restore(config.source_image, config.target,
                    is_device=config.target_is_device,
                    skip_checksum=config.restore_skip_checksum,
-                   confirmed=config.restore_confirmed, progress=progress)
+                   confirmed=config.restore_confirmed,
+                   verify_write=config.verify_write, progress=progress)
 
 
 def run_build(config: BuildConfig, progress: Progress) -> None:
@@ -5376,6 +5380,57 @@ def _run_amipi603(config: BuildConfig, progress: Progress) -> None:
     progress.fraction(1.0)
 
 
+NOT_READ_BACK = ("The card was not read back to check it: the check is "
+                 "switched off.")
+
+
+def _verify_then_reread(config: BuildConfig, reference, progress: Progress,
+                        reader=None) -> None:
+    """Read the card back; if that is cancelled, still refresh the kernel's
+    view of the partitions the finished write left."""
+    try:
+        readback.verify(config.target, reference, progress, reader)
+    except Cancelled:
+        progress.log("Cancelled while checking the card: it was written but "
+                     "not fully checked.")
+        devices.reread_partition_table(config.target, progress.log)
+        raise
+
+
+def _finish_writes(config: BuildConfig, handle, progress: Progress) -> None:
+    """Flush a build's writes to the device, then read them back.
+
+    The reference comes from the handle's shadow copy of what was sent, never
+    from the device, so a card that loses writes cannot vouch for itself.
+    """
+    handle.flush()
+    tracked = isinstance(handle, readback.TrackedHandle)
+    try:
+        try:
+            reference = (handle.reference(progress)
+                         if tracked and handle.shadowed else None)
+        except Cancelled:
+            os.fsync(handle.fileno())
+            progress.log("Cancelled before the card was checked: it was "
+                         "written but not read back.")
+            devices.reread_partition_table(config.target, progress.log)
+            raise
+        os.fsync(handle.fileno())
+        if reference is not None:
+            subprocess.run(["sync"], check=False)
+            _verify_then_reread(config, reference, progress,
+                                handle.shadow_reader)
+        elif tracked:
+            progress.log(f"The card was not read back to check it: the "
+                         f"copy of what was written could not be kept "
+                         f"({handle.shadow_error}).")
+        elif config.target_is_device:
+            progress.log(NOT_READ_BACK)
+    finally:
+        if tracked:
+            handle.discard()
+
+
 def _hand_over_image(config: BuildConfig, image: Path,
                      progress: Progress) -> None:
     """Write a finished card image to the card, or keep it as the file."""
@@ -5391,12 +5446,24 @@ def _hand_over_image(config: BuildConfig, image: Path,
         handle = open(config.target, "wb")
     else:
         handle = _open_target(config)
+    check = config.target_is_device and config.verify_write
     with handle, open(image, "rb") as source:
-        copy_stream(source, handle, size, progress)
+        if check:
+            reference = readback.copy_and_hash(source, handle, size, progress)
+        else:
+            copy_stream(source, handle, size, progress)
         handle.flush()
         os.fsync(handle.fileno())
     if config.target_is_device:
         subprocess.run(["sync"], check=False)
+        if check:
+            with open(image, "rb") as source:
+                def written(offset: int, length: int) -> bytes:
+                    source.seek(offset)
+                    return source.read(length)
+                _verify_then_reread(config, reference, progress, written)
+        else:
+            progress.log(NOT_READ_BACK)
         devices.reread_partition_table(config.target, progress.log)
 
 
@@ -5454,6 +5521,7 @@ def _run_build(config: BuildConfig, progress: Progress,
     target_size = _target_size(config)
     progress.log(f"Target {config.target} - {human_size(target_size)}")
 
+    shadowed = None
     workdir = Path(tempfile.mkdtemp(prefix="pistorm-imager-"))
     scratch = _BUILD_SCRATCH.set(workdir)
     software = _BUILD_SOFTWARE.set({})
@@ -5475,10 +5543,12 @@ def _run_build(config: BuildConfig, progress: Progress,
         create_size = target_size if (config.mode in (BuildMode.FRESH, BuildMode.HDF)
                                       and not config.target_is_device) else None
         with _open_target(config, create_size) as handle:
+            if config.target_is_device and config.verify_write:
+                handle = shadowed = readback.TrackedHandle(
+                    handle, emu68.cache_dir())
             if config.output_hdf:
                 _build_hdf_output(config, handle, target_size, progress)
-                handle.flush()
-                os.fsync(handle.fileno())
+                _finish_writes(config, handle, progress)
                 progress.fraction(1.0)
                 progress.step("Done")
                 return
@@ -5566,8 +5636,7 @@ def _run_build(config: BuildConfig, progress: Progress,
                     BuildMode.REWRITE, BuildMode.CUSTOMISE):
                 _expand(handle, config, target_size, progress)
 
-            handle.flush()
-            os.fsync(handle.fileno())
+            _finish_writes(config, handle, progress)
 
         progress.step("Flushing to disk")
         if config.target_is_device:
@@ -5576,6 +5645,8 @@ def _run_build(config: BuildConfig, progress: Progress,
         progress.fraction(1.0)
         progress.step("Done")
     finally:
+        if shadowed is not None:
+            shadowed.discard()
         _BUILD_SCRATCH.reset(scratch)
         _BUILD_SOFTWARE.reset(software)
         shutil.rmtree(workdir, ignore_errors=True)

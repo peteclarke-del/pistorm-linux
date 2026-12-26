@@ -36,6 +36,10 @@ def json_progress() -> Progress:
     )
 
 
+NO_VERIFY_HELP = ("do not read a card back after writing it to check that "
+                  "it holds what was written")
+
+
 def cmd_list_devices(args) -> int:
     found = devices.list_devices(only_removable=not args.all)
     if args.json:
@@ -238,6 +242,8 @@ def cmd_build(args) -> int:
         for key, answers in given.items():
             merged.setdefault(key, {}).update(answers)
         config = dataclasses.replace(config, package_choices=merged)
+    if args.no_verify:
+        config = dataclasses.replace(config, verify_write=False)
     if args.dry_run:
         return cmd_dry_run(config)
     return run_job(config, args.progress_json)
@@ -272,7 +278,8 @@ def cmd_restore(args) -> int:
     config = builder.Task.RESTORE.shape(builder.BuildConfig(
         source_image=args.image, target=args.target,
         target_is_device=on_device,
-        restore_skip_checksum=args.skip_checksum))
+        restore_skip_checksum=args.skip_checksum,
+        verify_write=not args.no_verify))
     if args.dry_run:
         return cmd_dry_run(config)
     problems = config.validate()
@@ -405,6 +412,8 @@ def main(argv: list[str] | None = None) -> int:
         "--choice", action="append", default=[], metavar="PKG.CHOICE=VALUE",
         help="answer a package's question, over the job's own answer, as in "
              "zorro.start=window; repeatable (see the choices command)")
+    build_parser.add_argument("--no-verify", action="store_true",
+                              help=NO_VERIFY_HELP)
     build_parser.set_defaults(func=cmd_build)
 
     choices_parser = sub.add_parser(
@@ -442,6 +451,8 @@ def main(argv: list[str] | None = None) -> int:
     restore_parser.add_argument("--skip-checksum", action="store_true",
                                 help="write a backup that has no checksum "
                                      "file")
+    restore_parser.add_argument("--no-verify", action="store_true",
+                                help=NO_VERIFY_HELP)
     restore_parser.add_argument("--progress-json", action="store_true")
     restore_parser.add_argument("--dry-run", action="store_true")
     restore_parser.set_defaults(func=cmd_restore)
