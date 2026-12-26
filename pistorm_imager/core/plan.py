@@ -12,7 +12,7 @@ import dataclasses
 import zipfile
 from pathlib import Path
 
-from . import (bootcfg, builder, emu68, firstboot, imgsrc, mbr, rdb,
+from . import (amipi603, bootcfg, builder, emu68, firstboot, imgsrc, mbr, rdb,
                packages)
 from .util import MIB, align_up, human_size
 
@@ -579,6 +579,41 @@ def _first_boot(config: builder.BuildConfig, plan: Plan) -> None:
                         "turn out to have none, which are left for you.")
 
 
+def _amipi603(config: builder.BuildConfig, plan: Plan) -> None:
+    """The AmiPi603 route: the card is made by its own card maker."""
+    card = plan.target_size if config.target_is_device else None
+    system, work = amipi603.fitted_sizes(card, config.amipi603_system_mb,
+                                         config.amipi603_work_mb)
+    tag = config.amipi603_tag or "the newest release"
+    plan.notes += [
+        f"{amipi603.LABEL}: the whole card is made by AmiPi603's own card "
+        f"maker ({amipi603.LICENCE}, {amipi603.HOME_PAGE}). The Emu68, "
+        f"AmigaOS 3.x layout, packages, drives and installers of this "
+        f"program play no part.",
+        f"AmiPi603 {tag}, {config.amipi603_video.upper()} video, "
+        f"{config.amipi603_network} network"
+        + (", remote console on (no password)" if config.amipi603_console
+           else ""),
+        amipi603.NETWORK_NOTE, amipi603.SHARE_NOTE]
+    plan.partitions += [
+        PlannedPartition("MBR", "1: boot", 126 * MIB, "FAT32 (0x0C)",
+                         "AmiPi603 firmware, your Kickstart, Pi firmware"),
+        PlannedPartition("MBR", "2: Amiga", (system + work) * MIB,
+                         "Rigid Disk (0x76)")]
+    plan.partitions += [
+        PlannedPartition("RDB", "DH0", system * MIB, "FFS2 (DOS7)",
+                         "boots; your OS4.1 FE Classic, installed"),
+    ]
+    if work:
+        plan.partitions.append(PlannedPartition(
+            "RDB", "DH1", work * MIB, "FFS2 (DOS7)", "empty"))
+    if config.amipi603_updates:
+        plan.notes.append("Updates, in order: " + ", ".join(
+            Path(u).name for u in config.amipi603_updates))
+    plan.unknown.append("The release's files, its checksums and the pinned "
+                        "Raspberry Pi firmware are known only once fetched.")
+
+
 def build_plan(config: builder.BuildConfig,
                target_size: int | None = None) -> Plan:
     """The plan for ``config``. Nothing is written, unmounted or fetched.
@@ -600,6 +635,11 @@ def build_plan(config: builder.BuildConfig,
                 config.target)
     plan.problems = config.validate()
     plan.concerns = config.concerns()
+    if config.mode is builder.BuildMode.AMIPI603:
+        plan.target_size = target_size if target_size is not None \
+            else _target_size(config)
+        _amipi603(config, plan)
+        return plan
     if config.mode is builder.BuildMode.EXPORT \
             or config.mode in builder.COPY_MODES:
         _partitions(config, None, plan)

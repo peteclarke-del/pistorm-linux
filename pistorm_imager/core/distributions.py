@@ -41,6 +41,15 @@ class Distribution:
     rtg_only: bool = False
     minimum_card: int = 0
     advice: tuple[str, ...] = ()
+    #  Where its author publishes the image.  Empty where there is no one
+    #  page to send somebody to.
+    download_url: str = ""
+    #  What to do with the download, in order.
+    steps: tuple[str, ...] = ()
+    #  Machine keys it is made for; empty means any.
+    machines: tuple[str, ...] = ()
+    #  Needs a PiStorm in the processor socket.
+    needs_pistorm: bool = False
 
 
 CATALOGUE: list[Distribution] = [
@@ -50,6 +59,16 @@ CATALOGUE: list[Distribution] = [
         "A finished AmigaOS 3.9 installation built for Emu68 and the PiStorm, "
         "using Dopus Magellan as its Workbench replacement.",
         volumes=("CaffeineOS",),
+        download_url="https://4everamiga.net/",
+        steps=(
+            "Download the CaffeineOS zip from its author's page.",
+            "Choose the zip here as it is; there is no need to unpack it. "
+            "The card is written from it.",
+            "Updates are installed from inside CaffeineOS, not by writing a "
+            "new image.",
+        ),
+        machines=("a500", "a500ecs", "a500plus", "a600", "a1200", "a2000"),
+        needs_pistorm=True,
         emu68_native=True,
         rtg_only=True,
         minimum_card=64 * GIB,
@@ -80,9 +99,46 @@ CATALOGUE: list[Distribution] = [
 CATALOGUE_BY_KEY = {d.key: d for d in CATALOGUE}
 
 
-def identify(path: str | Path) -> Distribution | None:
-    """Recognise a prepared system from the drives an image holds."""
-    from . import builder                       # late: builder is heavy
+def downloadable() -> list[Distribution]:
+    """The systems that are chosen by downloading their image."""
+    return [d for d in CATALOGUE if d.download_url and d.volumes]
+
+
+def unsuitable(distribution: Distribution, machine_key: str,
+               machine_label: str, pistorm: bool) -> str | None:
+    """Why the machine cannot run the system, or None if it can."""
+    if distribution.machines and machine_key not in distribution.machines:
+        return (f"{distribution.label} is made for the Amiga 500, 600, 1200 "
+                f"and 2000, not the {machine_label}.")
+    if distribution.needs_pistorm and not pistorm:
+        return f"{distribution.label} runs on a PiStorm with Emu68."
+    return None
+
+
+def mismatch(wanted: Distribution, found: Distribution | None) -> str | None:
+    """What to say when the image chosen is not the system asked for."""
+    if found is wanted:
+        return None
+    if found is None:
+        return (f"This image is not {wanted.label}: none of its drives is "
+                f"labelled {' or '.join(wanted.volumes)}.")
+    return f"This image is {found.label}, not {wanted.label}."
+
+
+def identify(path: str | Path,
+             unpack_to: str | Path | None = None) -> Distribution | None:
+    """Recognise a prepared system from the drives an image holds.
+
+    A compressed image has to be read as a file, so it is unpacked into
+    ``unpack_to`` (the cache folder by default) first.
+    """
+    from . import builder, imgsrc               # late: builder is heavy
+    source = imgsrc.inspect(path)
+    if source.compression != "none":
+        if unpack_to is None:
+            from . import emu68
+            unpack_to = emu68.cache_dir() / "unpacked"
+        path = imgsrc.unpack(source, unpack_to)
     labels = {drive.volume.strip().lower()
               for drive in builder.list_drives(path) if drive.volume}
     if not labels:
