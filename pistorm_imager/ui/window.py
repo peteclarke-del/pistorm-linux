@@ -2302,8 +2302,6 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.system_row = Adw.ComboRow(
             title="Prepared system",
             model=combo(["Any image"] + [d.label for d in self._systems]))
-        self.system_row.connect("notify::selected",
-                                lambda *_a: self._on_system_picked())
         show_full_value(self.system_row)
         self.image_group.add(self.system_row)
         self.system_steps = Adw.ActionRow(title="How to get it", subtitle="")
@@ -2317,6 +2315,10 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.system_steps.set_visible(False)
         self.image_group.add(self.system_steps)
         self._image_system = None
+        #  Connected once the rows it updates exist: building the combo row
+        #  already reports a selection.
+        self.system_row.connect("notify::selected",
+                                lambda *_a: self._on_system_picked())
         page.add(self.image_group)
 
         page.add(self.group_primary)

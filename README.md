@@ -982,8 +982,8 @@ tests/           unit tests plus a real end-to-end image build;
 ## Tests
 
 ```
-python3 -m unittest discover -s tests -p 'test_*.py' -v   # 1293 tests
-python3 tests/test_gui_smoke.py                           # needs a display
+python3 -m unittest discover -s tests -p 'test_*.py' -v
+python3 tests/test_gui_smoke.py       # needs a display; xvfb-run supplies one
 python3 tests/shots.py                # redraws the screenshots in this README
 python3 tests/os_suggestions.py       # redraws docs/os-suggestions.md
 python3 tests/bootcheck.py card.img   # boots a built card in FS-UAE
@@ -993,6 +993,9 @@ The core suite builds real images in a temporary directory and reads them back,
 validates the FAT32 output with `fsck.vfat`, and audits the FFS bitmap to prove
 no block that is in use is ever marked free. The file system tests run against
 the real Workbench 3.1 disks in `samples/` when they are present.
+
+Every pull request runs the unit suite and, under `xvfb-run` on Ubuntu
+24.04, the GUI smoke test.
 
 PFS3 volumes are also booted in **FS-UAE**, which runs the real PFS3 19.2
 handler out of the RDB rather than this project's reader: a small image with
