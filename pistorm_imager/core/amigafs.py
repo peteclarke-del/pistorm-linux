@@ -99,6 +99,12 @@ def is_ffs(dostype: int) -> bool:
     return bool(dostype_flags(dostype) & FLAG_FFS)
 
 
+def can_change_in_place(dostype: int) -> bool:
+    """A plain DOS FFS volume: no directory cache to keep up to date."""
+    return (is_dos_family(dostype) and is_ffs(dostype)
+            and not dostype_flags(dostype) & FLAG_DIRCACHE)
+
+
 def is_intl(dostype: int) -> bool:
     """International mode: also used implicitly by directory-cache volumes."""
     flags = dostype_flags(dostype)
@@ -509,9 +515,12 @@ class VolumeWriter(Volume):
 
     # ------------------------------------------------------- entry writing
 
-    def touch_root(self, days: int = 0, mins: int = 0, ticks: int = 0) -> None:
+    def touch_root(self, days: int = 0, mins: int = 0, ticks: int = 0,
+                   created: bool = True) -> None:
+        """Stamp the root block.  ``created=False`` leaves the volume's
+        creation date alone: the Amiga identifies a disk by it."""
         root = bytearray(self.read_block(self.root))
-        for offset in (420, 472, 484):
+        for offset in (420, 472, 484) if created else (420, 472):
             struct.pack_into(">III", root, offset, days, mins, ticks)
         apply_checksum(root)
         self.write_block(self.root, bytes(root))
@@ -641,8 +650,10 @@ class ExistingWriter(VolumeWriter):
     def __init__(self, handle: BinaryIO, offset: int, total_blocks: int,
                  reserved: int = 2):
         super().__init__(handle, offset, total_blocks, reserved)
-        if not self.ffs:
-            raise AmigaFsError("only FFS volumes can be changed in place")
+        if not is_dos_family(self.dostype) or not self.ffs \
+                or dostype_flags(self.dostype) & FLAG_DIRCACHE:
+            raise AmigaFsError("only plain FFS volumes can be changed in "
+                               "place")
         self._dirty = False
         self._load_bitmap()
 
@@ -796,7 +807,7 @@ class ExistingWriter(VolumeWriter):
     def close(self) -> None:
         if self._dirty:
             self.flush_bitmap()
-            self.touch_root(*amiga_now())
+            self.touch_root(*amiga_now(), created=False)
             self._set_bitmap_flag(True)
             self._dirty = False
         self.f.flush()

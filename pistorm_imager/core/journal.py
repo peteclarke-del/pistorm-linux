@@ -19,11 +19,13 @@ _RECORD = struct.Struct(">Q")
 class Journal:
     """A file-like wrapper that journals writes before passing them on."""
 
-    def __init__(self, handle, path: str | Path):
+    def __init__(self, handle, path: str | Path,
+                 bounds: tuple[int, int] | None = None):
         self._handle = handle
         self.path = Path(path)
         self._file = open(self.path, "wb")        # a failure here refuses
         self._seen: set[int] = set()
+        self.bounds = bounds                      # blocks outside are not saved
         self.skip = None                          # offset -> was free at start
         self.records = 0
 
@@ -43,6 +45,8 @@ class Journal:
 
     def _save(self, offsets: list[int]) -> None:
         for off in offsets:
+            if self.bounds and not self.bounds[0] <= off < self.bounds[1]:
+                continue            # the write is refused, so nothing changes
             self._handle.seek(off)
             original = self._handle.read(BLOCK)
             self._file.write(_RECORD.pack(off) + original.ljust(BLOCK, b"\0"))
