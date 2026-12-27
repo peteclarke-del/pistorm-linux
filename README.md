@@ -859,8 +859,8 @@ python3 -m pistorm_imager.cli build --job change.json --dry-run
 ```
 
 A change is a job with `"mode": "software"`, `package_keys` to add and
-`software_remove` to take off; `software_drive` names the drive if it is not
-the one the Amiga boots from.
+`software_remove` to take off; `software_drive` picks a drive by name on a
+card with several; it must be the one the Amiga boots from, as software is kept there.
 
 ## Command line
 

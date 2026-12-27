@@ -4,6 +4,7 @@ import io
 import json
 import os
 import shutil
+import struct
 import sys
 import tempfile
 import unittest
@@ -163,6 +164,24 @@ class Removal(Card):
         self.assertIn("Programs/One", [p for p, _ in report.kept])
         self.assertIsNotNone(self.reader().find("Programs/One/notes"))
         self.assertIsNone(self.reader().find("Programs/One/One"))
+
+    def test_a_users_empty_drawer_survives_inside_a_kept_drawer(self):
+        def add(writer):
+            drawer = writer.find("Programs/One").block
+            writer.mkdir(drawer, "MyEmpty")
+            keep = writer.mkdir(drawer, "Keep")
+            writer.write_file(keep, "mine", b"x")
+        self.remove("lha", add)
+        vol = self.reader()
+        self.assertIsNotNone(vol.find("Programs/One/MyEmpty"))
+        self.assertIsNotNone(vol.find("Programs/One/Keep/mine"))
+        self.assertIsNone(vol.find("Programs/One/Docs"))
+
+    def test_a_drawer_of_only_empty_drawers_goes(self):
+        def add(writer):
+            writer.mkdir(writer.find("Programs/One").block, "MyEmpty")
+        self.remove("lha", add)
+        self.assertIsNone(self.reader().find("Programs/One"))
 
     def test_a_file_a_remaining_package_lists_stays(self):
         writer = self.open()
@@ -330,7 +349,7 @@ class Refusals(Drive):
             handle.seek(self.start)
             handle.write(b"DOS\0")
         card = builder.inspect_software_card(self.job(package_keys=["installer"]))
-        self.assertIn("only FFS", card.refusal)
+        self.assertIn("only plain FFS", card.refusal)
 
     def test_validation_wants_something_to_do(self):
         self.assertTrue(self.job().validate())
@@ -444,7 +463,70 @@ class PlanAndCli(Drive):
         self.assertIn("lha", text)
 
 
+class InPlaceGuards(Card):
+    def test_directory_cache_and_other_families_are_refused(self):
+        for dostype in (0x444F5305, 0x444F5307, 0x46415401, 0x53465300):
+            self.assertFalse(amigafs.can_change_in_place(dostype), dostype)
+        self.assertTrue(amigafs.can_change_in_place(0x444F5301))
+        self.assertTrue(amigafs.can_change_in_place(0x444F5303))
+
+    def test_the_writer_refuses_a_directory_cache_volume(self):
+        amigafs.VolumeWriter.format(self.handle, 0, BLOCKS, "Test").close()
+        self.handle.seek(0)
+        self.handle.write(struct.pack(">I", 0x444F5305))
+        self.handle.flush()
+        with self.assertRaises(amigafs.AmigaFsError):
+            amigafs.ExistingWriter.open(self.handle, 0, BLOCKS)
+
+    def test_a_change_keeps_the_creation_date(self):
+        self.fresh([(self.source("one", {"a": b"A"}), "Programs/One")], {},
+                   keys=())
+        vol = self.reader()
+        before = vol.read_block(vol.root)
+        writer = amigafs.ExistingWriter.open(self.handle, 0, BLOCKS)
+        writer.write_file(writer.root, "new", b"x")
+        writer.close()
+        after = vol.read_block(vol.root)
+        self.assertEqual(after[484:496], before[484:496])
+        self.assertNotEqual(after[472:484], before[472:484])
+
+
+class SharedFiles(Card):
+    def test_a_skipped_shared_file_is_listed_under_both(self):
+        one = self.source("one", {"Libs/shared.library": b"lib", "One": b"1"})
+        two = self.source("two", {"Libs/shared.library": b"lib", "Two": b"2"})
+        pairs = [(one, "Programs/X"), (two, "Programs/X")]
+        self.fresh(pairs, {pairs[0]: "lha", pairs[1]: "installer"},
+                   keys=("lha", "installer"))
+        found = installed.read(self.reader())
+        shared = "Programs/X/Libs/shared.library"
+        self.assertIn(shared, found.packages["lha"].files)
+        self.assertIn(shared, found.packages["installer"].files)
+
+
 class Journalling(Card):
+    def test_a_refused_write_outside_the_drive_is_not_saved(self):
+        class Wall:
+            def __init__(self, handle):
+                self._handle = handle
+
+            def write(self, data):
+                raise RuntimeError("refused")
+
+            def __getattr__(self, name):
+                return getattr(self._handle, name)
+
+        self.handle.truncate(BLOCKS * 512 + 4096)
+        saved = journal.Journal(Wall(self.handle), self.folder / "j.bin",
+                                (0, BLOCKS * 512))
+        self.handle.seek(BLOCKS * 512 + 512)
+        with self.assertRaises(RuntimeError):
+            saved.write(b"x" * 512)
+        self.assertEqual(saved.records, 0)
+        self.assertEqual(saved.revert(), 0)
+        saved.discard()
+
+
     def test_revert_restores_the_image_byte_for_byte(self):
         self.fresh([(self.source("one", {"a": b"A" * 5000}), "Programs/One")],
                    {}, keys=())
