@@ -1895,6 +1895,224 @@ def software_plan(config: BuildConfig, card: SoftwareCard
     return changes
 
 
+def _carried_text(card: SoftwareCard) -> list[str]:
+    """Sections of the old readable record that are not about packages the
+    record tracks - software kept on another drive, and the like."""
+    head = card.old_text.split(installed_record.MARK)[0]
+    tracked = {p.label for p in card.record.packages.values()}
+    kept: list[str] = []
+    for block in head.split("\n\n"):
+        lines = [line for line in block.splitlines() if line.strip()]
+        if not lines or not lines[0].startswith("; "):
+            continue
+        label = lines[0][2:].strip()
+        if label in tracked or lines[0].startswith(
+                ("; What the", "; These lines", "; Left on", "; Below,",
+                 "; AmigaOS has no")):
+            continue
+        if all(line.startswith(";") for line in lines) and not any(
+                "(on " in line for line in lines):
+            continue
+        kept += ["", *lines]
+    return kept
+
+
+def _run_software(config: BuildConfig, progress: Progress) -> None:
+    """Add and take off software on a built card, file by file."""
+    if config.cache_root:
+        emu68.use_cache(config.cache_root)
+    problems = config.validate()
+    if problems:
+        raise RuntimeError("; ".join(problems))
+    progress.step("Reading the card")
+    card = inspect_software_card(config)
+    changes = software_plan(config, card)
+    if changes.problems:
+        raise RuntimeError(" ".join(changes.problems))
+    for note in changes.notes:
+        progress.log(f"NOTE: {note}")
+    progress.log("NOTE: whether the software suits the card's machine is not "
+                 "checked here.")
+    if changes.empty:
+        progress.log("Nothing to change.")
+        progress.step("Done")
+        return
+    install = changes.adds + changes.also
+    workdir = Path(tempfile.mkdtemp(prefix="pistorm-imager-"))
+    scratch = _BUILD_SCRATCH.set(workdir)
+    held = _BUILD_SOFTWARE.set({})
+    try:
+        #  Fetched before the card is claimed, so a download that fails
+        #  leaves it exactly as it was.
+        run = dataclasses.replace(config, package_keys=install,
+                                  amiga_partitions=[], install_emu68=False)
+        resolved = None
+        if install:
+            resolved = _software(run, progress)
+            if _homes(run):
+                raise RuntimeError("Software kept on another drive cannot be "
+                                   "added in place; use Rebuild.")
+        if config.target_is_device:
+            devices.claim_for_writing(config.target, progress.log)
+        with _open_target(config) as handle:
+            shadowed = None
+            if config.target_is_device and config.verify_write:
+                handle = shadowed = readback.TrackedHandle(
+                    handle, emu68.cache_dir())
+            try:
+                _change_software(config, run, card, changes, resolved, handle,
+                                 progress)
+            finally:
+                if shadowed is not None:
+                    shadowed.discard()
+        progress.fraction(1.0)
+        progress.step("Done")
+    finally:
+        _BUILD_SCRATCH.reset(scratch)
+        _BUILD_SOFTWARE.reset(held)
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+def _change_software(config: BuildConfig, run: BuildConfig,
+                     card: SoftwareCard, changes, resolved, handle,
+                     progress: Progress) -> None:
+    confined = _Confined(handle, card.start, card.end, card.drive)
+    path = emu68.cache_dir() / f"software-journal-{os.getpid()}.bin"
+    try:
+        saved = journal.Journal(confined, path)
+    except OSError as error:
+        raise RuntimeError(f"Nothing was changed: the card's original "
+                           f"blocks cannot be kept ({error}).") from error
+    try:
+        writer = amigafs.ExistingWriter.open(saved, card.start, card.blocks,
+                                             card.reserved)
+        was_free = bytes(writer._free)
+        start, end = card.start, card.end
+        saved.skip = lambda at: (start <= at < end
+                                 and was_free[(at - start) // 512] == 1)
+        progress.log(f"Only {card.drive} is written, and the blocks it holds "
+                     f"now are saved first, in {path}.")
+        _make_the_changes(config, run, card, changes, resolved, writer,
+                          progress)
+        writer.close()
+        try:
+            handle.flush()
+        except OSError:
+            pass
+    except BaseException as error:
+        try:
+            put_back = saved.revert()
+            progress.log(f"The change failed ({error}); {put_back} block(s) "
+                         f"were put back and the card is as it was.")
+        except OSError as undo:
+            progress.log(f"The change failed ({error}) and could not be "
+                         f"undone ({undo}); the saved blocks are in {path}.")
+            raise
+        try:
+            _finish_writes(config, handle, progress)
+        except Exception as check:                          # noqa: BLE001
+            progress.log(f"Reading the card back after the undo: {check}")
+        saved.discard()
+        raise
+    _finish_writes(config, handle, progress)
+    saved.discard()
+    if config.target_is_device:
+        subprocess.run(["sync"], check=False)
+        devices.reread_partition_table(config.target, progress.log)
+
+
+def _make_the_changes(config: BuildConfig, run: BuildConfig,
+                      card: SoftwareCard, changes, resolved, writer,
+                      progress: Progress) -> None:
+    record = card.record
+    leaving = set(changes.removes)
+    kept: list[tuple[str, str, str]] = []
+    for key in changes.removes:
+        package = record.packages[key]
+        others = [p for k, p in record.packages.items() if k not in leaving]
+        progress.step(f"Removing {package.label or key}")
+        try:
+            report = software_changes.remove_package(writer, package, others)
+        except (amigafs.AmigaFsError, OSError) as error:
+            progress.log(f"  WARNING: {package.label or key} could not be "
+                         f"fully removed ({error}); the rest goes on.")
+            leaving.discard(key)
+            continue
+        progress.log(f"  {len(report.removed)} file(s) removed"
+                     + (f", {len(report.gone)} already gone" if report.gone
+                        else ""))
+        for where, why in report.kept:
+            progress.log(f"  kept {where}: {why}")
+            kept.append((package.label or key, where, why))
+        if report.startup_note:
+            progress.log(f"  {report.startup_note}")
+            kept.append((package.label or key, "S:User-Startup",
+                         report.startup_note))
+    remaining = [p for k, p in record.packages.items() if k not in leaving]
+
+    added: list[installed_record.InstalledPackage] = []
+    if resolved is not None:
+        added = _add_software(run, card, resolved, writer, progress)
+    progress.step("Writing the record of what is installed")
+    old = {p.key: p for p in remaining}
+    for package in added:
+        old[package.key] = package
+    software_changes.write_record(writer, list(old.values()), kept,
+                                  carried=_carried_text(card))
+
+
+def _add_software(run: BuildConfig, card: SoftwareCard, resolved, writer,
+                  progress: Progress) -> list[installed_record.InstalledPackage]:
+    have = set(card.have)
+    credit = dict(resolved.credit)
+    pairs = [pair for pair in resolved.resolved
+             if credit.get(pair, "") not in have]
+    pairs = _layered_first(pairs, credit)
+    fixer = _make_fixer(run, progress)
+    pairs = _drop_what_needs_the_boot_script(pairs, run, fixer, progress)
+    _refuse_other_processors(credit, fixer, progress)
+    beaten = _settle_clashes(pairs, credit, fixer, progress)
+    pairs = [p for p in pairs if p not in beaten]
+    needed = 0
+    for source, _destination in pairs:
+        found = Path(source)
+        needed += (found.stat().st_size if found.is_file()
+                   else amigaos.tree_size(found)[0])
+    if needed > writer.free_bytes * 0.95:
+        raise RuntimeError(f"The software needs {human_size(needed)} and "
+                           f"{card.drive} has {human_size(writer.free_bytes)} "
+                           f"free.")
+    progress.step("Adding the software you chose")
+    spec = AmigaPartitionSpec(name=card.drive, bootable=True,
+                              overlays=list(pairs))
+    landings = Landings()
+    _apply_overlays(writer, spec, fixer, progress, landings)
+    borrowed = _scratch("pistorm-drawer-icon-")
+    if amigaos.drawer_icons_from_volume(writer, borrowed):
+        wanted = []
+        for _source, destination in pairs:
+            path = str(destination).strip("/")
+            while path:
+                if path not in wanted:
+                    wanted.append(path)
+                path = path.rpartition("/")[0]
+        amigaos.ensure_drawer_icons(writer, wanted, [borrowed], progress)
+    with_files = {credit.get(pair, "") for pair, (written, _made)
+                  in landings.items() if written}
+    blocks = [(key, lines) for key, lines in
+              _startup_blocks(run, card.boot_script, progress, credit,
+                              keys=[k for k in packages.expand(run.package_keys)
+                                    if k not in have and k in with_files])]
+    software_changes.add_startup(
+        writer, blocks, _fail_level_for_user_startup(card.boot_script))
+    for key in run.package_keys:
+        if key not in have and key not in with_files:
+            progress.log(f"  WARNING: nothing of "
+                         f"{packages.CATALOGUE_BY_KEY[key].label} was "
+                         f"written: every file was already on the card.")
+    return _package_records(run, pairs, credit, landings, writer, blocks)
+
+
 def _target_size(config: BuildConfig) -> int:
     if config.target_is_device:
         return devices.device_size(config.target)
@@ -5762,6 +5980,9 @@ def _run_build(config: BuildConfig, progress: Progress,
         return
     if config.mode is BuildMode.AMIPI603:
         _run_amipi603(config, progress)
+        return
+    if config.mode is BuildMode.SOFTWARE:
+        _run_software(config, progress)
         return
     if config.mode is BuildMode.EXPORT:
         from . import export as export_module                # noqa: PLC0415

@@ -422,5 +422,89 @@ class Journalling(Card):
             journal.Journal(self.handle, self.folder / "no" / "such" / "j")
 
 
+class EndToEnd(Drive):
+    def test_add_and_remove_in_one_run(self):
+        one = self.source("one", {"One": b"1" * 3000})
+        pair = (one, "Programs/One")
+        self.build([pair], {pair: "lha"}, ["lha"])
+        user = self.source("keep", {})
+        with open(self.image, "r+b") as handle:           # the user's own file
+            writer = amigafs.ExistingWriter.open(handle, self.start, self.blocks)
+            writer.write_file(writer.root, "Mine", b"mine")
+            writer.close()
+        two = self.source("two", {"Two": b"2" * 2000, "Docs/Two.txt": b"d"})
+        new = (two, "Programs/Two")
+
+        def fake(config, existing, progress, credit=None):
+            credit[new] = "cardpatch"
+            return [new]
+
+        config = self.job(package_keys=["cardpatch"], software_remove=["lha"])
+        with mock.patch.object(builder, "_package_overlays", fake), \
+                mock.patch.object(builder.emu68, "cache_dir",
+                                  lambda: self.folder):
+            builder.run_build(config, QUIET)
+        with open(self.image, "rb") as handle:
+            vol = self.volume(handle)
+            self.assertIsNone(vol.find("Programs/One"))
+            self.assertEqual(vol.read_file(vol.find("Mine")), b"mine")
+            self.assertEqual(vol.read_file(vol.find("Programs/Two/Two")),
+                             b"2" * 2000)
+            record = installed.read(vol)
+            self.assertEqual(list(record.packages), ["cardpatch"])
+            text = vol.read_file(vol.find("S/User-Startup")).decode("latin-1")
+            self.assertIn(";BEGIN pistorm:cardpatch", text)
+            self.assertNotIn("pistorm:lha", text)
+        self.assertEqual([p.name for p in self.folder.glob("software-journal*")],
+                         [])
+        with open(self.image, "r+b") as handle:
+            writer = amigafs.ExistingWriter.open(handle, self.start, self.blocks)
+            self.assertGreater(writer.free_blocks, 0)
+
+    def test_a_second_add_changes_nothing(self):
+        one = self.source("one", {"One": b"1" * 3000})
+        pair = (one, "Programs/One")
+        self.build([pair], {pair: "lha"}, ["lha"])
+        before = self.image.read_bytes()
+        with mock.patch.object(builder.emu68, "cache_dir", lambda: self.folder):
+            builder.run_build(self.job(package_keys=["lha"]), QUIET)
+        self.assertEqual(self.image.read_bytes(), before)
+
+    def test_a_failure_leaves_the_card_as_it_was(self):
+        one = self.source("one", {"One": b"1" * 3000})
+        pair = (one, "Programs/One")
+        self.build([pair], {pair: "lha"}, ["lha"])
+        before = self.image.read_bytes()
+        two = self.source("two", {"Two": b"2"})
+        new = (two, "Programs/Two")
+
+        def fake(config, existing, progress, credit=None):
+            credit[new] = "cardpatch"
+            return [new]
+
+        with mock.patch.object(builder, "_package_overlays", fake), \
+                mock.patch.object(builder.emu68, "cache_dir",
+                                  lambda: self.folder), \
+                mock.patch.object(software, "write_record",
+                                  side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                builder.run_build(self.job(package_keys=["cardpatch"],
+                                           software_remove=["lha"]), QUIET)
+        self.same_where_it_matters(before)
+
+    def same_where_it_matters(self, before):
+        """Every block the drive held at the start is as it was."""
+        import io
+        free = amigafs.ExistingWriter.open(
+            io.BytesIO(before), self.start, self.blocks)._free
+        after = self.image.read_bytes()
+        for block in range(self.blocks):
+            if not free[block]:
+                at = self.start + block * 512
+                self.assertEqual(after[at:at + 512], before[at:at + 512],
+                                 f"block {block}")
+        self.assertEqual(after[:self.start], before[:self.start])
+
+
 if __name__ == "__main__":
     unittest.main()
