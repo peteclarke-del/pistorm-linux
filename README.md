@@ -8,6 +8,9 @@ understands pre-built images such as **PiMiga**, so you can write one to a card
 and still apply your own Emu68 build, Kickstart, video mode and WiFi settings on
 top of it.
 
+New to this? [Before you start](docs/getting-started.md) lists what to have
+ready: the boards, a card, ROMs and installer media you own.
+
 ![The opening screen: a grid of tasks, each a tile to click](docs/images/01-welcome.png)
 
 ## What it does
