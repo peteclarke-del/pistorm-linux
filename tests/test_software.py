@@ -5,12 +5,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from pistorm_imager.core import (amigafs, builder, installed, packages,  # noqa: E402
-                                 software)
+from pistorm_imager.core import (amigafs, amigaos, builder, installed, journal,  # noqa: E402
+                                 packages, rdb, software)
 from pistorm_imager.core.util import Progress  # noqa: E402
 
 QUIET = Progress()
@@ -114,8 +115,8 @@ class Removal(Card):
                                   "Libs/shared.library": b"lib"})
         two = self.source("two", {"Two": b"2"})
         self.pairs = [(one, "Programs/One"), (two, "Programs/Two")]
-        self.credit = {self.pairs[0]: "fblit", self.pairs[1]: "ftext"}
-        self.fresh(self.pairs, self.credit, keys=("fblit", "ftext"))
+        self.credit = {self.pairs[0]: "lha", self.pairs[1]: "installer"}
+        self.fresh(self.pairs, self.credit, keys=("lha", "installer"))
 
     def open(self):
         return amigafs.ExistingWriter.open(self.handle, 0, BLOCKS)
@@ -133,19 +134,19 @@ class Removal(Card):
         return report
 
     def test_untouched_files_and_the_drawer_go(self):
-        report = self.remove("fblit")
+        report = self.remove("lha")
         self.assertTrue(report.clean, report.kept)
         vol = self.reader()
         self.assertIsNone(vol.find("Programs/One"))
         self.assertIsNone(vol.find("Programs/One.info"))
         self.assertIsNotNone(vol.find("Programs/Two/Two"))
-        self.assertEqual(list(installed.read(vol).packages), ["ftext"])
+        self.assertEqual(list(installed.read(vol).packages), ["installer"])
 
     def test_an_edited_file_is_kept_and_so_is_its_drawer(self):
         def edit(writer):
             drawer = writer.find("Programs/One").block
             writer.replace_file(drawer, "One", b"mine")
-        report = self.remove("fblit", edit)
+        report = self.remove("lha", edit)
         self.assertIn("Programs/One/One", [p for p, _ in report.kept])
         vol = self.reader()
         self.assertEqual(vol.read_file(vol.find("Programs/One/One")), b"mine")
@@ -154,7 +155,7 @@ class Removal(Card):
     def test_a_stranger_file_keeps_the_drawer(self):
         def add(writer):
             writer.write_file(writer.find("Programs/One").block, "notes", b"x")
-        report = self.remove("fblit", add)
+        report = self.remove("lha", add)
         self.assertIn("Programs/One", [p for p, _ in report.kept])
         self.assertIsNotNone(self.reader().find("Programs/One/notes"))
         self.assertIsNone(self.reader().find("Programs/One/One"))
@@ -162,10 +163,10 @@ class Removal(Card):
     def test_a_file_a_remaining_package_lists_stays(self):
         writer = self.open()
         record = installed.read(writer)
-        two = record.packages["ftext"]
+        two = record.packages["installer"]
         two.files["Programs/One/Libs/shared.library"] = \
-            record.packages["fblit"].files["Programs/One/Libs/shared.library"]
-        report = software.remove_package(writer, record.packages["fblit"], [two])
+            record.packages["lha"].files["Programs/One/Libs/shared.library"]
+        report = software.remove_package(writer, record.packages["lha"], [two])
         writer.close()
         self.assertIn("Programs/One/Libs/shared.library",
                       [p for p, _ in report.kept])
@@ -175,13 +176,13 @@ class Removal(Card):
     def test_a_file_that_is_gone_is_not_an_error(self):
         def lose(writer):
             writer.delete(writer.find("Programs/One").block, "One")
-        report = self.remove("fblit", lose)
+        report = self.remove("lha", lose)
         self.assertEqual(report.gone, ["Programs/One/One"])
         self.assertIsNone(self.reader().find("Programs/One"))
 
     def test_the_bitmap_stays_true(self):
         free = self.open().free_blocks
-        self.remove("fblit")
+        self.remove("lha")
         after = self.open().free_blocks
         self.assertGreater(after, free)
         root = self.reader().read_block(self.reader().root)
@@ -257,6 +258,46 @@ class UserStartup(Card):
         self.assertEqual(self.text().strip().splitlines()[0],
                          "Assign Mine: SYS:Mine")
         self.assertNotIn("C:A", self.text())
+
+
+class Journalling(Card):
+    def test_revert_restores_the_image_byte_for_byte(self):
+        self.fresh([(self.source("one", {"a": b"A" * 5000}), "Programs/One")],
+                   {}, keys=())
+        self.handle.flush()
+        before = self.image.read_bytes()
+        saved = journal.Journal(self.handle, self.folder / "j.bin")
+        writer = amigafs.ExistingWriter.open(saved, 0, BLOCKS)
+        free = bytes(writer._free)
+        saved.skip = lambda at: free[at // 512] == 1
+
+        class Boom(Exception):
+            pass
+
+        with self.assertRaises(Boom):
+            writer.delete(writer.find("Programs/One").block, "a")
+            writer.write_file(writer.root, "new", os.urandom(20000))
+            writer.close()
+            raise Boom()
+        after = self.image.read_bytes()
+        self.assertNotEqual(after, before)
+        saved.revert()
+        restored = self.image.read_bytes()
+        #  Blocks that were free at the start are not saved, and need not be.
+        for block in range(BLOCKS):
+            if not free[block]:
+                at = block * 512
+                self.assertEqual(restored[at:at + 512], before[at:at + 512],
+                                 block)
+        reopened = amigafs.ExistingWriter.open(self.handle, 0, BLOCKS)
+        self.assertEqual(reopened.free_blocks, sum(free))
+        self.assertIsNotNone(reopened.find("Programs/One/a"))
+        saved.discard()
+        self.assertFalse((self.folder / "j.bin").exists())
+
+    def test_it_will_not_start_without_somewhere_to_write(self):
+        with self.assertRaises(OSError):
+            journal.Journal(self.handle, self.folder / "no" / "such" / "j")
 
 
 if __name__ == "__main__":
