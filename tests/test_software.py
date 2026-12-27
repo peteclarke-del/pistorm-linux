@@ -260,6 +260,83 @@ class UserStartup(Card):
         self.assertNotIn("C:A", self.text())
 
 
+class Drive(Card):
+    """A card image with a partition table and one FFS drive on it."""
+
+    def setUp(self):
+        super().setUp()
+        self.table = rdb.Rdb(
+            partitions=[rdb.Partition("DH0", 2, 40, rdb.DOSTYPE_FFS_INTL)],
+            cylinders=64)
+        geometry = self.table.geometry
+        part = self.table.partitions[0]
+        self.start = part.byte_offset(geometry)
+        self.blocks = part.blocks(geometry)
+        self.size = (part.high_cyl + 2) * geometry.cyl_blocks * amigafs.BLOCK
+        with open(self.image, "r+b") as handle:
+            handle.truncate(self.size)
+            handle.write(self.table.to_bytes())
+
+    def build(self, pairs, credit, keys):
+        config = builder.BuildConfig(target=str(self.image),
+                                     package_keys=list(keys))
+        with open(self.image, "r+b") as handle:
+            volume = amigafs.VolumeWriter.format(
+                handle, self.start, self.blocks, "Test")
+            volume.makedirs("S")
+            spec = builder.AmigaPartitionSpec(overlays=list(pairs))
+            landings = builder.Landings()
+            builder._apply_overlays(volume, spec, None, QUIET, landings)
+            builder._write_manifest_now(volume, config, pairs, credit, QUIET,
+                                        landings)
+            volume.close()
+
+    def volume(self, handle):
+        return amigafs.Volume(handle, self.start, self.blocks)
+
+    def job(self, **changes):
+        return builder.BuildConfig(
+            target=str(self.image), mode=builder.BuildMode.SOFTWARE,
+            install_emu68=False, **changes)
+
+
+class Refusals(Drive):
+    def test_a_card_with_no_record_is_refused(self):
+        with open(self.image, "r+b") as handle:
+            amigafs.VolumeWriter.format(handle, self.start, self.blocks,
+                                        "Test").makedirs("S")
+        card = builder.inspect_software_card(self.job(package_keys=["installer"]))
+        self.assertIn("no record", card.refusal)
+
+    def test_a_pfs3_drive_is_listed_and_refused(self):
+        self.table.partitions[0].dostype = rdb.DOSTYPE_PFS3
+        with open(self.image, "r+b") as handle:
+            handle.seek(0)
+            handle.write(self.table.to_bytes())
+            amigaos.make_volume(handle, self.start, self.blocks, "Test",
+                                rdb.DOSTYPE_PFS3).close()
+        card = builder.inspect_software_card(self.job(package_keys=["installer"]))
+        self.assertIn("PFS3 drives cannot be changed in place", card.refusal)
+
+    def test_an_ofs_drive_is_refused(self):
+        self.table.partitions[0].dostype = 0x444F5300
+        with open(self.image, "r+b") as handle:
+            handle.seek(0)
+            handle.write(self.table.to_bytes())
+            handle.seek(self.start)
+            handle.write(b"DOS\0")
+        card = builder.inspect_software_card(self.job(package_keys=["installer"]))
+        self.assertIn("only FFS", card.refusal)
+
+    def test_validation_wants_something_to_do(self):
+        self.assertTrue(self.job().validate())
+        self.assertEqual(self.job(package_keys=["installer"]).validate(), [])
+
+    def test_the_task_is_recognised(self):
+        self.assertIs(self.job(package_keys=["installer"]).task,
+                      builder.Task.SOFTWARE)
+
+
 class Planning(unittest.TestCase):
     def plan(self, add, remove, have, script=None):
         return software.plan_changes(add, remove, have, script or {})

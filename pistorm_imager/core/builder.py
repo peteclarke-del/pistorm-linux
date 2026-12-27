@@ -40,7 +40,8 @@ from typing import TYPE_CHECKING
 
 from . import (amigacd, amigafs, amigainfo, amigaos, amipi603, bootaddon, bootcfg, compat,
                content, devices, emu68, firstboot, hdfcheck, imgsrc,
-               installed as installed_record, kickstart, mbr, netconf, packages, pfs3, postwrite, rdb, readback)
+               installed as installed_record, journal, kickstart, mbr, netconf, packages, pfs3, postwrite, rdb, readback,
+               software as software_changes)
 from .fat32 import Fat32
 from .util import (MIB, Cancelled, Progress, align_up, copy_stream, human_size,
                    require_tool, run)
@@ -80,6 +81,9 @@ class BuildMode(enum.Enum):
     #  A whole card made by AmiPi603's own card maker: AmigaOS 4.1 on an
     #  A1200. None of the other settings of a build apply to it.
     AMIPI603 = "amipi603"
+    #  Software added to or taken off a card that is already built, one file
+    #  at a time; nothing is formatted and nothing else on the card is touched.
+    SOFTWARE = "software"
 
 
 #  The modes that are not builds: nothing is put on a card but its own
@@ -112,6 +116,7 @@ class Task(enum.Enum):
     PREPARED = "prepared"           # a finished image written as it is
     DRIVE_IMAGE = "drive-image"     # an .hdf with a boot partition around it
     REBUILD = "rebuild"             # one drive on an existing card
+    SOFTWARE = "software"           # software added or removed in place
     UPDATE = "update"               # the boot partition of an existing card
     EXPORT = "export"               # drives read back out as .hdf files
     BACKUP = "backup"               # a whole card read into a compressed file
@@ -127,6 +132,7 @@ class Task(enum.Enum):
                 Task.PREPARED: BuildMode.IMAGE,
                 Task.DRIVE_IMAGE: BuildMode.HDF,
                 Task.REBUILD: BuildMode.REWRITE,
+                Task.SOFTWARE: BuildMode.SOFTWARE,
                 Task.UPDATE: BuildMode.CUSTOMISE,
                 Task.EXPORT: BuildMode.EXPORT,
                 Task.BACKUP: BuildMode.BACKUP,
@@ -151,8 +157,8 @@ class Task(enum.Enum):
 
     @property
     def writes_boot_partition(self) -> bool:
-        return self not in (Task.AMIGA_DRIVE, Task.REBUILD, Task.EXPORT,
-                            Task.BACKUP, Task.RESTORE)
+        return self not in (Task.AMIGA_DRIVE, Task.REBUILD, Task.SOFTWARE,
+                            Task.EXPORT, Task.BACKUP, Task.RESTORE)
 
     @property
     def fills_drives(self) -> bool:
@@ -267,6 +273,11 @@ class BuildConfig:
     #  one drive on an existing card. Its size, file system and whether it is
     #  the one the machine boots from are read off the card, not chosen.
     rewrite_drive: str = ""
+    #  Change software: the drive to change (the one the Amiga boots from if
+    #  empty) and the packages to take off.  ``package_keys`` are the ones to
+    #  put on; what is neither is left as it is.
+    software_drive: str = ""
+    software_remove: list[str] = dataclasses.field(default_factory=list)
     #  A folder of Kickstart ROMs for WHDLoad, each recognised and copied to
     #  Devs/Kickstarts under the name WHDLoad looks for. Empty: the folder
     #  the card's own Kickstart was chosen from.
@@ -823,6 +834,28 @@ class BuildConfig:
                     if self.accelerator_cpu else None)
         return self.machine().cpu_fitted(accelerator, card_cpu)
 
+    def software_change_problems(self) -> list[str]:
+        """What stops software being changed on an existing card, from the
+        job alone.  What the card holds is checked when it is read."""
+        problems: list[str] = []
+        if not self.target:
+            problems.append("No target selected.")
+        elif not self.target_is_device and not Path(self.target).is_file():
+            problems.append(f"{self.target} does not exist: changing "
+                            f"software needs the card or image that "
+                            f"already has it.")
+        if not self.package_keys and not self.software_remove:
+            problems.append("Choose software to add or to take off.")
+        problems += [f"Unknown software: {key}."
+                     for key in [*self.package_keys, *self.software_remove]
+                     if key not in packages.CATALOGUE_BY_KEY]
+        problems += [f"{packages.CATALOGUE_BY_KEY[key].label} is both added "
+                     f"and taken off."
+                     for key in self.package_keys
+                     if key in self.software_remove
+                     and key in packages.CATALOGUE_BY_KEY]
+        return problems
+
     def _software_problems(self) -> list[str]:
         """What stops software being kept on the drives chosen for it."""
         problems: list[str] = []
@@ -1070,6 +1103,7 @@ class BuildConfig:
                     or self.amiga_only != (task is Task.AMIGA_DRIVE)):
                 continue
             if task.emu68 is not None and task.mode is not BuildMode.REWRITE \
+                    and task.mode is not BuildMode.SOFTWARE \
                     and task.mode is not BuildMode.EXPORT \
                     and task.mode not in COPY_MODES \
                     and self.install_emu68 != task.emu68:
@@ -1118,6 +1152,7 @@ class BuildConfig:
             problems.append("Only a new PiStorm card can have its drives "
                             "written somewhere else.")
         if self.mode in (BuildMode.EXPORT, BuildMode.REWRITE,
+                         BuildMode.SOFTWARE,
                          BuildMode.CUSTOMISE, BuildMode.IMAGE) \
                 or self.mode in COPY_MODES:
             if self.boot_only:
@@ -1407,6 +1442,8 @@ class BuildConfig:
             return problems
         if self.mode in COPY_MODES:
             return problems + self.copy_problems()
+        if self.mode is BuildMode.SOFTWARE:
+            return problems + self.software_change_problems()
         if not self.target:
             problems.append("No target selected.")
         if self.mode is BuildMode.IMAGE and not self.source_image:
@@ -1742,6 +1779,120 @@ def _rewrite_drive(config: BuildConfig, handle, target_size: int,
         postwrite.adapt_display(confined, base, table, config.rtg_display,
                                 progress)
     progress.log(f'{partition.drive_name} rebuilt as "{label}"')
+
+
+# ------------------------------------------------------- change software
+
+
+@dataclasses.dataclass
+class SoftwareCard:
+    """What reading a card says about changing its software.
+
+    ``refusal`` is empty when software can be added and taken off; otherwise
+    it says why not.  ``record`` is what the imager installed, which is shown
+    whatever the refusal.
+    """
+
+    drive: str = ""
+    filesystem: str = ""
+    start: int = 0
+    end: int = 0
+    blocks: int = 0
+    reserved: int = 2
+    record: installed_record.InstalledSet = dataclasses.field(
+        default_factory=installed_record.InstalledSet)
+    old_text: str = ""
+    boot_script: str = ""
+    refusal: str = ""
+
+    @property
+    def have(self) -> list[str]:
+        return self.record.keys
+
+    @property
+    def writable(self) -> bool:
+        return not self.refusal
+
+
+def inspect_software_card(config: BuildConfig, handle=None) -> SoftwareCard:
+    """Read the card, and nothing else, to see what it holds and whether its
+    software can be changed in place."""
+    if handle is None:
+        with open(config.target, "rb") as own:
+            return inspect_software_card(config, own)
+    card = SoftwareCard()
+    located = find_rdb(handle)
+    if located is None:
+        card.refusal = (f"{config.target} has no Amiga partition table, so "
+                        f"there is no drive to change.")
+        return card
+    base, table = located
+    wanted = config.software_drive.upper()
+    partition = next((p for p in table.partitions
+                      if (p.drive_name.upper() == wanted if wanted
+                          else p.bootable)), None)
+    if partition is None:
+        names = ", ".join(p.drive_name for p in table.partitions)
+        card.refusal = (f"No drive called {config.software_drive} on the card; "
+                        f"its drives are {names}." if wanted else
+                        "The card has no drive the Amiga boots from.")
+        return card
+    geometry = table.geometry
+    card.drive = partition.drive_name
+    card.filesystem = rdb.dostype_name(partition.dostype)
+    card.start = partition.byte_offset(geometry, base)
+    card.end = card.start + partition.size_bytes(geometry)
+    card.blocks = partition.blocks(geometry)
+    card.reserved = partition.reserved_blocks
+    try:
+        if partition.dostype in (rdb.DOSTYPE_PFS3, rdb.DOSTYPE_PDS3):
+            volume = pfs3.Pfs3Volume(handle, card.start)
+            card.refusal = ("PFS3 drives cannot be changed in place yet; "
+                            "use Rebuild.")
+        else:
+            volume = amigafs.Volume(handle, card.start, card.blocks,
+                                    card.reserved)
+            if not amigafs.is_ffs(partition.dostype):
+                card.refusal = (f"{card.drive} is {card.filesystem}; only FFS "
+                                f"drives can be changed in place.")
+            elif partition.sectors_per_block != 1:
+                card.refusal = (f"{card.drive} does not use 512-byte blocks, "
+                                f"so it cannot be changed in place.")
+        entry = volume.find(installed_record.MANIFEST_PATH)
+        if entry is not None and not entry.is_dir:
+            card.old_text = volume.read_file(entry).decode("latin-1")
+            card.record = installed_record.parse(card.old_text)
+        sequence = volume.find("S/Startup-Sequence")
+        if sequence is not None and not sequence.is_dir:
+            card.boot_script = volume.read_file(sequence).decode("latin-1")
+        if not card.refusal:
+            if volume.find("S") is None:
+                card.refusal = f"{card.drive} has no S: drawer."
+            elif not partition.bootable:
+                card.refusal = (f"{card.drive} is not the drive the Amiga "
+                                f"boots from; software is kept on that one.")
+            elif not card.record.present:
+                card.refusal = ("This card has no record of what the imager "
+                                "installed, so nothing on it can be told "
+                                "from your own files. Use Rebuild.")
+            elif card.record.legacy:
+                card.refusal = ("This card was built by an older imager whose "
+                                "record cannot say which files are which. "
+                                "Use Rebuild.")
+    except (amigafs.AmigaFsError, pfs3.Pfs3Error) as error:
+        card.refusal = card.refusal or f"{card.drive} could not be read: {error}"
+    return card
+
+
+def software_plan(config: BuildConfig, card: SoftwareCard
+                  ) -> "software_changes.Changes":
+    """What would be added and taken off, checked against what is there."""
+    changes = software_changes.plan_changes(
+        list(config.package_keys), list(config.software_remove), card.have,
+        _needs_the_boot_script())
+    if card.refusal:
+        changes.problems.insert(0, card.refusal)
+    return changes
 
 
 def _target_size(config: BuildConfig) -> int:
