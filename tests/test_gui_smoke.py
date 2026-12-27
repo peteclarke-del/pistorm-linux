@@ -3469,6 +3469,7 @@ def on_activate(app: ImagerApplication) -> None:
               "leaving a task lands on the first screen, with no bar")
 
         _task_rules_checks(window)
+        _software_task_checks(window)
         _card_copy_checks(window)
 
     except Exception as error:  # noqa: BLE001
@@ -3685,6 +3686,73 @@ def _card_copy_checks(window) -> None:
     check(window.restore_skip_row.get_active()
           and window.restore_file_row.path == str(made),
           "a saved restore comes back onto its page")
+    window._leave_task()
+
+
+def _software_card_image() -> Path:
+    """A small card image with one FFS drive and the imager's record on it."""
+    from pistorm_imager.core import amigafs, rdb
+    table = rdb.Rdb(partitions=[rdb.Partition("DH0", 2, 40,
+                                              rdb.DOSTYPE_FFS_INTL)],
+                    cylinders=64)
+    part = table.partitions[0]
+    start = part.byte_offset(table.geometry)
+    blocks = part.blocks(table.geometry)
+    image = SCRATCH / "software-card.img"
+    source = SCRATCH / "software-src" / "One"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(b"1" * 2000)
+    pair = (str(source.parent), "Programs/One")
+    with open(image, "w+b") as handle:
+        handle.truncate((part.high_cyl + 2) * table.geometry.cyl_blocks * 512)
+        handle.write(table.to_bytes())
+        volume = amigafs.VolumeWriter.format(handle, start, blocks, "Test")
+        volume.makedirs("S")
+        landings = builder.Landings()
+        builder._apply_overlays(volume, builder.AmigaPartitionSpec(
+            overlays=[pair]), None, _Progress(), landings)
+        builder._write_manifest_now(
+            volume, builder.BuildConfig(target=str(image),
+                                        package_keys=["lha"]),
+            [pair], {pair: "lha"}, _Progress(), landings)
+        volume.close()
+    return image
+
+
+def _software_task_checks(window) -> None:
+    """Change software: the card's own software is ticked, and the window's
+    ticks become what goes on and what comes off."""
+    from pistorm_imager.ui.window import TASK_STEPS, TASKS     # noqa: PLC0415
+    _b = builder
+    tiles = [task for task, *_rest in TASKS]
+    check(_b.Task.SOFTWARE in tiles
+          and TASK_STEPS[_b.Task.SOFTWARE] == ("target", "packages", "review"),
+          "Change software has a tile and its three steps")
+    image = _software_card_image()
+    window._start_task(_b.Task.SOFTWARE)
+    window.target_row.set_selected(1)
+    window.file_row.set_path(str(image))
+    window._target_settled()
+    check(window.software_group.get_visible(),
+          "Change software says what is on the card")
+    check(window.package_rows["lha"].get_active()
+          and "DH0" in window.software_label.get_text(),
+          f"the card's own software is ticked "
+          f"({window.software_label.get_text()!r})")
+    config = window.gather(require_target=False)
+    check(config.task is _b.Task.SOFTWARE and config.package_keys == []
+          and config.software_remove == [],
+          "ticks as they stand change nothing")
+    window.package_rows["lha"].set_active(False)
+    window.package_rows["cardpatch"].set_active(True)
+    config = window.gather(require_target=False)
+    check(config.package_keys == ["cardpatch"]
+          and config.software_remove == ["lha"],
+          f"unticked comes off, ticked goes on "
+          f"({config.package_keys}, {config.software_remove})")
+    check(config.validate() == [], f"and it validates: {config.validate()}")
+    window.package_rows["cardpatch"].set_active(False)
+    window.package_rows["lha"].set_active(True)
     window._leave_task()
 
 
