@@ -1149,7 +1149,8 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.quick_pi = Adw.ComboRow(
             title="Raspberry Pi on the board",
             subtitle="Only USB and the overclock presets depend on this; the rest "
-                     "boots on any of them.",
+                     "boots on any of them. The Pi 5 and Compute Module 5 are "
+                     "not supported.",
             model=combo([pi.label for pi in machines.MACHINES[0].pi_models]))
         self.quick_pi.connect("notify::selected",
                               lambda *_a: self._on_pi_changed())
