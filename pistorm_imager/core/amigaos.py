@@ -1030,7 +1030,8 @@ def install_tree(target: VolumeWriter, source: str | Path, destination: str,
                  exclude: list[str] | None = None,
                  merge: bool = False,
                  written: list[str] | None = None,
-                 digests: dict[str, tuple[int, str]] | None = None
+                 digests: dict[str, tuple[int, str]] | None = None,
+                 present: dict[str, tuple[int, str]] | None = None
                  ) -> tuple[int, int]:
     """Copy a host directory tree into an Amiga volume.
 
@@ -1045,6 +1046,9 @@ def install_tree(target: VolumeWriter, source: str | Path, destination: str,
     refused, and one that could not be written are all absent from it.  What
     was asked for and what arrived are different things, and only the second
     is worth recording.
+
+    ``present``, if given, maps each file this call found already on the volume
+    and left alone to the size and SHA-1 of what is there.
 
     ``digests``, if given, maps each of those paths to the size and SHA-1 of the
     bytes written to it, after the compatibility pass.
@@ -1137,6 +1141,11 @@ def install_tree(target: VolumeWriter, source: str | Path, destination: str,
                         **(known.as_arguments() if known else {}))
                 dir_blocks[placed.path] = block
             else:
+                if present is not None and merge:
+                    there = target._entry_exists(parent, placed.name)
+                    if isinstance(there, amigafs.Entry) and not there.is_dir:
+                        present[landed_path(destination, placed.path)] = \
+                            installed.digest(target.read_file(there))
                 data = _read_source(path, relative, compat, progress)
                 if compat is not None:
                     landed = landed_path(destination, relative)

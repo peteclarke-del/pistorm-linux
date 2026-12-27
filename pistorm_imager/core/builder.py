@@ -1852,9 +1852,9 @@ def inspect_software_card(config: BuildConfig, handle=None) -> SoftwareCard:
         else:
             volume = amigafs.Volume(handle, card.start, card.blocks,
                                     card.reserved)
-            if not amigafs.is_ffs(partition.dostype):
-                card.refusal = (f"{card.drive} is {card.filesystem}; only FFS "
-                                f"drives can be changed in place.")
+            if not amigafs.can_change_in_place(partition.dostype):
+                card.refusal = (f"{card.drive} is {card.filesystem}; only "
+                                f"plain FFS drives can be changed in place.")
             elif partition.sectors_per_block != 1:
                 card.refusal = (f"{card.drive} does not use 512-byte blocks, "
                                 f"so it cannot be changed in place.")
@@ -1955,6 +1955,13 @@ def _run_software(config: BuildConfig, progress: Progress) -> None:
         if config.target_is_device:
             devices.claim_for_writing(config.target, progress.log)
         with _open_target(config) as handle:
+            #  Read again now the card is claimed: what was read before it
+            #  was unmounted may have been stale.
+            fresh = inspect_software_card(config, handle)
+            if (fresh.refusal != card.refusal or fresh.old_text != card.old_text
+                    or fresh.boot_script != card.boot_script):
+                raise RuntimeError("The card changed while it was being "
+                                   "claimed; nothing was written. Try again.")
             shadowed = None
             if config.target_is_device and config.verify_write:
                 handle = shadowed = readback.TrackedHandle(
@@ -1979,7 +1986,7 @@ def _change_software(config: BuildConfig, run: BuildConfig,
     confined = _Confined(handle, card.start, card.end, card.drive)
     path = emu68.cache_dir() / f"software-journal-{os.getpid()}.bin"
     try:
-        saved = journal.Journal(confined, path)
+        saved = journal.Journal(confined, path, (card.start, card.end))
     except OSError as error:
         raise RuntimeError(f"Nothing was changed: the card's original "
                            f"blocks cannot be kept ({error}).") from error
@@ -2110,7 +2117,10 @@ def _add_software(run: BuildConfig, card: SoftwareCard, resolved, writer,
             progress.log(f"  WARNING: nothing of "
                          f"{packages.CATALOGUE_BY_KEY[key].label} was "
                          f"written: every file was already on the card.")
-    return _package_records(run, pairs, credit, landings, writer, blocks)
+    listed = [path for package in card.record.packages.values()
+              for path in package.files]
+    return _package_records(run, pairs, credit, landings, writer, blocks,
+                            elsewhere=listed)
 
 
 def _target_size(config: BuildConfig) -> int:
@@ -3194,7 +3204,8 @@ def _intended_paths(source: Path, where: str) -> list[str]:
 def _package_records(config: "BuildConfig", pairs: list[tuple[str, str]],
                      credit: dict[tuple[str, str], str],
                      landings: "Landings | dict | None" = None,
-                     volume=None, startup=None
+                     volume=None, startup=None,
+                     elsewhere: "list[str] | None" = None
                      ) -> list["installed_record.InstalledPackage"]:
     """What the machine-readable half of the record says, per catalogue
     package: every file written with its size and SHA-1, the drawers this
@@ -3205,6 +3216,7 @@ def _package_records(config: "BuildConfig", pairs: list[tuple[str, str]],
     """
     when = datetime.datetime.now().strftime("%d-%b-%Y %H:%M")
     digests = getattr(landings, "digests", {})
+    elsewhere = elsewhere or []
     records: dict[str, installed_record.InstalledPackage] = {}
 
     def record(key: str):
@@ -3228,6 +3240,20 @@ def _package_records(config: "BuildConfig", pairs: list[tuple[str, str]],
         for path in written:
             if path in digests:
                 target.files[path] = digests[path]
+    #  A file that was already there belongs to this package too when another
+    #  package lists it, so taking either off leaves it for the other.
+    for pair, found in getattr(landings, "present", {}).items():
+        target = record(credit.get(pair, ""))
+        if target is None:
+            continue
+        for path, digest in found.items():
+            held = any(path.lower() == other.lower()
+                       for key, other_record in records.items()
+                       if other_record is not target
+                       for other in other_record.files) or any(
+                path.lower() == other.lower() for other in elsewhere)
+            if held:
+                target.files.setdefault(path, digest)
     #  A drawer icon this build gave a drawer of its own belongs with it.
     for target in records.values():
         for drawer in target.dirs:
@@ -4086,6 +4112,8 @@ class Landings(dict):
     def __init__(self):
         super().__init__()
         self.digests: dict[str, tuple[int, str]] = {}
+        #  Files an overlay found already on the drive, per overlay.
+        self.present: dict[tuple[str, str], dict[str, tuple[int, str]]] = {}
 
 
 def _apply_overlays(volume, spec: AmigaPartitionSpec, fixer,
@@ -4106,11 +4134,13 @@ def _apply_overlays(volume, spec: AmigaPartitionSpec, fixer,
         if source.is_dir():
             made_the_drawer = not _drawer_exists(volume, destination)
             written: list[str] = []
+            found: dict[str, tuple[int, str]] = {}
             try:
                 copied, _renamed = amigaos.install_tree(
                     volume, source, destination, progress, compat=fixer,
                     merge=True, written=written,
-                    digests=getattr(landings, "digests", None))
+                    digests=getattr(landings, "digests", None),
+                    present=found if hasattr(landings, "present") else None)
             except (amigafs.AmigaFsError, pfs3.Pfs3Error) as error:
                 #  One package colliding with the drive is not a reason to
                 #  throw away a card that took an hour to build. Say which,
@@ -4119,6 +4149,8 @@ def _apply_overlays(volume, spec: AmigaPartitionSpec, fixer,
                              f"installed into {destination or ':'} - {error}. "
                              f"Everything else is unaffected.")
                 continue
+            if found:
+                landings.present.setdefault(pair, {}).update(found)
             if landings is not None and written:
                 already, made = landings.get(pair, ([], made_the_drawer))
                 landings[pair] = (already + written, made and made_the_drawer)
