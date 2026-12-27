@@ -785,6 +785,38 @@ class ExistingWriterTests(_Scratch):
         want, got = self.free_by_walk(path, blocks)
         self.assertEqual(want, got)
 
+    def test_a_refused_file_returns_its_blocks(self):
+        path, blocks = self.image()
+        with open(path, "r+b") as handle:
+            writer = amigafs.ExistingWriter.open(handle, 0, blocks)
+            before = writer.free_blocks
+            huge = bytes(blocks * amigafs.BLOCK)
+            with self.assertRaises(amigafs.AmigaFsError):
+                writer.write_file(writer.root, "huge", huge)
+            self.assertEqual(writer.free_blocks, before)
+            with self.assertRaises(amigafs.AmigaFsError):
+                writer.replace_file(writer.root, "keep", huge)
+            self.assertEqual(writer.free_blocks, before)
+            writer.close()
+        want, got = self.free_by_walk(path, blocks)
+        self.assertEqual(want, got)
+        with open(path, "rb") as handle:
+            reader = Volume(handle)
+            self.assertEqual(reader.read_file(reader.find("keep")), b"keep me")
+
+    def test_a_refused_extension_run_returns_the_data_blocks(self):
+        path, blocks = self.image()
+        with open(path, "r+b") as handle:
+            writer = amigafs.ExistingWriter.open(handle, 0, blocks)
+            # Leave room for the data and header but not the extension blocks.
+            fill = writer.allocate(writer.free_blocks - 74)
+            before = writer.free_blocks
+            with self.assertRaises(amigafs.AmigaFsError):
+                writer.write_file(writer.root, "big",
+                                  bytes(73 * amigafs.BLOCK), check_existing=False)
+            self.assertEqual(writer.free_blocks, before)
+            self.assertTrue(fill)
+
     def test_refusals(self):
         path, blocks = self.image()
         with open(path, "r+b") as handle:

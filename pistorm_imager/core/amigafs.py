@@ -448,6 +448,8 @@ class VolumeWriter(Volume):
         block = self._rover
         while len(out) < count:
             if scanned > self.total_blocks:
+                for number in out:
+                    self._free[number] = 1
                 raise AmigaFsError("the Amiga partition is full")
             if block >= self.total_blocks:
                 block = self.reserved
@@ -589,8 +591,20 @@ class VolumeWriter(Volume):
             raise AmigaFsError(f"{name} already exists")
 
         chunks = [data[i:i + BLOCK] for i in range(0, len(data), BLOCK)] or []
-        header_number = self.allocate()[0]
-        data_blocks = self.allocate(len(chunks)) if chunks else []
+        #  All blocks are claimed before any is written; a refusal returns
+        #  every claim so the free map stays truthful.
+        claimed: list[int] = []
+        try:
+            header_number = self.allocate()[0]
+            claimed.append(header_number)
+            data_blocks = self.allocate(len(chunks)) if chunks else []
+            claimed += data_blocks
+            ext_count = max(0, -(-len(data_blocks) // HT_SIZE) - 1)
+            ext_numbers = self.allocate(ext_count) if ext_count else []
+        except AmigaFsError:
+            for number in claimed:
+                self._free[number] = 1
+            raise
         for number, chunk in zip(data_blocks, chunks):
             self.write_block(number, chunk.ljust(BLOCK, b"\0"))
 
@@ -598,7 +612,6 @@ class VolumeWriter(Volume):
         #  extension blocks, all storing their pointers in reverse order.
         groups = [data_blocks[i:i + HT_SIZE]
                   for i in range(0, len(data_blocks), HT_SIZE)] or [[]]
-        ext_numbers = self.allocate(len(groups) - 1) if len(groups) > 1 else []
 
         header = bytearray(BLOCK)
         struct.pack_into(">IIII", header, 0, T_HEADER, header_number,
