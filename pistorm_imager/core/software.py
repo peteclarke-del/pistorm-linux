@@ -52,19 +52,42 @@ def _delete_path(writer, path: str) -> None:
     writer.delete(parent, name)
 
 
-def _empty_subdrawers(writer, drawer: str) -> bool:
-    """Remove empty drawers under ``drawer`` bottom-up, then ``drawer``
-    itself if that leaves it empty.  True when ``drawer`` is gone."""
+def _holds_only_drawers(writer, block: int) -> bool:
+    return all(child.is_dir and _holds_only_drawers(writer, child.block)
+               for child in writer.listdir(block))
+
+
+def _empty_subdrawers(writer, drawer: str, named: set[str]) -> bool:
+    """Remove ``drawer`` if nothing but empty drawers is left in it.  When
+    something else is left, only the empty drawers the record's file paths
+    run through (``named``, lower case) go; a drawer of the user's own stays.
+    True when ``drawer`` is gone."""
     entry = writer.find(drawer)
     if entry is None or not entry.is_dir:
         return True
+    if _holds_only_drawers(writer, entry.block):
+        _delete_tree(writer, drawer, entry.block)
+        return True
+    _prune(writer, drawer, named)
+    return False
+
+
+def _delete_tree(writer, drawer: str, block: int) -> None:
+    for child in writer.listdir(block):
+        _delete_tree(writer, f"{drawer}/{child.name}", child.block)
+    _delete_path(writer, drawer)
+
+
+def _prune(writer, drawer: str, named: set[str]) -> None:
+    entry = writer.find(drawer)
     for child in writer.listdir(entry.block):
         if child.is_dir:
-            _empty_subdrawers(writer, f"{drawer}/{child.name}")
-    if writer.listdir(entry.block):
-        return False
-    _delete_path(writer, drawer)
-    return True
+            path = f"{drawer}/{child.name}"
+            _prune(writer, path, named)
+            again = writer.find(path)
+            if path.lower() in named and again is not None \
+                    and not writer.listdir(again.block):
+                _delete_path(writer, path)
 
 
 def remove_package(writer, package: installed.InstalledPackage,
@@ -96,8 +119,10 @@ def remove_package(writer, package: installed.InstalledPackage,
             report.removed.append(path)
         except amigafs.AmigaFsError as error:
             report.kept.append((path, str(error)))
+    named = {path.strip("/").rpartition("/")[0].lower()
+             for path in package.files}
     for drawer in package.dirs:
-        if _empty_subdrawers(writer, drawer):
+        if _empty_subdrawers(writer, drawer, named):
             icon = drawer + ".info"
             recorded = package.files.get(icon)
             entry = writer.find(icon)
