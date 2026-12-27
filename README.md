@@ -528,7 +528,7 @@ same file serves every architecture. Download
 and install it with apt, which brings its dependencies:
 
 ```
-sudo apt install ./PiStorm-Imager_0.22.0_ubuntu24.04_all.deb
+sudo apt install ./PiStorm-Imager_0.22.1_ubuntu24.04_all.deb
 ```
 
 It installs into `/usr/lib/pistorm-imager`, starts with `pistorm-imager` or
@@ -557,7 +557,7 @@ then log out and back in, so the desktop's application grid is read again.
 
 ```
 pipx install --system-site-packages \
-    "git+https://github.com/peteclarke-del/pistorm-linux@v0.22.0"
+    "git+https://github.com/peteclarke-del/pistorm-linux@v0.22.1"
 pistorm-imager-cli install-desktop
 ```
 
@@ -595,7 +595,7 @@ neither is offered. The release's tag, `vX.Y.Z`, is compared with the version
 About shows, which is the one in `pistorm_imager/__init__.py`. The answer
 appears under the button:
 
-- `PiStorm Imager 0.22.0 is the newest version` when no later release has been
+- `PiStorm Imager 0.22.1 is the newest version` when no later release has been
   published.
 - The newer version and the one you have, and what can be done about it - see
   below.
