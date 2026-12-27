@@ -4733,7 +4733,9 @@ then put the only copy of something on a memory stick.
 
 The choices are the Pi 3A+, 3B+ and Zero 2 W (one entry, as they share a
 SoC), the Pi 4B and 400, and the Compute Module 4. The Pi 5 and Compute
-Module 5 are not supported by Emu68 and are not offered.
+Module 5 are not supported by Emu68 and are not offered. Setting up a Pi 4's
+boot order or a Compute Module 4's eMMC is covered in
+[Preparing the Raspberry Pi](docs/pi-preparation.md).
 
 Nothing on a card used to depend on this. The boot partition carries a device
 tree for every model Emu68 supports and the firmware picks its own, so a card
