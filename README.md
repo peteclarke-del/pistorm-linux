@@ -8,6 +8,9 @@ understands pre-built images such as **PiMiga**, so you can write one to a card
 and still apply your own Emu68 build, Kickstart, video mode and WiFi settings on
 top of it.
 
+New to this? [Before you start](docs/getting-started.md) lists what to have
+ready: the boards, a card, ROMs and installer media you own.
+
 ![The opening screen: a grid of tasks, each a tile to click](docs/images/01-welcome.png)
 
 ## What it does
@@ -4730,6 +4733,12 @@ corruption is possible in edge cases, so this is not something to turn on and
 then put the only copy of something on a memory stick.
 
 ### Which Raspberry Pi is on the board
+
+The choices are the Pi 3A+, 3B+ and Zero 2 W (one entry, as they share a
+SoC), the Pi 4B and 400, and the Compute Module 4. The Pi 5 and Compute
+Module 5 are not supported by Emu68 and are not offered. Setting up a Pi 4's
+boot order or a Compute Module 4's eMMC is covered in
+[Preparing the Raspberry Pi](docs/pi-preparation.md).
 
 Nothing on a card used to depend on this. The boot partition carries a device
 tree for every model Emu68 supports and the firmware picks its own, so a card
