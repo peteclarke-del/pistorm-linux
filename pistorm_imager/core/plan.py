@@ -3,7 +3,8 @@
 ``build_plan`` reads a :class:`~.builder.BuildConfig` and the catalogue and
 describes the card: the partitions, the boot configuration, the packages with
 the files they place on each drive, and the first-boot queue. It opens no
-device, unmounts nothing and downloads nothing. What only an archive can say,
+device, unmounts nothing and downloads nothing; a software change is the one
+plan that reads the card, read-only, to see what is on it. What only an archive can say,
 such as the files inside it, is listed under ``unknown`` instead of fetched.
 """
 from __future__ import annotations
@@ -64,6 +65,7 @@ class Plan:
     config_txt: list[str] = dataclasses.field(default_factory=list)
     cmdline_txt: str = ""
     packages: list[PlannedPackage] = dataclasses.field(default_factory=list)
+    changes: list[str] = dataclasses.field(default_factory=list)
     left_out: list[str] = dataclasses.field(default_factory=list)
     drives: dict[str, list[PlannedFile]] = dataclasses.field(
         default_factory=dict)
@@ -113,6 +115,8 @@ def render(plan: Plan) -> str:
             out.append(f"  {item.label}  {item.version}  on {item.drive}"
                        + ("" if item.why == "chosen" else f"  ({item.why})"))
             out += [f"    {line}" for line in item.choices]
+    if plan.changes:
+        out += ["", "Software changes"] + [f"  {line}" for line in plan.changes]
     if plan.left_out:
         out += ["", "Chosen but left out"] + [f"  {line}"
                                               for line in plan.left_out]
@@ -296,6 +300,14 @@ def _partitions(config: builder.BuildConfig, total: int | None,
             f"partition table, the boot partition and every other drive stay "
             f"as they are.")
         return
+    if mode is builder.BuildMode.SOFTWARE:
+        plan.notes.append(
+            "Software is added and taken off one file at a time; nothing is "
+            "formatted, and the partition table, the boot partition and "
+            "every other drive stay as they are. A copy of what is overwritten "
+            "is kept until the change is checked.")
+        _software_changes(config, plan)
+        return
     if mode is builder.BuildMode.CUSTOMISE:
         plan.notes.append("The partition table and the Amiga drives stay as "
                           "they are; the boot partition is updated.")
@@ -322,6 +334,44 @@ def _partitions(config: builder.BuildConfig, total: int | None,
         _hdf_rows(config, room, plan)
     else:
         plan.partitions += _rdb_rows(config, room, config.amiga_partitions)
+
+
+def _software_changes(config: builder.BuildConfig, plan: Plan) -> None:
+    """What a software change would do, from reading the card."""
+    if not config.target or (not config.target_is_device
+                             and not Path(config.target).is_file()):
+        return
+    try:
+        card = builder.inspect_software_card(config)
+    except OSError as error:
+        plan.problems.append(f"The card cannot be read: {error}")
+        return
+    if card.drive:
+        plan.notes.append(f"Drive {card.drive}, {card.filesystem}.")
+    shown = ", ".join(p.label or p.key for p in card.record.packages.values())
+    plan.changes.append("On the card now: "
+                        + (shown or "nothing the imager can remove") + ".")
+    changes = builder.software_plan(config, card)
+    for problem in changes.problems:
+        if problem not in plan.problems:
+            plan.problems.append(problem)
+    plan.notes += changes.notes
+    for key in changes.removes:
+        package = card.record.packages[key]
+        lines = [f"{len(package.files)} file(s) removed if they are as the "
+                 f"imager wrote them; any you changed are kept"]
+        if package.startup:
+            lines.append(f"{len(package.startup)} line(s) taken out of "
+                         f"S:User-Startup")
+        plan.changes.append(f"Take off {package.label or key}: "
+                            + "; ".join(lines) + ".")
+    for key in changes.adds + changes.also:
+        label = packages.CATALOGUE_BY_KEY[key].label
+        extra = "" if key in changes.adds else " (needed by what you added)"
+        plan.changes.append(f"Put on {label}{extra}.")
+        plan.unknown.append(f"{label}: files and size, once downloaded")
+    if changes.empty and not changes.problems:
+        plan.changes.append("Nothing to change.")
 
 
 def _release_overlays(config: builder.BuildConfig) -> frozenset[str] | None:

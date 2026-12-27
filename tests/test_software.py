@@ -1,4 +1,7 @@
 """Changing the software on a card that is already built."""
+import contextlib
+import io
+import json
 import os
 import shutil
 import sys
@@ -10,8 +13,9 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from pistorm_imager import cli  # noqa: E402
 from pistorm_imager.core import (amigafs, amigaos, builder, installed, journal,  # noqa: E402
-                                 packages, rdb, software)
+                                 jobs, packages, plan, rdb, software)
 from pistorm_imager.core.util import Progress  # noqa: E402
 
 QUIET = Progress()
@@ -380,6 +384,64 @@ class Planning(unittest.TestCase):
     def test_boot_script_packages_are_refused(self):
         changes = self.plan(["lha"], [], [], {"lha": "x.library"})
         self.assertTrue(any("Startup-Sequence" in p for p in changes.problems))
+
+
+class PlanAndCli(Drive):
+    def setUp(self):
+        super().setUp()
+        one = self.source("one", {"One": b"1" * 3000})
+        self.pair = (one, "Programs/One")
+        self.build([self.pair], {self.pair: "lha"}, ["lha"])
+
+    def run_cli(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(list(argv))
+        return code, out.getvalue()
+
+    def test_the_plan_names_what_goes_and_what_comes(self):
+        config = self.job(package_keys=["cardpatch"], software_remove=["lha"])
+        made = plan.build_plan(config)
+        self.assertTrue(made.ok, made.problems)
+        text = made.text()
+        self.assertIn("Software changes", text)
+        self.assertIn("Take off", text)
+        self.assertIn("Put on", text)
+        self.assertEqual(self.image.stat().st_size, self.size)
+
+    def test_a_dry_run_reads_and_does_not_write(self):
+        before = self.image.read_bytes()
+        job = self.folder / "job.json"
+        jobs.save(self.job(package_keys=["cardpatch"],
+                           software_remove=["lha"]), job)
+        code, out = self.run_cli("build", "--job", str(job), "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Software changes", out)
+        self.assertEqual(self.image.read_bytes(), before)
+
+    def test_a_dry_run_fails_on_a_problem(self):
+        job = self.folder / "job.json"
+        jobs.save(self.job(software_remove=["nonesuch"]), job)
+        code, out = self.run_cli("build", "--job", str(job), "--dry-run")
+        self.assertNotEqual(code, 0)
+
+    def test_the_job_round_trips(self):
+        job = self.folder / "job.json"
+        config = self.job(package_keys=["cardpatch"], software_remove=["lha"],
+                          software_drive="DH0")
+        jobs.save(config, job)
+        back = jobs.load(job)
+        self.assertEqual((back.software_remove, back.software_drive,
+                          back.task), (["lha"], "DH0", builder.Task.SOFTWARE))
+
+    def test_list_says_what_is_installed(self):
+        code, out = self.run_cli("software", "list", str(self.image), "--json")
+        found = json.loads(out)
+        self.assertEqual(code, 0)
+        self.assertTrue(found["writable"])
+        self.assertEqual([p["key"] for p in found["packages"]], ["lha"])
+        code, text = self.run_cli("software", "list", str(self.image))
+        self.assertIn("lha", text)
 
 
 class Journalling(Card):
