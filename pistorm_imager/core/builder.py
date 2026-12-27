@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING
 
 from . import (amigacd, amigafs, amigainfo, amigaos, amipi603, bootaddon, bootcfg, compat,
                content, devices, emu68, firstboot, hdfcheck, imgsrc,
-               kickstart, mbr, netconf, packages, pfs3, postwrite, rdb, readback)
+               installed as installed_record, kickstart, mbr, netconf, packages, pfs3, postwrite, rdb, readback)
 from .fat32 import Fat32
 from .util import (MIB, Cancelled, Progress, align_up, copy_stream, human_size,
                    require_tool, run)
@@ -2377,7 +2377,7 @@ def _install_amigaos(config: BuildConfig, handle, amiga: mbr.MbrPartition,
     spec = next((s for s in config.amiga_partitions
                  if s.name.upper() == partition.drive_name.upper()), None)
     credit: dict[tuple[str, str], str] = {}
-    landings: dict = {}
+    landings = Landings()
     extra: list[tuple[str, str]] = []
     if spec is not None:
         software = _software(config, progress)
@@ -2522,18 +2522,31 @@ def _package_startup_lines(config: "BuildConfig", boot: str = "",
                            progress: Progress | None = None,
                            credit: dict[tuple[str, str], str] | None = None
                            ) -> list[str]:
-    """The lines the chosen software needs in S:User-Startup.
+    """The lines the chosen software needs in S:User-Startup, in order."""
+    return [line for _key, lines in
+            _startup_blocks(config, boot, progress, credit)
+            for line in lines]
+
+
+def _startup_blocks(config: "BuildConfig", boot: str = "",
+                    progress: Progress | None = None,
+                    credit: dict[tuple[str, str], str] | None = None,
+                    keys: list[str] | None = None
+                    ) -> list[tuple[str, list[str]]]:
+    """The lines the chosen software needs, grouped by the package that
+    asked for them.  Lines FamiOS brings come last under an empty key.
 
     ``credit`` maps each (source, destination) pair the build resolved to the
     package that asked for it, which is how a line that has to name the files
     its own archive shipped gets them: they are read back off what was put on
     the card rather than written into the catalogue.
     """
-    lines: list[str] = []
+    blocks: list[tuple[str, list[str]]] = []
     #  expand() so that a package pulled in as a dependency gets its lines
     #  too: MUI is never ticked by name, and without its assigns muimaster
     #  cannot be found however completely its files were copied.
-    for key in packages.expand(config.package_keys):
+    for key in (packages.expand(config.package_keys) if keys is None
+                else keys):
         package = packages.CATALOGUE_BY_KEY.get(key)
         if package is not None and config.installers != firstboot.NOW:
             package = packages.for_own_installer(package)
@@ -2560,13 +2573,16 @@ def _package_startup_lines(config: "BuildConfig", boot: str = "",
                        else "has a startup line this card cannot fill in")
                 progress.log(f"  {package.label} {why}, so it is not started")
             continue
-        lines += filled
+        blocks.append((key, list(filled)))
     if _homes(config):
         moves = _software(config, progress or Progress()).moves
-        lines = [compat.repath(line, moves) for line in lines]
+        blocks = [(key, [compat.repath(line, moves) for line in lines])
+                  for key, lines in blocks]
     #  After the packages: FamiOS starts on top of what they set up. These
     #  are the Installer's own ;BEGIN/;END blocks, so Remove FamiOS finds them.
-    return lines + list(config.famios_startup)
+    if config.famios_startup:
+        blocks.append(("", list(config.famios_startup)))
+    return blocks
 
 
 def _commands_run(lines: tuple[str, ...] | list[str]) -> list[str]:
@@ -2629,6 +2645,24 @@ def _fail_level_for_user_startup(boot: str) -> int:
     return DEFAULT_FAIL_LEVEL
 
 
+STARTUP_BEGIN = ";BEGIN pistorm:"
+STARTUP_END = ";END pistorm:"
+
+
+def _marked_lines(blocks: list[tuple[str, list[str]]]) -> list[str]:
+    """Each package's lines between its own markers, so they can be found
+    again.  FamiOS's lines carry the Installer's markers already."""
+    out: list[str] = []
+    for key, lines in blocks:
+        if not lines:
+            continue
+        if key:
+            out += [STARTUP_BEGIN + key, *lines, STARTUP_END + key]
+        else:
+            out += lines
+    return out
+
+
 def _write_user_startup(volume, config: "BuildConfig",
                         progress: Progress, kept: bytes = b"",
                         boot: str = "",
@@ -2641,7 +2675,8 @@ def _write_user_startup(volume, config: "BuildConfig",
     module, gets its chance.  Copying the file into LIBS: alone would leave
     the ROM version in use and the whole package inert.
     """
-    lines = _package_startup_lines(config, boot, progress, credit)
+    blocks = _startup_blocks(config, boot, progress, credit)
+    lines = _marked_lines(blocks)
     if not lines:
         return
     folder = volume.makedirs("S")
@@ -2787,9 +2822,75 @@ def _intended_paths(source: Path, where: str) -> list[str]:
     return out
 
 
+def _package_records(config: "BuildConfig", pairs: list[tuple[str, str]],
+                     credit: dict[tuple[str, str], str],
+                     landings: "Landings | dict | None" = None,
+                     volume=None, startup=None
+                     ) -> list["installed_record.InstalledPackage"]:
+    """What the machine-readable half of the record says, per catalogue
+    package: every file written with its size and SHA-1, the drawers this
+    build made, and the lines it put in S:User-Startup.
+
+    Only catalogue packages are recorded.  An overlay somebody added by hand
+    has no key to remove it by.
+    """
+    when = datetime.datetime.now().strftime("%d-%b-%Y %H:%M")
+    digests = getattr(landings, "digests", {})
+    records: dict[str, installed_record.InstalledPackage] = {}
+
+    def record(key: str):
+        package = packages.CATALOGUE_BY_KEY.get(key)
+        if package is None:
+            return None
+        if key not in records:
+            records[key] = installed_record.InstalledPackage(
+                key, package.label, when)
+        return records[key]
+
+    for pair in pairs:
+        target = record(credit.get(pair, ""))
+        written, made = (landings or {}).get(pair, (None, False))
+        if target is None or not written:
+            continue
+        where = str(pair[1]).strip("/")
+        if where and made and where.lower() not in SYSTEM_DRAWERS \
+                and where not in target.dirs:
+            target.dirs.append(where)
+        for path in written:
+            if path in digests:
+                target.files[path] = digests[path]
+    #  A drawer icon this build gave a drawer of its own belongs with it.
+    for target in records.values():
+        for drawer in target.dirs:
+            icon = drawer + ".info"
+            data = _read_back(volume, icon)
+            if data is not None:
+                target.files.setdefault(icon, installed_record.digest(data))
+    if startup is None:
+        startup = _startup_blocks(config, credit=credit)
+    for key, lines in startup:
+        target = record(key)
+        if target is not None:
+            target.startup = list(lines)
+    return list(records.values())
+
+
+def _read_back(volume, path: str) -> bytes | None:
+    """A file's bytes off the volume being written, or None."""
+    try:
+        entry = volume.find(path)
+        if entry is None or entry.is_dir:
+            return None
+        return volume.read_file(entry)
+    except Exception:                                       # noqa: BLE001
+        return None
+
+
 def _manifest_text(config: "BuildConfig", pairs: list[tuple[str, str]],
                    credit: dict[tuple[str, str], str],
-                   landings: dict | None = None) -> str:
+                   landings: dict | None = None,
+                   records: "list[installed_record.InstalledPackage] | None"
+                   = None) -> str:
     """The card's own record of what this build added to it.
 
     AmigaOS has no uninstaller and Commodore's Installer never had a removal
@@ -2845,6 +2946,11 @@ def _manifest_text(config: "BuildConfig", pairs: list[tuple[str, str]],
         out.append("; These lines were added to the end of S:User-Startup,")
         out.append("; and should come out with the software that needs them.")
         out += [f";     {line}" for line in startup]
+    if records:
+        out.append("")
+        out.append("; Below, for the PiStorm imager's own use when it adds or")
+        out.append("; takes software off this card.  Leave it as it is.")
+        out += installed_record.render(records)
     return "\n".join(out) + "\n"
 
 
@@ -2896,7 +3002,8 @@ def _write_manifest_now(volume, config: "BuildConfig",
                         progress: Progress,
                         landings: dict | None = None) -> None:
     """Write it, and let anything that goes wrong reach the caller."""
-    body = _manifest_text(config, pairs, credit, landings)
+    records = _package_records(config, pairs, credit, landings, volume)
+    body = _manifest_text(config, pairs, credit, landings, records)
     if not body:
         return
     folder = volume.makedirs("S")
@@ -3604,6 +3711,14 @@ def _settle_clashes(overlays: list[tuple[str, str]], credit: dict | None,
     return dropped
 
 
+class Landings(dict):
+    """What each overlay put on the drive, and the digest of every file."""
+
+    def __init__(self):
+        super().__init__()
+        self.digests: dict[str, tuple[int, str]] = {}
+
+
 def _apply_overlays(volume, spec: AmigaPartitionSpec, fixer,
                     progress: Progress,
                     landings: dict | None = None) -> None:
@@ -3625,7 +3740,8 @@ def _apply_overlays(volume, spec: AmigaPartitionSpec, fixer,
             try:
                 copied, _renamed = amigaos.install_tree(
                     volume, source, destination, progress, compat=fixer,
-                    merge=True, written=written)
+                    merge=True, written=written,
+                    digests=getattr(landings, "digests", None))
             except (amigafs.AmigaFsError, pfs3.Pfs3Error) as error:
                 #  One package colliding with the drive is not a reason to
                 #  throw away a card that took an hour to build. Say which,
@@ -3666,8 +3782,10 @@ def _apply_overlays(volume, spec: AmigaPartitionSpec, fixer,
                     continue
             volume.write_file(parent, source.name, data, check_existing=True)
             if landings is not None:
-                landings[pair] = ([amigaos.landed_path(destination,
-                                                       source.name)], False)
+                landed = amigaos.landed_path(destination, source.name)
+                landings[pair] = ([landed], False)
+                if hasattr(landings, "digests"):
+                    landings.digests[landed] = installed_record.digest(data)
             progress.log(f"  overlay: {source.name} -> {destination or ':'}")
 
 
@@ -4154,7 +4272,7 @@ def _install_content(config: BuildConfig, handle, amiga: mbr.MbrPartition,
         beaten = _settle_clashes(ordered, credit, fixer, progress)
         spec = dataclasses.replace(
             spec, overlays=[p for p in ordered if p not in beaten])
-        landings: dict = {}
+        landings = Landings()
         _apply_overlays(volume, spec, fixer, progress, landings)
         if spec.bootable:
             #  Everything the floppy install does once the files are on:

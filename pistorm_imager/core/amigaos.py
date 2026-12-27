@@ -23,7 +23,7 @@ import unicodedata
 from collections.abc import Iterable
 from pathlib import Path
 
-from . import amigafs, amigainfo, compat as compat_module, pfs3, rdb
+from . import amigafs, amigainfo, compat as compat_module, installed, pfs3, rdb
 from .amigafs import Volume, VolumeWriter
 from .util import Progress, human_size
 
@@ -1029,7 +1029,9 @@ def install_tree(target: VolumeWriter, source: str | Path, destination: str,
                  compat: "compat_module.Compatibility | None" = None,
                  exclude: list[str] | None = None,
                  merge: bool = False,
-                 written: list[str] | None = None) -> tuple[int, int]:
+                 written: list[str] | None = None,
+                 digests: dict[str, tuple[int, str]] | None = None
+                 ) -> tuple[int, int]:
     """Copy a host directory tree into an Amiga volume.
 
     This is how a directory-based drive from an emulator - PiMiga's
@@ -1043,6 +1045,9 @@ def install_tree(target: VolumeWriter, source: str | Path, destination: str,
     refused, and one that could not be written are all absent from it.  What
     was asked for and what arrived are different things, and only the second
     is worth recording.
+
+    ``digests``, if given, maps each of those paths to the size and SHA-1 of the
+    bytes written to it, after the compatibility pass.
 
     ``merge`` is for a tree laid on top of a volume that already has files in
     it - an overlay.  Without it a drawer the volume already has is created a
@@ -1151,7 +1156,10 @@ def install_tree(target: VolumeWriter, source: str | Path, destination: str,
                                   **(known.as_arguments() if known else {}))
                 copied += 1
                 if written is not None:
-                    written.append(landed_path(destination, placed.path))
+                    landed = landed_path(destination, placed.path)
+                    written.append(landed)
+                    if digests is not None:
+                        digests[landed] = installed.digest(data)
         except (amigafs.AmigaFsError, pfs3.Pfs3Error) as error:
             progress.log(f"  skipped {_printable(relative)}: {error}")
         if index % 200 == 0 or index == len(entries):
