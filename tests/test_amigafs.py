@@ -693,3 +693,122 @@ class TestNameLimits(_Scratch):
         self.addCleanup(reader.f.close)
         self.assertGreater(reader.fnsize, 32, "the volume records its own limit")
         self.assertIn(long_name, [e.name for e in reader.listdir()])
+
+
+class ExistingWriterTests(_Scratch):
+    def image(self, blocks=6000):
+        path = self.scratch() / "vol.img"
+        with open(path, "w+b") as handle:
+            handle.truncate(blocks * amigafs.BLOCK)
+            volume = VolumeWriter.format(handle, 0, blocks, "Test")
+            drawer = volume.makedirs("Libs")
+            volume.write_file(drawer, "a.library", os.urandom(40_000))
+            volume.write_file(volume.root, "keep", b"keep me")
+            volume.close()
+        return path, blocks
+
+    def free_by_walk(self, path, blocks):
+        """Free blocks counted from the tree, independent of the bitmap."""
+        with open(path, "rb") as handle:
+            reader = Volume(handle)
+            used = set(range(2)) | {reader.root}
+            writer = amigafs.ExistingWriter(handle, 0, blocks)
+            used |= set(writer._bitmap_blocks) | set(writer._bitmap_ext_blocks)
+            for _p, entry in reader.walk():
+                used.add(entry.block)
+                if entry.is_file:
+                    used |= set(writer._file_blocks(entry.block))
+            return blocks - len(used), writer.free_blocks
+
+    def test_open_reads_the_free_map(self):
+        path, blocks = self.image()
+        want, got = self.free_by_walk(path, blocks)
+        self.assertEqual(want, got)
+
+    def test_delete_and_add_keep_the_bitmap_true(self):
+        path, blocks = self.image()
+        with open(path, "r+b") as handle:
+            writer = amigafs.ExistingWriter.open(handle, 0, blocks)
+            libs = writer.find("Libs").block
+            writer.delete(libs, "a.library")
+            writer.delete(writer.root, "Libs")
+            self.assertEqual(writer.find("Libs"), None)
+            drawer = writer.mkdir(writer.root, "New")
+            writer.write_file(drawer, "big", os.urandom(80_000))
+            writer.close()
+        want, got = self.free_by_walk(path, blocks)
+        self.assertEqual(want, got)
+        with open(path, "rb") as handle:
+            reader = Volume(handle)
+            self.assertEqual(reader.read_file(reader.find("keep")), b"keep me")
+            self.assertEqual(len(reader.read_file(reader.find("New/big"))), 80_000)
+            root = reader.read_block(reader.root)
+            self.assertEqual(struct.unpack_from(">i", root, 312)[0], -1)
+            self.assertTrue(amigafs.verify_checksum(root))
+
+    def test_the_bitmap_is_flagged_invalid_mid_write(self):
+        path, blocks = self.image()
+        with open(path, "r+b") as handle:
+            writer = amigafs.ExistingWriter.open(handle, 0, blocks)
+            writer.write_file(writer.root, "x", b"1")
+            handle.flush()
+            with open(path, "rb") as peek:
+                root = Volume(peek).read_block(writer.root)
+            self.assertEqual(struct.unpack_from(">i", root, 312)[0], 0)
+            writer.close()
+
+    def test_unlinking_from_a_collided_chain(self):
+        path, blocks = self.image()
+        names = [f"f{i}" for i in range(400)]
+        with open(path, "r+b") as handle:
+            writer = amigafs.ExistingWriter.open(handle, 0, blocks)
+            for name in names:
+                writer.write_file(writer.root, name, b"z", check_existing=False)
+            for name in names[::2]:
+                writer.delete(writer.root, name)
+            writer.close()
+        with open(path, "rb") as handle:
+            found = {e.name for e in Volume(handle).listdir()}
+        self.assertEqual(found, set(names[1::2]) | {"Libs", "keep"})
+
+    def test_replace_file(self):
+        path, blocks = self.image()
+        with open(path, "r+b") as handle:
+            writer = amigafs.ExistingWriter.open(handle, 0, blocks)
+            writer.replace_file(writer.root, "keep", b"changed " * 200)
+            writer.close()
+        with open(path, "rb") as handle:
+            reader = Volume(handle)
+            names = [e.name for e in reader.listdir()]
+            self.assertEqual(names.count("keep"), 1)
+            self.assertEqual(reader.read_file(reader.find("keep")), b"changed " * 200)
+        want, got = self.free_by_walk(path, blocks)
+        self.assertEqual(want, got)
+
+    def test_refusals(self):
+        path, blocks = self.image()
+        with open(path, "r+b") as handle:
+            writer = amigafs.ExistingWriter.open(handle, 0, blocks)
+            with self.assertRaises(amigafs.AmigaFsError):
+                writer.delete(writer.root, "Libs")      # not empty
+            with self.assertRaises(amigafs.AmigaFsError):
+                writer.delete(writer.root, "nothing")
+            writer.close()
+        with open(path, "r+b") as handle:      # bitmap flagged invalid
+            root = bytearray(Volume(handle).read_block(Volume(handle).root))
+            struct.pack_into(">i", root, 312, 0)
+            amigafs.apply_checksum(root)
+            handle.seek(Volume(handle).root * amigafs.BLOCK)
+            handle.write(bytes(root))
+            with self.assertRaises(amigafs.AmigaFsError):
+                amigafs.ExistingWriter.open(handle, 0, blocks)
+
+    def test_ofs_is_refused(self):
+        path = self.scratch() / "ofs.img"
+        with open(path, "w+b") as handle:
+            handle.truncate(2000 * amigafs.BLOCK)
+            handle.write(b"DOS\0")
+            handle.seek(0)
+            handle.write(b"DOS\0")
+            with self.assertRaises(amigafs.AmigaFsError):
+                amigafs.ExistingWriter.open(handle, 0, 2000)

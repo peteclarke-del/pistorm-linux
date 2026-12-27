@@ -627,3 +627,176 @@ class VolumeWriter(Volume):
     def close(self) -> None:
         self.flush_bitmap()
         self.f.flush()
+
+
+class ExistingWriter(VolumeWriter):
+    """Changes a finished FFS volume in place, one file at a time.
+
+    The free map is read from the volume's bitmap blocks.  The bitmap is
+    flagged invalid before the first change and valid again at :meth:`close`,
+    so a write cut short leaves a disk that AmigaOS validates instead of one
+    whose bitmap it trusts.
+    """
+
+    def __init__(self, handle: BinaryIO, offset: int, total_blocks: int,
+                 reserved: int = 2):
+        super().__init__(handle, offset, total_blocks, reserved)
+        if not self.ffs:
+            raise AmigaFsError("only FFS volumes can be changed in place")
+        self._dirty = False
+        self._load_bitmap()
+
+    @classmethod
+    def open(cls, handle: BinaryIO, offset: int, blocks: int,
+             reserved: int = 2) -> "ExistingWriter":
+        return cls(handle, offset, blocks, reserved)
+
+    def _load_bitmap(self) -> None:
+        root = self.read_block(self.root)
+        if not verify_checksum(root):
+            raise AmigaFsError("the root block is damaged")
+        if struct.unpack_from(">i", root, 508)[0] != ST_ROOT:
+            raise AmigaFsError("no root block where one was expected")
+        if struct.unpack_from(">i", root, 312)[0] != -1:
+            raise AmigaFsError(
+                "the disk's bitmap is not marked valid: validate it on the "
+                "Amiga first")
+        pages = [p for p in struct.unpack_from(f">{ROOT_BM_PAGES}I", root, 316) if p]
+        ext = struct.unpack_from(">I", root, 416)[0]
+        seen: set[int] = set()
+        while ext:
+            if ext in seen:
+                raise AmigaFsError("the bitmap extension chain loops")
+            seen.add(ext)
+            self._bitmap_ext_blocks.append(ext)
+            block = self.read_block(ext)
+            pages += [p for p in struct.unpack_from(f">{BM_EXT_POINTERS}I", block, 0) if p]
+            ext = struct.unpack_from(">I", block, BLOCK - 4)[0]
+        need = -(-(self.total_blocks - self.reserved) // BITS_PER_BITMAP)
+        if len(pages) != need:
+            raise AmigaFsError("the bitmap does not cover the whole volume")
+        self._bitmap_blocks = pages
+        self._free = bytearray(self.total_blocks)
+        for index, number in enumerate(pages):
+            block = self.read_block(number)
+            if not verify_checksum(block, offset=0):
+                raise AmigaFsError(f"bitmap block {number} is damaged")
+            for long_index in range(BITMAP_LONGS):
+                value = struct.unpack_from(">I", block, 4 + long_index * 4)[0]
+                if not value:
+                    continue
+                base = self.reserved + index * BITS_PER_BITMAP + long_index * 32
+                for bit in range(32):
+                    if value >> bit & 1 and base + bit < self.total_blocks:
+                        self._free[base + bit] = 1
+        self._rover = self.reserved
+
+    # ------------------------------------------------------------- flagging
+
+    def _set_bitmap_flag(self, valid: bool) -> None:
+        root = bytearray(self.read_block(self.root))
+        struct.pack_into(">i", root, 312, -1 if valid else 0)
+        apply_checksum(root)
+        self.write_block(self.root, bytes(root))
+
+    def _begin(self) -> None:
+        if not self._dirty:
+            self._set_bitmap_flag(False)
+            self._dirty = True
+
+    def allocate(self, count: int = 1) -> list[int]:
+        self._begin()
+        return super().allocate(count)
+
+    # -------------------------------------------------------------- removal
+
+    def _unlink(self, parent: int, entry_block: int) -> None:
+        """Take ``entry_block`` out of ``parent``'s hash chain."""
+        header = self.read_block(entry_block)
+        name = read_bstr(header, 432)
+        after = struct.unpack_from(">I", header, 496)[0]
+        slot = hash_name(name, self.intl)
+        block = bytearray(self.read_block(parent))
+        current = struct.unpack_from(">I", block, 24 + slot * 4)[0]
+        if current == entry_block:
+            struct.pack_into(">I", block, 24 + slot * 4, after)
+            apply_checksum(block)
+            self.write_block(parent, bytes(block))
+            return
+        hops = 0
+        while current and hops <= self.total_blocks:
+            previous = bytearray(self.read_block(current))
+            nxt = struct.unpack_from(">I", previous, 496)[0]
+            if nxt == entry_block:
+                struct.pack_into(">I", previous, 496, after)
+                apply_checksum(previous)
+                self.write_block(current, bytes(previous))
+                return
+            current = nxt
+            hops += 1
+        raise AmigaFsError(f"{name} is not in its directory's hash chain")
+
+    def _file_blocks(self, header_block: int) -> list[int]:
+        """Every block a file occupies: header, extensions and data."""
+        owned = [header_block]
+        current = header_block
+        seen = {header_block}
+        while current:
+            block = self.read_block(current)
+            count = struct.unpack_from(">I", block, 8)[0]
+            if count > HT_SIZE:
+                raise AmigaFsError(f"file block {current} is damaged")
+            pointers = struct.unpack_from(f">{HT_SIZE}I", block, 24)
+            owned += [pointers[HT_SIZE - 1 - i] for i in range(count)]
+            current = struct.unpack_from(">I", block, 504)[0]
+            if current:
+                if current in seen:
+                    raise AmigaFsError("a file's extension chain loops")
+                seen.add(current)
+                owned.append(current)
+        for number in owned:
+            if not self.reserved <= number < self.total_blocks:
+                raise AmigaFsError(f"file points outside the volume ({number})")
+        return owned
+
+    def delete(self, parent: int, name: str) -> None:
+        """Remove a file or an empty drawer."""
+        entry = self._entry_exists(parent, name)
+        if entry is None:
+            raise AmigaFsError(f"{name} does not exist")
+        if entry.is_dir:
+            if self.listdir(entry.block):
+                raise AmigaFsError(f"{name} is not empty")
+            owned = [entry.block]
+        else:
+            sec = struct.unpack_from(">i", self.read_block(entry.block), 508)[0]
+            if sec != ST_FILE:
+                raise AmigaFsError(f"{name} is a link; links are not removed")
+            owned = self._file_blocks(entry.block)
+        self._begin()
+        self._unlink(parent, entry.block)
+        for number in owned:
+            self._free[number] = 1
+
+    def replace_file(self, parent: int, name: str, data: bytes, **attrs) -> int:
+        """Write ``data`` as ``name``, then retire the file it replaces."""
+        old = self._entry_exists(parent, name)
+        if old is not None and old.is_dir:
+            raise AmigaFsError(f"{name} is a drawer")
+        if old is not None:
+            attrs.setdefault("protect", old.protect)
+        new = self.write_file(parent, name, data, check_existing=False, **attrs)
+        if old is not None:
+            owned = self._file_blocks(old.block)
+            self._unlink(parent, old.block)
+            for number in owned:
+                self._free[number] = 1
+        return new
+
+    def close(self) -> None:
+        if self._dirty:
+            self.flush_bitmap()
+            self.touch_root(*amiga_now())
+            self._set_bitmap_flag(True)
+            self._dirty = False
+        self.f.flush()
