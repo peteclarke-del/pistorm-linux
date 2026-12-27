@@ -9,7 +9,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from pistorm_imager.core import amigafs, builder, installed, packages  # noqa: E402
+from pistorm_imager.core import (amigafs, builder, installed, packages,  # noqa: E402
+                                 software)
 from pistorm_imager.core.util import Progress  # noqa: E402
 
 QUIET = Progress()
@@ -104,6 +105,158 @@ class StartupBlocks(unittest.TestCase):
                                        ("b", [])])
         self.assertEqual(lines, [";BEGIN pistorm:a", "one", "two",
                                  ";END pistorm:a", "x"])
+
+
+class Removal(Card):
+    def setUp(self):
+        super().setUp()
+        one = self.source("one", {"One": b"1" * 3000, "Docs/One.guide": b"g",
+                                  "Libs/shared.library": b"lib"})
+        two = self.source("two", {"Two": b"2"})
+        self.pairs = [(one, "Programs/One"), (two, "Programs/Two")]
+        self.credit = {self.pairs[0]: "fblit", self.pairs[1]: "ftext"}
+        self.fresh(self.pairs, self.credit, keys=("fblit", "ftext"))
+
+    def open(self):
+        return amigafs.ExistingWriter.open(self.handle, 0, BLOCKS)
+
+    def remove(self, key, mutate=None):
+        writer = self.open()
+        if mutate:
+            mutate(writer)
+        record = installed.read(writer)
+        package = record.packages[key]
+        others = [p for k, p in record.packages.items() if k != key]
+        report = software.remove_package(writer, package, others)
+        software.write_record(writer, others)
+        writer.close()
+        return report
+
+    def test_untouched_files_and_the_drawer_go(self):
+        report = self.remove("fblit")
+        self.assertTrue(report.clean, report.kept)
+        vol = self.reader()
+        self.assertIsNone(vol.find("Programs/One"))
+        self.assertIsNone(vol.find("Programs/One.info"))
+        self.assertIsNotNone(vol.find("Programs/Two/Two"))
+        self.assertEqual(list(installed.read(vol).packages), ["ftext"])
+
+    def test_an_edited_file_is_kept_and_so_is_its_drawer(self):
+        def edit(writer):
+            drawer = writer.find("Programs/One").block
+            writer.replace_file(drawer, "One", b"mine")
+        report = self.remove("fblit", edit)
+        self.assertIn("Programs/One/One", [p for p, _ in report.kept])
+        vol = self.reader()
+        self.assertEqual(vol.read_file(vol.find("Programs/One/One")), b"mine")
+        self.assertIsNone(vol.find("Programs/One/Docs"))
+
+    def test_a_stranger_file_keeps_the_drawer(self):
+        def add(writer):
+            writer.write_file(writer.find("Programs/One").block, "notes", b"x")
+        report = self.remove("fblit", add)
+        self.assertIn("Programs/One", [p for p, _ in report.kept])
+        self.assertIsNotNone(self.reader().find("Programs/One/notes"))
+        self.assertIsNone(self.reader().find("Programs/One/One"))
+
+    def test_a_file_a_remaining_package_lists_stays(self):
+        writer = self.open()
+        record = installed.read(writer)
+        two = record.packages["ftext"]
+        two.files["Programs/One/Libs/shared.library"] = \
+            record.packages["fblit"].files["Programs/One/Libs/shared.library"]
+        report = software.remove_package(writer, record.packages["fblit"], [two])
+        writer.close()
+        self.assertIn("Programs/One/Libs/shared.library",
+                      [p for p, _ in report.kept])
+        self.assertIsNotNone(self.reader().find(
+            "Programs/One/Libs/shared.library"))
+
+    def test_a_file_that_is_gone_is_not_an_error(self):
+        def lose(writer):
+            writer.delete(writer.find("Programs/One").block, "One")
+        report = self.remove("fblit", lose)
+        self.assertEqual(report.gone, ["Programs/One/One"])
+        self.assertIsNone(self.reader().find("Programs/One"))
+
+    def test_the_bitmap_stays_true(self):
+        free = self.open().free_blocks
+        self.remove("fblit")
+        after = self.open().free_blocks
+        self.assertGreater(after, free)
+        root = self.reader().read_block(self.reader().root)
+        import struct
+        self.assertEqual(struct.unpack_from(">i", root, 312)[0], -1)
+
+
+class UserStartup(Card):
+    def card(self, text=None):
+        volume = amigafs.VolumeWriter.format(self.handle, 0, BLOCKS, "Test")
+        if text is not None:
+            volume.write_file(volume.makedirs("S"), "User-Startup",
+                              text.encode("latin-1"))
+        volume.close()
+        return amigafs.ExistingWriter.open(self.handle, 0, BLOCKS)
+
+    def text(self):
+        vol = self.reader()
+        return vol.read_file(vol.find("S/User-Startup")).decode("latin-1")
+
+    def record(self, key, lines):
+        return installed.InstalledPackage(key, key, "", {}, [], lines)
+
+    def test_lines_go_in_under_markers_with_a_guard(self):
+        writer = self.card()
+        added = software.add_startup(writer, [("a", ["C:A"])], 10)
+        writer.close()
+        self.assertEqual(added, ["a"])
+        self.assertEqual(self.text().split("\n")[-6:],
+                         ["FailAt 21", ";BEGIN pistorm:a", "C:A",
+                          ";END pistorm:a", "FailAt 10", ""])
+
+    def test_a_second_package_goes_inside_the_existing_guard(self):
+        writer = self.card()
+        software.add_startup(writer, [("a", ["C:A"])], 10)
+        software.add_startup(writer, [("b", ["C:B"])], 10)
+        software.add_startup(writer, [("b", ["C:B"])], 10)     # twice: no-op
+        writer.close()
+        lines = self.text().split("\n")
+        self.assertEqual(lines.count(";BEGIN pistorm:b"), 1)
+        self.assertEqual(lines[-3:], [";END pistorm:b", "FailAt 10", ""])
+        self.assertEqual(lines.count("FailAt 21"), 1)
+
+    def test_an_identical_block_is_removed_and_the_reset_kept(self):
+        writer = self.card()
+        software.add_startup(writer, [("a", ["C:A"]), ("b", ["C:B"])], 10)
+        report = software.RemoveReport("a")
+        software._remove_startup(writer, self.record("a", ["C:A"]), report)
+        writer.close()
+        self.assertTrue(report.startup_removed)
+        lines = self.text().split("\n")
+        self.assertNotIn("C:A", lines)
+        self.assertEqual(lines[-6:], ["FailAt 21", ";BEGIN pistorm:b", "C:B",
+                                     ";END pistorm:b", "FailAt 10", ""])
+
+    def test_an_edited_block_is_left(self):
+        writer = self.card()
+        software.add_startup(writer, [("a", ["C:A"])], 10)
+        report = software.RemoveReport("a")
+        software._remove_startup(writer, self.record("a", ["C:A", "C:Z"]),
+                                 report)
+        writer.close()
+        self.assertFalse(report.startup_removed)
+        self.assertIn("edited", report.startup_note)
+        self.assertIn("C:A", self.text())
+
+    def test_the_users_own_lines_survive(self):
+        writer = self.card("Assign Mine: SYS:Mine\n")
+        software.add_startup(writer, [("a", ["C:A"])], 21)
+        software._remove_startup(writer, self.record("a", ["C:A"]),
+                                 software.RemoveReport("a"))
+        writer.close()
+        self.assertEqual(self.text().strip().splitlines()[0],
+                         "Assign Mine: SYS:Mine")
+        self.assertNotIn("C:A", self.text())
 
 
 if __name__ == "__main__":
