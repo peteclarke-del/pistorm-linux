@@ -112,7 +112,7 @@ class Pi(enum.Enum):
     @property
     def label(self) -> str:
         return {
-            Pi.PI3: "Raspberry Pi 3A+ or 3B+",
+            Pi.PI3: "Raspberry Pi 3A+, 3B+ or Zero 2 W",
             Pi.PI4: "Raspberry Pi 4B or 400",
             Pi.CM4: "Compute Module 4",
         }[self]
