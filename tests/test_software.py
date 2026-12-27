@@ -260,6 +260,51 @@ class UserStartup(Card):
         self.assertNotIn("C:A", self.text())
 
 
+class Planning(unittest.TestCase):
+    def plan(self, add, remove, have, script=None):
+        return software.plan_changes(add, remove, have, script or {})
+
+    def test_a_package_another_needs_cannot_be_taken_off(self):
+        needer = next(p for p in packages.CATALOGUE if p.requires
+                      and all(r in packages.CATALOGUE_BY_KEY
+                              for r in p.requires))
+        need = needer.requires[0]
+        changes = self.plan([], [need], [need, needer.key])
+        self.assertTrue(any(needer.label in p for p in changes.problems),
+                        changes.problems)
+
+    def test_taking_both_off_is_fine(self):
+        needer = next(p for p in packages.CATALOGUE if p.requires
+                      and all(r in packages.CATALOGUE_BY_KEY
+                              for r in p.requires))
+        need = needer.requires[0]
+        changes = self.plan([], [need, needer.key], [need, needer.key])
+        self.assertEqual(changes.problems, [])
+
+    def test_a_clash_with_what_is_installed_is_reported(self):
+        pair = next((a, b) for a in packages.CATALOGUE for b in packages.CATALOGUE
+                    if a.key != b.key and any(c.refused and c.other == b.key
+                                              for c in a.clashes))
+        changes = self.plan([pair[0].key], [], [pair[1].key])
+        self.assertTrue(changes.problems)
+
+    def test_swapping_is_allowed(self):
+        pair = next((a, b) for a in packages.CATALOGUE for b in packages.CATALOGUE
+                    if a.key != b.key and any(c.refused and c.other == b.key
+                                              for c in a.clashes))
+        changes = self.plan([pair[0].key], [pair[1].key], [pair[1].key])
+        self.assertEqual(changes.problems, [])
+
+    def test_what_is_there_is_a_note_not_a_change(self):
+        changes = self.plan(["lha"], ["installer"], ["lha"])
+        self.assertTrue(changes.empty)
+        self.assertEqual(len(changes.notes), 2)
+
+    def test_boot_script_packages_are_refused(self):
+        changes = self.plan(["lha"], [], [], {"lha": "x.library"})
+        self.assertTrue(any("Startup-Sequence" in p for p in changes.problems))
+
+
 class Journalling(Card):
     def test_revert_restores_the_image_byte_for_byte(self):
         self.fresh([(self.source("one", {"a": b"A" * 5000}), "Programs/One")],

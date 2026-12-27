@@ -120,7 +120,8 @@ def read(volume) -> InstalledSet:
 
 
 def describe(packages: list[InstalledPackage],
-             kept: list[tuple[str, str, str]] = ()) -> str:
+             kept: list[tuple[str, str, str]] = (),
+             carried: list[str] = ()) -> str:
     """The whole record text for ``packages``: the part a person reads, then
     the ``;@`` block.  ``kept`` is ``(label, path, why)`` for files left
     behind by a removal."""
@@ -151,6 +152,7 @@ def describe(packages: list[InstalledPackage],
             out.append("; lines in S:User-Startup, between")
             out.append(f";     ;BEGIN pistorm:{package.key} and "
                        f";END pistorm:{package.key}")
+    out += list(carried)
     if kept:
         out += ["", "; Left on the card when software was removed, because",
                 "; they were not as the imager wrote them:"]

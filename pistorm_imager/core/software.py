@@ -10,7 +10,7 @@ from __future__ import annotations
 import dataclasses
 import re
 
-from . import amigafs, installed
+from . import amigafs, installed, packages
 
 BEGIN = ";BEGIN pistorm:"
 END = ";END pistorm:"
@@ -200,7 +200,8 @@ def add_startup(writer, blocks: list[tuple[str, list[str]]], level: int,
 
 
 def write_record(writer, packages: list[installed.InstalledPackage],
-                 kept: list[tuple[str, str, str]] = ()) -> None:
+                 kept: list[tuple[str, str, str]] = (),
+                 carried: list[str] = ()) -> None:
     """Replace the record on the card with one that describes ``packages``."""
     folder = writer.find("S")
     if folder is None:
@@ -208,5 +209,85 @@ def write_record(writer, packages: list[installed.InstalledPackage],
     else:
         folder = folder.block
     name = installed.MANIFEST_PATH.rpartition("/")[2]
-    text = installed.describe(packages, kept)
+    text = installed.describe(packages, kept, carried)
     writer.replace_file(folder, name, text.encode("latin-1", "replace"))
+
+
+# ------------------------------------------------------------------- planning
+
+@dataclasses.dataclass
+class Changes:
+    """What a run would do to a card, and what stops it."""
+
+    adds: list[str] = dataclasses.field(default_factory=list)
+    removes: list[str] = dataclasses.field(default_factory=list)
+    also: list[str] = dataclasses.field(default_factory=list)
+    problems: list[str] = dataclasses.field(default_factory=list)
+    notes: list[str] = dataclasses.field(default_factory=list)
+
+    @property
+    def empty(self) -> bool:
+        return not self.adds and not self.removes
+
+
+def _label(key: str) -> str:
+    package = packages.CATALOGUE_BY_KEY.get(key)
+    return package.label if package is not None else key
+
+
+def plan_changes(add: list[str], remove: list[str], have: list[str],
+                 boot_script: dict[str, str]) -> Changes:
+    """Check a wish against what the card holds.
+
+    ``add`` are packages to put on, ``remove`` to take off, ``have`` what the
+    record says is there, and ``boot_script`` the packages whose install edits
+    S:Startup-Sequence, which is not done or undone in place.
+    """
+    out = Changes()
+    have_set = set(have)
+    for key in [*add, *remove]:
+        if key not in packages.CATALOGUE_BY_KEY:
+            out.problems.append(f"Unknown software: {key}.")
+    if out.problems:
+        return out
+    out.adds = [k for k in dict.fromkeys(add) if k not in have_set]
+    out.removes = [k for k in dict.fromkeys(remove) if k in have_set]
+    for key in add:
+        if key in have_set:
+            out.notes.append(f"{_label(key)} is on the card already.")
+    for key in remove:
+        if key not in have_set:
+            out.notes.append(f"{_label(key)} is not on the card, so there is "
+                             f"nothing to remove.")
+    for key in out.adds:
+        if key in out.removes:
+            out.problems.append(f"{_label(key)} is both added and removed.")
+    for key in out.adds + out.removes:
+        if key in boot_script:
+            out.problems.append(
+                f"{_label(key)} needs a line in S:Startup-Sequence, which is "
+                f"not added or taken out on a card that is already built; use "
+                f"Rebuild.")
+    after = [k for k in have if k not in out.removes] + out.adds
+    for key in out.removes:
+        needers = [o for o in after if packages.depends_on(o, key, after)]
+        for other in needers:
+            out.problems.append(
+                f"{_label(other)} needs {_label(key)}. Take {_label(other)} "
+                f"off as well, or keep {_label(key)}.")
+    out.problems += [p for p in packages.refused_pairs(after)
+                     if p not in out.problems]
+    wanted = [k for k in packages.expand(out.adds, have=have)
+              if k not in have_set and k not in out.adds]
+    out.also = wanted
+    for key in wanted:
+        out.notes.append(f"{_label(key)} comes with what you added.")
+    for key in have:
+        if key in out.removes:
+            continue
+        needed_only_by = [r for r in out.removes
+                          if key in packages.expand([r])[:-1]]
+        if needed_only_by:
+            out.notes.append(f"{_label(key)} was installed for "
+                             f"{_label(needed_only_by[0])} and stays.")
+    return out
