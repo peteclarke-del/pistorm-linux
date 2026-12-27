@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -205,7 +206,8 @@ class GettingOnline(unittest.TestCase):
 class FromItsImage(_Scratch):
     """An image is attached read-only and its Linux partition mounted."""
 
-    def test_the_drives_are_found_inside_the_image(self):
+    def image(self) -> Path:
+        """A PiMiga card image: a DOS label and one ext4 partition."""
         root = self.scratch()
         disks = self.pimiga()
         tree = disks.parent.parent.parent.parent       # above home/pi
@@ -220,27 +222,59 @@ class FromItsImage(_Scratch):
         subprocess.run(["dd", f"if={part}", f"of={image}", "bs=512",
                         "seek=2048", "conv=notrunc", "status=none"],
                        check=True)
+        return image
+
+    def attach(self, image: Path) -> Path:
+        """Find the drives in ``image``; the loop device goes with the test."""
         try:
             found = pimiga.disks_in(image)
         except RuntimeError as error:
             self.skipTest(f"udisks would not attach it here: {error}")
-        self.addCleanup(self.detach, image)
+        #  Taken now, while the image is there to be matched, and detached
+        #  before the scratch folder holding the image is removed.
+        self.addCleanup(self.detach, pimiga._loops_for(image))
+        return found
+
+    def test_the_drives_are_found_inside_the_image(self):
+        image = self.image()
+        found = self.attach(image)
         self.assertIsNotNone(found)
         self.assertTrue((found / "System").is_dir())
         self.assertEqual(pimiga.needs(found).cpu, Cpu.M68040)
         self.assertEqual(pimiga.disks_in(image), found, "mounted once")
+        self.assertEqual(len(pimiga._loops_for(image)), 1)
+
+    def test_an_image_of_the_same_name_is_not_taken_for_it(self):
+        first, second = self.image(), self.image()
+        self.assertEqual(first.name, second.name)
+        found = self.attach(first)
+        self.assertEqual(pimiga._loops_for(second), [])
+        other = self.attach(second)
+        self.assertNotEqual(found, other)
+        self.assertEqual(len(pimiga._loops_for(first)), 1)
+        self.assertNotEqual(pimiga._loops_for(first),
+                            pimiga._loops_for(second))
 
     @staticmethod
-    def detach(image: Path) -> None:
-        for device in pimiga._loops_for(image):
+    def detach(devices: list[str]) -> None:
+        """Unmount each partition; the loop device clears itself after.
+
+        The desktop can hold a fresh mount for a moment while it looks at it,
+        so the unmount is tried again before it is given up.
+        """
+        for device in devices:
             for partition in pimiga._partitions(device):
-                subprocess.run(["udisksctl", "unmount", "-b", partition,
-                                "--no-user-interaction"], check=False,
-                               capture_output=True)
+                for _ in range(10):
+                    done = subprocess.run(
+                        ["udisksctl", "unmount", "-b", partition,
+                         "--no-user-interaction"], check=False,
+                        capture_output=True, text=True)
+                    if done.returncode == 0 or "not mounted" in done.stderr:
+                        break
+                    time.sleep(0.5)
             subprocess.run(["udisksctl", "loop-delete", "-b", device,
                             "--no-user-interaction"], check=False,
                            capture_output=True)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,6 +15,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -148,17 +149,31 @@ DISKS_IN_IMAGE = Path("home/pi/pimiga/disks")
 def _loops_for(image: Path) -> list[str]:
     """Loop devices already backed by this image, if any.
 
-    losetup reports the backing file relative to the mount it lives on, so
-    only its name can be compared.
+    losetup can report the backing file relative to the mount it lives on, so
+    the path is no use for telling two images of the same name apart. The
+    backing inode and device are: they are compared, and an image that cannot
+    be looked at has no loop devices.
     """
     try:
-        listed = subprocess.run(["losetup", "--json", "--list"],
-                                capture_output=True, text=True, check=False)
+        found = os.stat(image)
+        listed = subprocess.run(
+            ["losetup", "--json", "--list",
+             "-O", "NAME,BACK-INO,BACK-MAJ:MIN"],
+            capture_output=True, text=True, check=False)
         devices = json.loads(listed.stdout or "{}").get("loopdevices", [])
     except (OSError, ValueError):
         return []
+    wanted = (found.st_ino, f"{os.major(found.st_dev)}:{os.minor(found.st_dev)}")
     return [device["name"] for device in devices
-            if Path(str(device.get("back-file") or "")).name == image.name]
+            if (_as_int(device.get("back-ino")),
+                str(device.get("back-maj:min") or "")) == wanted]
+
+
+def _as_int(value) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _mountpoints(device: str) -> list[Path]:
