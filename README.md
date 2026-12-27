@@ -4382,6 +4382,14 @@ For music there is **AMPlifier** (modules, MP3, skins) and **DigiBooster 1.7**
 as an eight channel tracker, and **HippoPlayer**, the classic lightweight
 player - all three from Aminet.
 
+**Emu68PWM** is the AHI driver for the 3.5 mm jack of a Pi 3B, 3B+, 3A+ or
+4B. It is offered for the Pi 3 and Pi 4 choices and needs AHI. The driver
+refuses boards with no jack (Pi 400, Zero 2 W, Compute Modules), which the Pi
+choice cannot tell apart from the ones that have it, so the note says so. On a
+Pi 4 it needs Emu68 1.1 or newer; a Pi 3 runs on 1.0.7, so the catalogue states
+the Pi 4 limit in the note and does not gate on it. The Pi 3 also gets
+`arm-intc.library`. The driver is a beta, and its MUI mixer is not installed.
+
 **Suggested load** picks a set from the machine and the display, because the
 right answer genuinely differs:
 
