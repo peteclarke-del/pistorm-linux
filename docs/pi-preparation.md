@@ -18,7 +18,7 @@ sudo rpi-eeprom-config            # print the current settings
 ```
 
 `BOOT_ORDER` is read from right to left, one digit per boot mode: `1` is the
-SD card, `4` is USB mass storage, `6` is the network, `f` restarts the
+SD card, `4` is USB mass storage, `2` is the network, `6` is NVMe, `f` restarts the
 sequence. The default, `0xf41`, tries the SD card, then USB, then loops. To
 change it:
 
