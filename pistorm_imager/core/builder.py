@@ -40,7 +40,8 @@ from typing import TYPE_CHECKING
 
 from . import (amigacd, amigafs, amigainfo, amigaos, amipi603, bootaddon, bootcfg, compat,
                content, devices, emu68, firstboot, hdfcheck, imgsrc,
-               kickstart, mbr, netconf, packages, pfs3, postwrite, rdb, readback)
+               installed as installed_record, journal, kickstart, mbr, netconf, packages, pfs3, postwrite, rdb, readback,
+               software as software_changes)
 from .fat32 import Fat32
 from .util import (MIB, Cancelled, Progress, align_up, copy_stream, human_size,
                    require_tool, run)
@@ -80,6 +81,9 @@ class BuildMode(enum.Enum):
     #  A whole card made by AmiPi603's own card maker: AmigaOS 4.1 on an
     #  A1200. None of the other settings of a build apply to it.
     AMIPI603 = "amipi603"
+    #  Software added to or taken off a card that is already built, one file
+    #  at a time; nothing is formatted and nothing else on the card is touched.
+    SOFTWARE = "software"
 
 
 #  The modes that are not builds: nothing is put on a card but its own
@@ -112,6 +116,7 @@ class Task(enum.Enum):
     PREPARED = "prepared"           # a finished image written as it is
     DRIVE_IMAGE = "drive-image"     # an .hdf with a boot partition around it
     REBUILD = "rebuild"             # one drive on an existing card
+    SOFTWARE = "software"           # software added or removed in place
     UPDATE = "update"               # the boot partition of an existing card
     EXPORT = "export"               # drives read back out as .hdf files
     BACKUP = "backup"               # a whole card read into a compressed file
@@ -127,6 +132,7 @@ class Task(enum.Enum):
                 Task.PREPARED: BuildMode.IMAGE,
                 Task.DRIVE_IMAGE: BuildMode.HDF,
                 Task.REBUILD: BuildMode.REWRITE,
+                Task.SOFTWARE: BuildMode.SOFTWARE,
                 Task.UPDATE: BuildMode.CUSTOMISE,
                 Task.EXPORT: BuildMode.EXPORT,
                 Task.BACKUP: BuildMode.BACKUP,
@@ -151,8 +157,8 @@ class Task(enum.Enum):
 
     @property
     def writes_boot_partition(self) -> bool:
-        return self not in (Task.AMIGA_DRIVE, Task.REBUILD, Task.EXPORT,
-                            Task.BACKUP, Task.RESTORE)
+        return self not in (Task.AMIGA_DRIVE, Task.REBUILD, Task.SOFTWARE,
+                            Task.EXPORT, Task.BACKUP, Task.RESTORE)
 
     @property
     def fills_drives(self) -> bool:
@@ -267,6 +273,11 @@ class BuildConfig:
     #  one drive on an existing card. Its size, file system and whether it is
     #  the one the machine boots from are read off the card, not chosen.
     rewrite_drive: str = ""
+    #  Change software: the drive to change (the one the Amiga boots from if
+    #  empty) and the packages to take off.  ``package_keys`` are the ones to
+    #  put on; what is neither is left as it is.
+    software_drive: str = ""
+    software_remove: list[str] = dataclasses.field(default_factory=list)
     #  A folder of Kickstart ROMs for WHDLoad, each recognised and copied to
     #  Devs/Kickstarts under the name WHDLoad looks for. Empty: the folder
     #  the card's own Kickstart was chosen from.
@@ -823,6 +834,28 @@ class BuildConfig:
                     if self.accelerator_cpu else None)
         return self.machine().cpu_fitted(accelerator, card_cpu)
 
+    def software_change_problems(self) -> list[str]:
+        """What stops software being changed on an existing card, from the
+        job alone.  What the card holds is checked when it is read."""
+        problems: list[str] = []
+        if not self.target:
+            problems.append("No target selected.")
+        elif not self.target_is_device and not Path(self.target).is_file():
+            problems.append(f"{self.target} does not exist: changing "
+                            f"software needs the card or image that "
+                            f"already has it.")
+        if not self.package_keys and not self.software_remove:
+            problems.append("Choose software to add or to take off.")
+        problems += [f"Unknown software: {key}."
+                     for key in [*self.package_keys, *self.software_remove]
+                     if key not in packages.CATALOGUE_BY_KEY]
+        problems += [f"{packages.CATALOGUE_BY_KEY[key].label} is both added "
+                     f"and taken off."
+                     for key in self.package_keys
+                     if key in self.software_remove
+                     and key in packages.CATALOGUE_BY_KEY]
+        return problems
+
     def _software_problems(self) -> list[str]:
         """What stops software being kept on the drives chosen for it."""
         problems: list[str] = []
@@ -1070,6 +1103,7 @@ class BuildConfig:
                     or self.amiga_only != (task is Task.AMIGA_DRIVE)):
                 continue
             if task.emu68 is not None and task.mode is not BuildMode.REWRITE \
+                    and task.mode is not BuildMode.SOFTWARE \
                     and task.mode is not BuildMode.EXPORT \
                     and task.mode not in COPY_MODES \
                     and self.install_emu68 != task.emu68:
@@ -1118,6 +1152,7 @@ class BuildConfig:
             problems.append("Only a new PiStorm card can have its drives "
                             "written somewhere else.")
         if self.mode in (BuildMode.EXPORT, BuildMode.REWRITE,
+                         BuildMode.SOFTWARE,
                          BuildMode.CUSTOMISE, BuildMode.IMAGE) \
                 or self.mode in COPY_MODES:
             if self.boot_only:
@@ -1407,6 +1442,8 @@ class BuildConfig:
             return problems
         if self.mode in COPY_MODES:
             return problems + self.copy_problems()
+        if self.mode is BuildMode.SOFTWARE:
+            return problems + self.software_change_problems()
         if not self.target:
             problems.append("No target selected.")
         if self.mode is BuildMode.IMAGE and not self.source_image:
@@ -1742,6 +1779,348 @@ def _rewrite_drive(config: BuildConfig, handle, target_size: int,
         postwrite.adapt_display(confined, base, table, config.rtg_display,
                                 progress)
     progress.log(f'{partition.drive_name} rebuilt as "{label}"')
+
+
+# ------------------------------------------------------- change software
+
+
+@dataclasses.dataclass
+class SoftwareCard:
+    """What reading a card says about changing its software.
+
+    ``refusal`` is empty when software can be added and taken off; otherwise
+    it says why not.  ``record`` is what the imager installed, which is shown
+    whatever the refusal.
+    """
+
+    drive: str = ""
+    filesystem: str = ""
+    start: int = 0
+    end: int = 0
+    blocks: int = 0
+    reserved: int = 2
+    record: installed_record.InstalledSet = dataclasses.field(
+        default_factory=installed_record.InstalledSet)
+    old_text: str = ""
+    boot_script: str = ""
+    refusal: str = ""
+
+    @property
+    def have(self) -> list[str]:
+        return self.record.keys
+
+    @property
+    def writable(self) -> bool:
+        return not self.refusal
+
+
+def inspect_software_card(config: BuildConfig, handle=None) -> SoftwareCard:
+    """Read the card, and nothing else, to see what it holds and whether its
+    software can be changed in place."""
+    if handle is None:
+        with open(config.target, "rb") as own:
+            return inspect_software_card(config, own)
+    card = SoftwareCard()
+    located = find_rdb(handle)
+    if located is None:
+        card.refusal = (f"{config.target} has no Amiga partition table, so "
+                        f"there is no drive to change.")
+        return card
+    base, table = located
+    wanted = config.software_drive.upper()
+    partition = next((p for p in table.partitions
+                      if (p.drive_name.upper() == wanted if wanted
+                          else p.bootable)), None)
+    if partition is None:
+        names = ", ".join(p.drive_name for p in table.partitions)
+        card.refusal = (f"No drive called {config.software_drive} on the card; "
+                        f"its drives are {names}." if wanted else
+                        "The card has no drive the Amiga boots from.")
+        return card
+    geometry = table.geometry
+    card.drive = partition.drive_name
+    card.filesystem = rdb.dostype_name(partition.dostype)
+    card.start = partition.byte_offset(geometry, base)
+    card.end = card.start + partition.size_bytes(geometry)
+    card.blocks = partition.blocks(geometry)
+    card.reserved = partition.reserved_blocks
+    try:
+        if partition.dostype in (rdb.DOSTYPE_PFS3, rdb.DOSTYPE_PDS3):
+            volume = pfs3.Pfs3Volume(handle, card.start)
+            card.refusal = ("PFS3 drives cannot be changed in place yet; "
+                            "use Rebuild.")
+        else:
+            volume = amigafs.Volume(handle, card.start, card.blocks,
+                                    card.reserved)
+            if not amigafs.can_change_in_place(partition.dostype):
+                card.refusal = (f"{card.drive} is {card.filesystem}; only "
+                                f"plain FFS drives can be changed in place.")
+            elif partition.sectors_per_block != 1:
+                card.refusal = (f"{card.drive} does not use 512-byte blocks, "
+                                f"so it cannot be changed in place.")
+        entry = volume.find(installed_record.MANIFEST_PATH)
+        if entry is not None and not entry.is_dir:
+            card.old_text = volume.read_file(entry).decode("latin-1")
+            card.record = installed_record.parse(card.old_text)
+        sequence = volume.find("S/Startup-Sequence")
+        if sequence is not None and not sequence.is_dir:
+            card.boot_script = volume.read_file(sequence).decode("latin-1")
+        if not card.refusal:
+            if volume.find("S") is None:
+                card.refusal = f"{card.drive} has no S: drawer."
+            elif not partition.bootable:
+                card.refusal = (f"{card.drive} is not the drive the Amiga "
+                                f"boots from; software is kept on that one.")
+            elif not card.record.present:
+                card.refusal = ("This card has no record of what the imager "
+                                "installed, so nothing on it can be told "
+                                "from your own files. Use Rebuild.")
+            elif card.record.legacy:
+                card.refusal = ("This card was built by an older imager whose "
+                                "record cannot say which files are which. "
+                                "Use Rebuild.")
+    except (amigafs.AmigaFsError, pfs3.Pfs3Error) as error:
+        card.refusal = card.refusal or f"{card.drive} could not be read: {error}"
+    return card
+
+
+def software_plan(config: BuildConfig, card: SoftwareCard
+                  ) -> "software_changes.Changes":
+    """What would be added and taken off, checked against what is there."""
+    changes = software_changes.plan_changes(
+        list(config.package_keys), list(config.software_remove), card.have,
+        _needs_the_boot_script())
+    if card.refusal:
+        changes.problems.insert(0, card.refusal)
+    return changes
+
+
+def _carried_text(card: SoftwareCard) -> list[str]:
+    """Sections of the old readable record that are not about packages the
+    record tracks - software kept on another drive, and the like."""
+    head = card.old_text.split(installed_record.MARK)[0]
+    tracked = {p.label for p in card.record.packages.values()}
+    kept: list[str] = []
+    for block in head.split("\n\n"):
+        lines = [line for line in block.splitlines() if line.strip()]
+        if not lines or not lines[0].startswith("; "):
+            continue
+        label = lines[0][2:].strip()
+        if label in tracked or lines[0].startswith(
+                ("; What the", "; These lines", "; Left on", "; Below,",
+                 "; AmigaOS has no")):
+            continue
+        if all(line.startswith(";") for line in lines) and not any(
+                "(on " in line for line in lines):
+            continue
+        kept += ["", *lines]
+    return kept
+
+
+def _run_software(config: BuildConfig, progress: Progress) -> None:
+    """Add and take off software on a built card, file by file."""
+    if config.cache_root:
+        emu68.use_cache(config.cache_root)
+    problems = config.validate()
+    if problems:
+        raise RuntimeError("; ".join(problems))
+    progress.step("Reading the card")
+    card = inspect_software_card(config)
+    changes = software_plan(config, card)
+    if changes.problems:
+        raise RuntimeError(" ".join(changes.problems))
+    for note in changes.notes:
+        progress.log(f"NOTE: {note}")
+    progress.log("NOTE: whether the software suits the card's machine is not "
+                 "checked here.")
+    if changes.empty:
+        progress.log("Nothing to change.")
+        progress.step("Done")
+        return
+    install = changes.adds + changes.also
+    workdir = Path(tempfile.mkdtemp(prefix="pistorm-imager-"))
+    scratch = _BUILD_SCRATCH.set(workdir)
+    held = _BUILD_SOFTWARE.set({})
+    try:
+        #  Fetched before the card is claimed, so a download that fails
+        #  leaves it exactly as it was.
+        run = dataclasses.replace(config, package_keys=install,
+                                  amiga_partitions=[], install_emu68=False)
+        resolved = None
+        if install:
+            resolved = _software(run, progress)
+            if _homes(run):
+                raise RuntimeError("Software kept on another drive cannot be "
+                                   "added in place; use Rebuild.")
+        if config.target_is_device:
+            devices.claim_for_writing(config.target, progress.log)
+        with _open_target(config) as handle:
+            #  Read again now the card is claimed: what was read before it
+            #  was unmounted may have been stale.
+            fresh = inspect_software_card(config, handle)
+            if (fresh.refusal != card.refusal or fresh.old_text != card.old_text
+                    or fresh.boot_script != card.boot_script):
+                raise RuntimeError("The card changed while it was being "
+                                   "claimed; nothing was written. Try again.")
+            shadowed = None
+            if config.target_is_device and config.verify_write:
+                handle = shadowed = readback.TrackedHandle(
+                    handle, emu68.cache_dir())
+            try:
+                _change_software(config, run, card, changes, resolved, handle,
+                                 progress)
+            finally:
+                if shadowed is not None:
+                    shadowed.discard()
+        progress.fraction(1.0)
+        progress.step("Done")
+    finally:
+        _BUILD_SCRATCH.reset(scratch)
+        _BUILD_SOFTWARE.reset(held)
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+def _change_software(config: BuildConfig, run: BuildConfig,
+                     card: SoftwareCard, changes, resolved, handle,
+                     progress: Progress) -> None:
+    confined = _Confined(handle, card.start, card.end, card.drive)
+    path = emu68.cache_dir() / f"software-journal-{os.getpid()}.bin"
+    try:
+        saved = journal.Journal(confined, path, (card.start, card.end))
+    except OSError as error:
+        raise RuntimeError(f"Nothing was changed: the card's original "
+                           f"blocks cannot be kept ({error}).") from error
+    try:
+        writer = amigafs.ExistingWriter.open(saved, card.start, card.blocks,
+                                             card.reserved)
+        was_free = bytes(writer._free)
+        start, end = card.start, card.end
+        saved.skip = lambda at: (start <= at < end
+                                 and was_free[(at - start) // 512] == 1)
+        progress.log(f"Only {card.drive} is written, and the blocks it holds "
+                     f"now are saved first, in {path}.")
+        _make_the_changes(config, run, card, changes, resolved, writer,
+                          progress)
+        writer.close()
+        try:
+            handle.flush()
+        except OSError:
+            pass
+    except BaseException as error:
+        try:
+            put_back = saved.revert()
+            progress.log(f"The change failed ({error}); {put_back} block(s) "
+                         f"were put back and the card is as it was.")
+        except OSError as undo:
+            progress.log(f"The change failed ({error}) and could not be "
+                         f"undone ({undo}); the saved blocks are in {path}.")
+            raise
+        try:
+            _finish_writes(config, handle, progress)
+        except Exception as check:                          # noqa: BLE001
+            progress.log(f"Reading the card back after the undo: {check}")
+        saved.discard()
+        raise
+    _finish_writes(config, handle, progress)
+    saved.discard()
+    if config.target_is_device:
+        subprocess.run(["sync"], check=False)
+        devices.reread_partition_table(config.target, progress.log)
+
+
+def _make_the_changes(config: BuildConfig, run: BuildConfig,
+                      card: SoftwareCard, changes, resolved, writer,
+                      progress: Progress) -> None:
+    record = card.record
+    leaving = set(changes.removes)
+    kept: list[tuple[str, str, str]] = []
+    for key in changes.removes:
+        package = record.packages[key]
+        others = [p for k, p in record.packages.items() if k not in leaving]
+        progress.step(f"Removing {package.label or key}")
+        try:
+            report = software_changes.remove_package(writer, package, others)
+        except (amigafs.AmigaFsError, OSError) as error:
+            progress.log(f"  WARNING: {package.label or key} could not be "
+                         f"fully removed ({error}); the rest goes on.")
+            leaving.discard(key)
+            continue
+        progress.log(f"  {len(report.removed)} file(s) removed"
+                     + (f", {len(report.gone)} already gone" if report.gone
+                        else ""))
+        for where, why in report.kept:
+            progress.log(f"  kept {where}: {why}")
+            kept.append((package.label or key, where, why))
+        if report.startup_note:
+            progress.log(f"  {report.startup_note}")
+            kept.append((package.label or key, "S:User-Startup",
+                         report.startup_note))
+    remaining = [p for k, p in record.packages.items() if k not in leaving]
+
+    added: list[installed_record.InstalledPackage] = []
+    if resolved is not None:
+        added = _add_software(run, card, resolved, writer, progress)
+    progress.step("Writing the record of what is installed")
+    old = {p.key: p for p in remaining}
+    for package in added:
+        old[package.key] = package
+    software_changes.write_record(writer, list(old.values()), kept,
+                                  carried=_carried_text(card))
+
+
+def _add_software(run: BuildConfig, card: SoftwareCard, resolved, writer,
+                  progress: Progress) -> list[installed_record.InstalledPackage]:
+    have = set(card.have)
+    credit = dict(resolved.credit)
+    pairs = [pair for pair in resolved.resolved
+             if credit.get(pair, "") not in have]
+    pairs = _layered_first(pairs, credit)
+    fixer = _make_fixer(run, progress)
+    pairs = _drop_what_needs_the_boot_script(pairs, run, fixer, progress)
+    _refuse_other_processors(credit, fixer, progress)
+    beaten = _settle_clashes(pairs, credit, fixer, progress)
+    pairs = [p for p in pairs if p not in beaten]
+    needed = 0
+    for source, _destination in pairs:
+        found = Path(source)
+        needed += (found.stat().st_size if found.is_file()
+                   else amigaos.tree_size(found)[0])
+    if needed > writer.free_bytes * 0.95:
+        raise RuntimeError(f"The software needs {human_size(needed)} and "
+                           f"{card.drive} has {human_size(writer.free_bytes)} "
+                           f"free.")
+    progress.step("Adding the software you chose")
+    spec = AmigaPartitionSpec(name=card.drive, bootable=True,
+                              overlays=list(pairs))
+    landings = Landings()
+    _apply_overlays(writer, spec, fixer, progress, landings)
+    borrowed = _scratch("pistorm-drawer-icon-")
+    if amigaos.drawer_icons_from_volume(writer, borrowed):
+        wanted = []
+        for _source, destination in pairs:
+            path = str(destination).strip("/")
+            while path:
+                if path not in wanted:
+                    wanted.append(path)
+                path = path.rpartition("/")[0]
+        amigaos.ensure_drawer_icons(writer, wanted, [borrowed], progress)
+    with_files = {credit.get(pair, "") for pair, (written, _made)
+                  in landings.items() if written}
+    blocks = [(key, lines) for key, lines in
+              _startup_blocks(run, card.boot_script, progress, credit,
+                              keys=[k for k in packages.expand(run.package_keys)
+                                    if k not in have and k in with_files])]
+    software_changes.add_startup(
+        writer, blocks, _fail_level_for_user_startup(card.boot_script))
+    for key in run.package_keys:
+        if key not in have and key not in with_files:
+            progress.log(f"  WARNING: nothing of "
+                         f"{packages.CATALOGUE_BY_KEY[key].label} was "
+                         f"written: every file was already on the card.")
+    listed = [path for package in card.record.packages.values()
+              for path in package.files]
+    return _package_records(run, pairs, credit, landings, writer, blocks,
+                            elsewhere=listed)
 
 
 def _target_size(config: BuildConfig) -> int:
@@ -2377,7 +2756,7 @@ def _install_amigaos(config: BuildConfig, handle, amiga: mbr.MbrPartition,
     spec = next((s for s in config.amiga_partitions
                  if s.name.upper() == partition.drive_name.upper()), None)
     credit: dict[tuple[str, str], str] = {}
-    landings: dict = {}
+    landings = Landings()
     extra: list[tuple[str, str]] = []
     if spec is not None:
         software = _software(config, progress)
@@ -2522,18 +2901,31 @@ def _package_startup_lines(config: "BuildConfig", boot: str = "",
                            progress: Progress | None = None,
                            credit: dict[tuple[str, str], str] | None = None
                            ) -> list[str]:
-    """The lines the chosen software needs in S:User-Startup.
+    """The lines the chosen software needs in S:User-Startup, in order."""
+    return [line for _key, lines in
+            _startup_blocks(config, boot, progress, credit)
+            for line in lines]
+
+
+def _startup_blocks(config: "BuildConfig", boot: str = "",
+                    progress: Progress | None = None,
+                    credit: dict[tuple[str, str], str] | None = None,
+                    keys: list[str] | None = None
+                    ) -> list[tuple[str, list[str]]]:
+    """The lines the chosen software needs, grouped by the package that
+    asked for them.  Lines FamiOS brings come last under an empty key.
 
     ``credit`` maps each (source, destination) pair the build resolved to the
     package that asked for it, which is how a line that has to name the files
     its own archive shipped gets them: they are read back off what was put on
     the card rather than written into the catalogue.
     """
-    lines: list[str] = []
+    blocks: list[tuple[str, list[str]]] = []
     #  expand() so that a package pulled in as a dependency gets its lines
     #  too: MUI is never ticked by name, and without its assigns muimaster
     #  cannot be found however completely its files were copied.
-    for key in packages.expand(config.package_keys):
+    for key in (packages.expand(config.package_keys) if keys is None
+                else keys):
         package = packages.CATALOGUE_BY_KEY.get(key)
         if package is not None and config.installers != firstboot.NOW:
             package = packages.for_own_installer(package)
@@ -2560,13 +2952,16 @@ def _package_startup_lines(config: "BuildConfig", boot: str = "",
                        else "has a startup line this card cannot fill in")
                 progress.log(f"  {package.label} {why}, so it is not started")
             continue
-        lines += filled
+        blocks.append((key, list(filled)))
     if _homes(config):
         moves = _software(config, progress or Progress()).moves
-        lines = [compat.repath(line, moves) for line in lines]
+        blocks = [(key, [compat.repath(line, moves) for line in lines])
+                  for key, lines in blocks]
     #  After the packages: FamiOS starts on top of what they set up. These
     #  are the Installer's own ;BEGIN/;END blocks, so Remove FamiOS finds them.
-    return lines + list(config.famios_startup)
+    if config.famios_startup:
+        blocks.append(("", list(config.famios_startup)))
+    return blocks
 
 
 def _commands_run(lines: tuple[str, ...] | list[str]) -> list[str]:
@@ -2629,6 +3024,24 @@ def _fail_level_for_user_startup(boot: str) -> int:
     return DEFAULT_FAIL_LEVEL
 
 
+STARTUP_BEGIN = ";BEGIN pistorm:"
+STARTUP_END = ";END pistorm:"
+
+
+def _marked_lines(blocks: list[tuple[str, list[str]]]) -> list[str]:
+    """Each package's lines between its own markers, so they can be found
+    again.  FamiOS's lines carry the Installer's markers already."""
+    out: list[str] = []
+    for key, lines in blocks:
+        if not lines:
+            continue
+        if key:
+            out += [STARTUP_BEGIN + key, *lines, STARTUP_END + key]
+        else:
+            out += lines
+    return out
+
+
 def _write_user_startup(volume, config: "BuildConfig",
                         progress: Progress, kept: bytes = b"",
                         boot: str = "",
@@ -2641,7 +3054,8 @@ def _write_user_startup(volume, config: "BuildConfig",
     module, gets its chance.  Copying the file into LIBS: alone would leave
     the ROM version in use and the whole package inert.
     """
-    lines = _package_startup_lines(config, boot, progress, credit)
+    blocks = _startup_blocks(config, boot, progress, credit)
+    lines = _marked_lines(blocks)
     if not lines:
         return
     folder = volume.makedirs("S")
@@ -2787,9 +3201,91 @@ def _intended_paths(source: Path, where: str) -> list[str]:
     return out
 
 
+def _package_records(config: "BuildConfig", pairs: list[tuple[str, str]],
+                     credit: dict[tuple[str, str], str],
+                     landings: "Landings | dict | None" = None,
+                     volume=None, startup=None,
+                     elsewhere: "list[str] | None" = None
+                     ) -> list["installed_record.InstalledPackage"]:
+    """What the machine-readable half of the record says, per catalogue
+    package: every file written with its size and SHA-1, the drawers this
+    build made, and the lines it put in S:User-Startup.
+
+    Only catalogue packages are recorded.  An overlay somebody added by hand
+    has no key to remove it by.
+    """
+    when = datetime.datetime.now().strftime("%d-%b-%Y %H:%M")
+    digests = getattr(landings, "digests", {})
+    elsewhere = elsewhere or []
+    records: dict[str, installed_record.InstalledPackage] = {}
+
+    def record(key: str):
+        package = packages.CATALOGUE_BY_KEY.get(key)
+        if package is None:
+            return None
+        if key not in records:
+            records[key] = installed_record.InstalledPackage(
+                key, package.label, when)
+        return records[key]
+
+    for pair in pairs:
+        target = record(credit.get(pair, ""))
+        written, made = (landings or {}).get(pair, (None, False))
+        if target is None or not written:
+            continue
+        where = str(pair[1]).strip("/")
+        if where and made and where.lower() not in SYSTEM_DRAWERS \
+                and where not in target.dirs:
+            target.dirs.append(where)
+        for path in written:
+            if path in digests:
+                target.files[path] = digests[path]
+    #  A file that was already there belongs to this package too when another
+    #  package lists it, so taking either off leaves it for the other.
+    for pair, found in getattr(landings, "present", {}).items():
+        target = record(credit.get(pair, ""))
+        if target is None:
+            continue
+        for path, digest in found.items():
+            held = any(path.lower() == other.lower()
+                       for key, other_record in records.items()
+                       if other_record is not target
+                       for other in other_record.files) or any(
+                path.lower() == other.lower() for other in elsewhere)
+            if held:
+                target.files.setdefault(path, digest)
+    #  A drawer icon this build gave a drawer of its own belongs with it.
+    for target in records.values():
+        for drawer in target.dirs:
+            icon = drawer + ".info"
+            data = _read_back(volume, icon)
+            if data is not None:
+                target.files.setdefault(icon, installed_record.digest(data))
+    if startup is None:
+        startup = _startup_blocks(config, credit=credit)
+    for key, lines in startup:
+        target = record(key)
+        if target is not None:
+            target.startup = list(lines)
+    return list(records.values())
+
+
+def _read_back(volume, path: str) -> bytes | None:
+    """A file's bytes off the volume being written, or None."""
+    try:
+        entry = volume.find(path)
+        if entry is None or entry.is_dir:
+            return None
+        return volume.read_file(entry)
+    except Exception:                                       # noqa: BLE001
+        return None
+
+
 def _manifest_text(config: "BuildConfig", pairs: list[tuple[str, str]],
                    credit: dict[tuple[str, str], str],
-                   landings: dict | None = None) -> str:
+                   landings: dict | None = None,
+                   records: "list[installed_record.InstalledPackage] | None"
+                   = None) -> str:
     """The card's own record of what this build added to it.
 
     AmigaOS has no uninstaller and Commodore's Installer never had a removal
@@ -2845,6 +3341,11 @@ def _manifest_text(config: "BuildConfig", pairs: list[tuple[str, str]],
         out.append("; These lines were added to the end of S:User-Startup,")
         out.append("; and should come out with the software that needs them.")
         out += [f";     {line}" for line in startup]
+    if records:
+        out.append("")
+        out.append("; Below, for the PiStorm imager's own use when it adds or")
+        out.append("; takes software off this card.  Leave it as it is.")
+        out += installed_record.render(records)
     return "\n".join(out) + "\n"
 
 
@@ -2896,7 +3397,8 @@ def _write_manifest_now(volume, config: "BuildConfig",
                         progress: Progress,
                         landings: dict | None = None) -> None:
     """Write it, and let anything that goes wrong reach the caller."""
-    body = _manifest_text(config, pairs, credit, landings)
+    records = _package_records(config, pairs, credit, landings, volume)
+    body = _manifest_text(config, pairs, credit, landings, records)
     if not body:
         return
     folder = volume.makedirs("S")
@@ -3604,6 +4106,16 @@ def _settle_clashes(overlays: list[tuple[str, str]], credit: dict | None,
     return dropped
 
 
+class Landings(dict):
+    """What each overlay put on the drive, and the digest of every file."""
+
+    def __init__(self):
+        super().__init__()
+        self.digests: dict[str, tuple[int, str]] = {}
+        #  Files an overlay found already on the drive, per overlay.
+        self.present: dict[tuple[str, str], dict[str, tuple[int, str]]] = {}
+
+
 def _apply_overlays(volume, spec: AmigaPartitionSpec, fixer,
                     progress: Progress,
                     landings: dict | None = None) -> None:
@@ -3622,10 +4134,13 @@ def _apply_overlays(volume, spec: AmigaPartitionSpec, fixer,
         if source.is_dir():
             made_the_drawer = not _drawer_exists(volume, destination)
             written: list[str] = []
+            found: dict[str, tuple[int, str]] = {}
             try:
                 copied, _renamed = amigaos.install_tree(
                     volume, source, destination, progress, compat=fixer,
-                    merge=True, written=written)
+                    merge=True, written=written,
+                    digests=getattr(landings, "digests", None),
+                    present=found if hasattr(landings, "present") else None)
             except (amigafs.AmigaFsError, pfs3.Pfs3Error) as error:
                 #  One package colliding with the drive is not a reason to
                 #  throw away a card that took an hour to build. Say which,
@@ -3634,6 +4149,8 @@ def _apply_overlays(volume, spec: AmigaPartitionSpec, fixer,
                              f"installed into {destination or ':'} - {error}. "
                              f"Everything else is unaffected.")
                 continue
+            if found:
+                landings.present.setdefault(pair, {}).update(found)
             if landings is not None and written:
                 already, made = landings.get(pair, ([], made_the_drawer))
                 landings[pair] = (already + written, made and made_the_drawer)
@@ -3666,8 +4183,10 @@ def _apply_overlays(volume, spec: AmigaPartitionSpec, fixer,
                     continue
             volume.write_file(parent, source.name, data, check_existing=True)
             if landings is not None:
-                landings[pair] = ([amigaos.landed_path(destination,
-                                                       source.name)], False)
+                landed = amigaos.landed_path(destination, source.name)
+                landings[pair] = ([landed], False)
+                if hasattr(landings, "digests"):
+                    landings.digests[landed] = installed_record.digest(data)
             progress.log(f"  overlay: {source.name} -> {destination or ':'}")
 
 
@@ -4154,7 +4673,7 @@ def _install_content(config: BuildConfig, handle, amiga: mbr.MbrPartition,
         beaten = _settle_clashes(ordered, credit, fixer, progress)
         spec = dataclasses.replace(
             spec, overlays=[p for p in ordered if p not in beaten])
-        landings: dict = {}
+        landings = Landings()
         _apply_overlays(volume, spec, fixer, progress, landings)
         if spec.bootable:
             #  Everything the floppy install does once the files are on:
@@ -5493,6 +6012,9 @@ def _run_build(config: BuildConfig, progress: Progress,
         return
     if config.mode is BuildMode.AMIPI603:
         _run_amipi603(config, progress)
+        return
+    if config.mode is BuildMode.SOFTWARE:
+        _run_software(config, progress)
         return
     if config.mode is BuildMode.EXPORT:
         from . import export as export_module                # noqa: PLC0415

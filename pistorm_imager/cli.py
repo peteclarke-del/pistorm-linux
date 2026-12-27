@@ -77,6 +77,38 @@ def cmd_inspect(args) -> int:
     return 0
 
 
+def cmd_software_list(args) -> int:
+    """What the imager installed on a card, and whether it can be changed."""
+    config = builder.BuildConfig(
+        mode=builder.BuildMode.SOFTWARE, target=args.target,
+        target_is_device=devices.is_block_device(args.target),
+        software_drive=args.drive or "")
+    try:
+        card = builder.inspect_software_card(config)
+    except OSError as error:
+        return _fail(str(error), False)
+    held = [{"key": p.key, "label": p.label, "installed": p.when,
+             "files": len(p.files), "startup_lines": len(p.startup)}
+            for p in card.record.packages.values()]
+    if args.json:
+        print(json.dumps({
+            "drive": card.drive, "filesystem": card.filesystem,
+            "writable": card.writable, "refusal": card.refusal,
+            "packages": held,
+            "unrecorded": card.record.legacy_labels}, indent=2))
+        return 0
+    print(f"{card.drive or args.target}  {card.filesystem}".rstrip())
+    for item in held:
+        print(f"  {item['key']:<14} {item['label']}  {item['installed']}  "
+              f"{item['files']} file(s)")
+    for label in card.record.legacy_labels:
+        print(f"  (old record) {label}")
+    if not held and not card.record.legacy_labels:
+        print("  nothing the imager can remove")
+    print("Software can be changed here." if card.writable else card.refusal)
+    return 0
+
+
 def cmd_identify(args) -> int:
     for path in args.roms:
         info = kickstart.identify(path, args.key)
@@ -391,6 +423,19 @@ def main(argv: list[str] | None = None) -> int:
                               help="bytes the drive will occupy (default: its "
                                    "own size)")
     check_parser.set_defaults(func=cmd_check)
+
+    software_parser = sub.add_parser(
+        "software", help="what the imager installed on a card")
+    software_sub = software_parser.add_subparsers(dest="software_command",
+                                                  required=True)
+    list_parser = software_sub.add_parser(
+        "list", help="list the software on a card; changes are made with a "
+                     "job whose task is software")
+    list_parser.add_argument("target", help="the card, or an image of one")
+    list_parser.add_argument("--drive", help="the drive to read (default: the "
+                                             "one the Amiga boots from)")
+    list_parser.add_argument("--json", action="store_true")
+    list_parser.set_defaults(func=cmd_software_list)
 
     desktop_parser = sub.add_parser(
         "install-desktop",

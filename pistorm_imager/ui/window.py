@@ -83,6 +83,10 @@ MODES = [
      "it again - a System drive with a new Workbench and software, say - "
      "leaving the partition table, the boot partition and every other drive "
      "exactly as they are."),
+    ("Change software on a card", builder.BuildMode.SOFTWARE,
+     "Add software to a card that is already built, or take off what this "
+     "tool put there, one file at a time. Nothing is formatted and your own "
+     "files are left alone."),
     ("Export drives as .hdf", builder.BuildMode.EXPORT,
      "Read the Amiga drives back out of a card or an image and write each one "
      "as its own .hdf, ready to mount in WinUAE or FS-UAE. Each file carries "
@@ -186,6 +190,12 @@ TASKS = [
      "again.",
      "view-refresh-symbolic",
      ("target", "amiga", "source", "packages", "review")),
+    (builder.Task.SOFTWARE, "Change software",
+     "Add software to a card you already have, or take off what this tool "
+     "put there, without formatting anything. Files you changed or made "
+     "yourself are left where they are.",
+     "list-add-symbolic",
+     ("target", "packages", "review")),
     (builder.Task.UPDATE, "Update an existing card",
      "Only the boot partition: a newer Emu68, another Kickstart, different "
      "settings. The Amiga drives are left alone.",
@@ -807,6 +817,8 @@ class ImagerWindow(Adw.ApplicationWindow):
         self._task: builder.Task | None = None
         self._wanted_adf_version = ""
         self._steps: tuple[str, ...] = ()
+        self._software_card = None
+        self._software_target = None
         self.stack.connect("notify::visible-child-name",
                            lambda *_a: self._update_navigation())
         #  A tick a later change made unsuitable is asked about when the
@@ -950,6 +962,9 @@ class ImagerWindow(Adw.ApplicationWindow):
         self._on_accelerator_changed()
         self._sync_visibility()
         self._relayout_partitions()
+        self._software_target = None
+        self.software_group.set_visible(task is builder.Task.SOFTWARE)
+        self._refresh_software_card()
         self._update_summary()
 
     def _task_steps(self) -> tuple[str, ...]:
@@ -1548,6 +1563,7 @@ class ImagerWindow(Adw.ApplicationWindow):
             self._settling_target = False
         self._sync_visibility()
         self._relayout_partitions()
+        self._refresh_software_card()
 
     def _follow_the_card(self) -> None:
         """Show the card's own size when writing to one, and lock the box.
@@ -2179,6 +2195,12 @@ class ImagerWindow(Adw.ApplicationWindow):
             missing = [m for m in missing if m != "No target selected"]
         if self._task is builder.Task.SPLIT and not config.drives_target:
             missing.insert(0, "where the Amiga drives go, on the Target step")
+
+        if config.mode is builder.BuildMode.SOFTWARE:
+            card = getattr(self, "_software_card", None)
+            if config.target and card is not None and card.refusal:
+                missing.append(card.refusal.rstrip("."))
+            return missing
 
         if config.mode is builder.BuildMode.AMIPI603:
             #  The card maker makes the whole card: no Emu68 release, system
@@ -2861,6 +2883,21 @@ class ImagerWindow(Adw.ApplicationWindow):
         self._forced_on: set[str] = set()
         self.package_groups: list[Adw.PreferencesGroup] = [self.packages_group]
         self.packages_group.add(self._software_browser(starting))
+        self.software_group = Adw.PreferencesGroup(
+            title="On this card",
+            description="What is ticked below is what the card holds once "
+                        "the change is made: tick to add, untick to take "
+                        "off. Back up first with the Back up task if the "
+                        "card matters.")
+        self.software_label = Gtk.Label(xalign=0.0, wrap=True, margin_top=6,
+                                        margin_bottom=6, margin_start=12,
+                                        margin_end=12)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.add_css_class("card")
+        box.append(self.software_label)
+        self.software_group.add(box)
+        self.software_group.set_visible(False)
+        page.add(self.software_group)
         page.add(self.packages_group)
 
         #  Pictures and text some software can bring, which it does not need
@@ -4344,6 +4381,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.hdf_group.set_visible(mode is builder.BuildMode.HDF)
         self._show_system()
         rebuilding = mode is builder.BuildMode.REWRITE
+        changing = mode is builder.BuildMode.SOFTWARE
         self.partition_group.set_visible(mode is builder.BuildMode.FRESH)
         self.os_group.set_visible(mode is builder.BuildMode.FRESH
                                   or (rebuilding and self._rewrite_boots()))
@@ -4351,7 +4389,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         #  only a Workbench installed from floppies: an imported drive gets
         #  the same package overlays, and hiding the list meant a card built
         #  around somebody's drive could not be given WHDLoad or iGame.
-        show_packages = (mode is builder.BuildMode.FRESH
+        show_packages = (mode is builder.BuildMode.FRESH or changing
                          or (rebuilding and self._rewrite_boots()))
         for group in self.package_groups:
             group.set_visible(show_packages)
@@ -4378,7 +4416,7 @@ class ImagerWindow(Adw.ApplicationWindow):
         #  or a drive imported onto a card this build partitions. A Workbench
         #  installed from floppies has never been watched on anything.
         self.display_group.set_visible(
-            mode is not builder.BuildMode.CUSTOMISE
+            mode not in (builder.BuildMode.CUSTOMISE, builder.BuildMode.SOFTWARE)
             and (mode not in builder.FILLS_DRIVES
                  or any(row.spec().content_hdf for row in self.partition_rows)
                  or bool(self.quick_hdf.path)))
@@ -4387,13 +4425,15 @@ class ImagerWindow(Adw.ApplicationWindow):
             show_packages
             and (any(row.spec().content_hdf for row in self.partition_rows)
                  or bool(self.quick_hdf.path)))
-        self.expand_group.set_visible(mode not in builder.FILLS_DRIVES)
+        self.expand_group.set_visible(mode not in builder.FILLS_DRIVES
+                                      and not changing)
         for row in self.extra_rows:
             row.set_visible(self.expand_row.get_active())
         #  Rebuilding a drive writes nothing to the boot partition, so there
         #  is no Emu68 to choose.
-        install = self.install_emu_row.get_active() and not rebuilding
-        self.install_emu_row.set_visible(not rebuilding)
+        install = (self.install_emu_row.get_active() and not rebuilding
+                   and not changing)
+        self.install_emu_row.set_visible(not rebuilding and not changing)
         for row in (self.variant_row, self.variant_hint, self.release_row,
                     self.local_zip_row):
             row.set_visible(install)
@@ -4414,16 +4454,19 @@ class ImagerWindow(Adw.ApplicationWindow):
         self.device_group.set_description(
             "Only removable drives are listed. Only the drive chosen below is "
             "written; the rest of the card is left as it is." if rebuilding
+            else "Only removable drives are listed. Software is added to and "
+                 "taken off the drive the Amiga boots from; nothing else on "
+                 "the card is written." if changing
             else "Only removable drives are listed. Everything on the chosen "
                  "card will be destroyed.")
         self.file_group.set_visible(not self._writing_to_device())
         updating = mode is builder.BuildMode.CUSTOMISE
-        self.file_row.must_exist = rebuilding or updating
-        self.file_row.set_title("Image file" if rebuilding or updating
+        self.file_row.must_exist = rebuilding or updating or changing
+        self.file_row.set_title("Image file" if rebuilding or updating or changing
                                 else "Save image as")
         self.file_group.set_description(
-            "The card image or .hdf that already has the drive." if rebuilding
-            else "The card image that already has the boot partition."
+            "The card image or .hdf that already has the drive."
+            if rebuilding or changing else "The card image that already has the boot partition."
             if updating else
             "A sparse .img file you can write to a card later, or use with "
             "an emulator.")
@@ -6231,6 +6274,7 @@ class ImagerWindow(Adw.ApplicationWindow):
             builder.Task.BOOT_CARD: "Write an Emu68 boot card to",
             builder.Task.AMIGA_DRIVE: "Build Amiga drives on",
             builder.Task.REBUILD: f"Rebuild {config.rewrite_drive} on",
+            builder.Task.SOFTWARE: "Change the software on",
             builder.Task.UPDATE: "Update the boot partition of",
             builder.Task.AMIPI603: "Make an AmigaOS 4.1 card with AmiPi603 on",
         }.get(task, "Write")
@@ -6731,6 +6775,8 @@ class ImagerWindow(Adw.ApplicationWindow):
         """
         if self._task is None:
             return config
+        if self._task is builder.Task.SOFTWARE:
+            return self._software_job(config)
         steps = self._task_steps()
         blank: dict = {}
         if self._task is builder.Task.AMIPI603:
@@ -6758,6 +6804,63 @@ class ImagerWindow(Adw.ApplicationWindow):
                          boingbags=[], adf_folder="", adf_version="",
                          install_amigaos=False)
         return dataclasses.replace(config, **blank) if blank else config
+
+    def _software_job(self, config: builder.BuildConfig
+                      ) -> builder.BuildConfig:
+        """The window's ticks as a change: what is ticked and not on the
+        card goes on, what is on the card and not ticked comes off."""
+        card = getattr(self, "_software_card", None)
+        have = set(card.have) if card is not None else set()
+        ticked = list(config.package_keys)
+        return dataclasses.replace(
+            config, package_keys=[k for k in ticked if k not in have],
+            software_remove=[k for k in sorted(have) if k not in ticked
+                             and k in packages.CATALOGUE_BY_KEY],
+            amiga_partitions=[], install_emu68=False, boot_addons=[],
+            package_choices=config.package_choices)
+
+    def _refresh_software_card(self) -> None:
+        """Read the chosen card and tick what it holds.
+
+        Only when the card changes, so a tick made since is not undone.
+        """
+        if self._task is not builder.Task.SOFTWARE:
+            return
+        if self._writing_to_device():
+            chosen = self._selected_device()
+            target, is_device = (chosen.path if chosen else ""), True
+        else:
+            target, is_device = self.file_row.path, False
+        if (target, is_device) == getattr(self, "_software_target", None):
+            return
+        self._software_target = (target, is_device)
+        self._software_card = None
+        message = "Choose a card or an image on the Target step."
+        if target and (is_device or Path(target).is_file()):
+            try:
+                found = builder.inspect_software_card(builder.BuildConfig(
+                    mode=builder.BuildMode.SOFTWARE, target=target,
+                    target_is_device=is_device))
+            except Exception as error:  # noqa: BLE001 - an unreadable card
+                message = f"The card could not be read: {error}"
+            else:
+                self._software_card = found
+                names = [found.record.packages[k].label or k
+                         for k in found.have]
+                message = (f"{found.drive} ({found.filesystem}). On it: "
+                           + (", ".join(names) or "nothing this tool can "
+                                                  "take off") + ".")
+                if found.refusal:
+                    message += f"\n{found.refusal}"
+        self.software_label.set_text(message)
+        have = set(self._software_card.have) if self._software_card else set()
+        was, self._ready = self._ready, False
+        try:
+            for key, row in self.package_rows.items():
+                row.set_active(key in have)
+        finally:
+            self._ready = was
+        self._update_summary()
 
     def _selected_adf_version(self) -> str:
         versions = getattr(self, "_adf_versions", [])

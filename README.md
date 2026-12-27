@@ -47,6 +47,7 @@ build adds up to, what is still needed, and Write once nothing is.
 | **A drive for the Amiga's IDE or SCSI port** | Machine, System, Drives, Software, Target, Review | Amiga drives with no boot partition: the Rigid Disk Block at block 0, where the controller looks for it. |
 | **Write an image to a card** | Machine, System, Drives, Emu68, Target, Review | One chooser for any image; the file says which it is. **A whole card** - PiMiga, an Emu68 Hatcher image, a backup of your own card - is streamed onto the target as it is, then your Emu68 build and settings are re-applied, optionally turning leftover space into a new Amiga partition. **An Amiga drive** - a WinUAE/FS-UAE/HstWB `.hdf`, the drive on its own - gets the boot partition built around it; one with no Rigid Disk Block gets one generated, and every imported drive is checked for PiStorm compatibility and repaired. The start of the file decides, compressed or not, because both kinds are often called `.img`. |
 | **Rebuild one drive** | Target, Machine, System, Software, Review | Formats one Amiga drive on a card or image you already have and fills it again, leaving the partition table, the boot partition and every other drive [exactly as they were](#rebuilding-one-drive). |
+| **Change software** | Target, Software, Review | [Adds software to a built card, or takes off what the imager put there](#changing-the-software-on-a-built-card), one file at a time, without formatting anything. |
 | **Update an existing card** | Target, Machine, Emu68, Review | Touches only the boot partition: another Emu68, another Kickstart, the HDMI mode, WiFi. |
 | **Export drives as .hdf** | Export | Reads the Amiga drives back out of a card or an image. |
 | **Back up a card** | Backup | Reads a card or a card image into a compressed `.img.xz` or `.img.zst` with a SHA-256 beside it, [all of it or as far as the last partition](#backing-up-and-restoring). |
@@ -814,6 +815,56 @@ collection.
 The card chooser lists only removable drives, and a device currently providing
 `/`, `/home`, `/boot` and friends is refused outright.
 
+## Changing the software on a built card
+
+**Change software** opens a card or image that already carries the
+imager's record, `S:PiStorm-Installed`, and lists what it installed. Ticked
+packages are what the card holds once the change is made: tick one to add it,
+untick one to take it off. The card is read first and nothing is written until
+Write.
+
+The record ends with a block of `;@` comment lines: for each package the key,
+every file with its size and SHA-1, the drawers the install made and the exact
+`S:User-Startup` lines it added, between `;BEGIN pistorm:<key>` and
+`;END pistorm:<key>`. A removal uses it like this:
+
+- a file is deleted only if its bytes still hash to what was written; a file
+  you changed is kept and listed on the Review step and in the new record;
+- a drawer the install made is deleted only once it is empty, so a file of your
+  own inside it keeps the drawer;
+- a file a package that stays also lists is kept;
+- the startup block is taken out only if it is as it was written.
+
+An addition resolves and downloads the package before the card is claimed, so
+a failed download leaves the card alone. Files already on the card are left as
+they are and are not recorded as the package's. A package a remaining package
+needs cannot be taken off; one that clashes with an installed package must be
+swapped for it in the same change, which is done by unticking the old one.
+
+What it does not do, and says so: a PFS3, OFS or other drive (use Rebuild); a
+card with no record, or one from an older release whose record names packages
+without their files (use Rebuild); a package that adds a line to
+`S:Startup-Sequence`; software kept on a drive other than the one the Amiga
+boots from; and a drive whose bitmap is flagged invalid, which the Amiga has to
+validate first. Whether a package suits the card's machine is not checked.
+
+Writing goes through a journal. Before a block that holds something is first
+overwritten, its original bytes are saved to a file in the cache folder and
+synced. If the change fails or is cancelled they are written back, and on a
+card the result is read back and compared as for any write. The drive's bitmap
+is flagged invalid for the length of the change and valid again at the end, so
+a power cut leaves a disk the Amiga validates rather than one whose bitmap it
+trusts. Back up the card first if it matters.
+
+```
+python3 -m pistorm_imager.cli software list /dev/mmcblk0 [--json]
+python3 -m pistorm_imager.cli build --job change.json --dry-run
+```
+
+A change is a job with `"mode": "software"`, `package_keys` to add and
+`software_remove` to take off; `software_drive` picks a drive by name on a
+card with several; it must be the one the Amiga boots from, as software is kept there.
+
 ## Command line
 
 The same engine without the GUI:
@@ -924,7 +975,12 @@ saved before the question existed builds the same.
 pistorm_imager/
   core/
     fat32.py     FAT32 reader/writer working directly on an image or device
-    amigafs.py   Amiga OFS/FFS: reads ADFs, creates and fills FFS partitions
+    amigafs.py   Amiga OFS/FFS: reads ADFs, creates and fills FFS partitions,
+                 and changes a finished FFS volume in place
+    installed.py the record of what the imager installed, with file hashes
+    software.py  removing a recorded package, User-Startup blocks, and
+                 checking a software change against the record
+    journal.py   saves a card's blocks before an in-place change, to put back
     amigaos.py   recognising Workbench disks and installing them; copying
                  a Linux tree onto an Amiga volume, metadata sidecars and all
     mbr.py       DOS partition table
