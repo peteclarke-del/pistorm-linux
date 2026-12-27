@@ -29,6 +29,20 @@ jobs:
       - name: Unit tests
         run: /usr/bin/python3 -m unittest discover -s tests -p 'test_*.py'
 
+  # The tests run on the Python Ubuntu 24.04 ships. Newer releases compile
+  # stricter, so every module is also compiled on the newest stable Python,
+  # with warnings as errors, to catch what would stop a later system from
+  # starting the application.
+  newest-python:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
+      - name: Compile every module
+        run: python -W error -m compileall -q -f pistorm_imager tests
+
   # The window built for real on a virtual display: every page, the task
   # modes and the settings round trip. zstd is a Recommends of the package
   # and the backup checks write a .zst.
@@ -46,7 +60,7 @@ jobs:
         run: xvfb-run -a /usr/bin/python3 tests/test_gui_smoke.py
 
   package:
-    needs: [test, gui]
+    needs: [test, gui, newest-python]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
