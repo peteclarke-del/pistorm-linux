@@ -70,8 +70,8 @@ class TheSettingsAreAHIPrefsOwn(unittest.TestCase):
         self.assertEqual([u[0] for _c, u in found[2:]], list(ahi.UNITS),
                          "the four device units and the music unit")
 
-    def test_the_ahi_package_saves_them(self):
-        made = packages.CATALOGUE_BY_KEY["ahi"].download.made
+    def test_the_paula_driver_package_saves_them(self):
+        made = packages.CATALOGUE_BY_KEY["ahidrv"].download.made
         self.assertEqual([(m.destination, m.name) for m in made],
                          [("Prefs/Env-Archive/Sys", "ahi.prefs")])
 

@@ -2167,54 +2167,67 @@ CATALOGUE: list[Package] = [
              "spare. Its scanner, xvs.library, comes with it.",
     ),
     Package(
+        "ahidrv", "AHI Paula driver",
+        "The driver that plays AHI's sound through Paula, and its list of "
+        "audio modes.",
+        #  The user archive has no Paula driver: Martin Blom ships it, and the
+        #  other drivers he is allowed to redistribute, in a second archive.
+        #  Its paula.audio is the 68020+ build; paula.audio.000 is for the
+        #  68000. The other drivers are for sound cards this machine has not
+        #  got.
+        download=Download(
+            "driver/audio/m68k-amigaos-ahidrv.lha",
+            (("m68k-amigaos-ahi/Drivers/AHI/paula.audio", "Devs/AHI"),
+             ("m68k-amigaos-ahi/Drivers/AudioModes/PAULA",
+              "Devs/AudioModes")),
+            #  AHI chooses no mode until AHI Prefs has been saved once, and
+            #  until then whatever plays through it is silent or says so.
+            made=(Made("m68k-amigaos-ahi/Drivers/AudioModes/PAULA",
+                       "ahi.prefs", "Prefs/Env-Archive/Sys",
+                       lambda source, _chosen: ahi.prefs_from(source)),)),
+        support_only=True,
+        note="Installed into DEVS:, with AHI Prefs saved to a Paula 14-bit "
+             "stereo++ mode on every unit.",
+    ),
+    Package(
         "ahi", "AHI",
         "The Amiga's standard audio interface. Programs ask AHI for sound "
         "instead of driving Paula themselves, so they share the hardware "
         "rather than fighting over it, and a stock machine gets 14-bit "
         "output instead of 8.",
         category=Category.MEDIA,
-        #  Only the prefs program needs it, but it is the only way to choose
-        #  a mode afterwards. The BGUI build would avoid the dependency; it
-        #  was passed over because its bgui.library carries floating point
-        #  instructions, reasoning that no longer holds now that a PiStorm is
-        #  known to have an FPU. The choice is unaffected - MUI is on the
-        #  card anyway - so it is left alone rather than churned.
-        requires=("mui",),
+        #  Only the prefs program needs MUI, but it is the only way to choose
+        #  a mode afterwards. AHI 6.0 ships no other build of it.
+        requires=("mui", "ahidrv"),
         download=Download(
-            "driver/audio/ahiusr_4.18.lha",
+            "driver/audio/m68k-amigaos-ahiusr.lha",
             #  What the archive's own installer copies, minus the drivers for
-            #  sound cards this machine has not got. The plain ahi.device is
-            #  the 68020+ build, which is what Emu68 presents; none of these
-            #  binaries contains a floating point instruction.
-            (("AHI/User/Devs/ahi.device", "Devs"),
-             ("AHI/User/Devs/AHI/paula.audio", "Devs/AHI"),
-             ("AHI/User/Devs/AudioModes/PAULA", "Devs/AudioModes"),
+            #  sound cards this machine has not got. ahi.device is the
+            #  68020+ build, the only one 6.0 ships, and what Emu68 presents.
+            #  The Paula driver is in the ahidrv package.
+            (("m68k-amigaos-ahi/User/Devs/ahi.device", "Devs"),
              #  The AUDIO: handler and its mountlist go together: ClassicWB's
              #  Startup-Sequence mounts DEVS:DOSDrivers/~(#?.info), so a
              #  driver shipped without its handler is a boot-time error.
-             ("AHI/User/Devs/DOSDrivers/AUDIO", "Devs/DOSDrivers"),
-             ("AHI/User/Devs/DOSDrivers/AUDIO.info", "Devs/DOSDrivers"),
-             ("AHI/User/L/AHI-Handler", "L"),
-             ("AHI/User/C/AddAudioModes", "C"),
-             ("AHI/User/Prefs/AHI.info", "Prefs"),
-             ("AHI/User/Help/ahi.guide", STAGING + "/AHI")),
-            #  The archive keeps two prefs programs side by side; the one
-            #  that lands has to be called AHI for its icon to find it.
-            rename=(("AHI/User/Prefs/AHI_MUI", "Prefs", "AHI"),),
-            #  AHI chooses no mode until AHI Prefs has been saved once, and
-            #  until then whatever plays through it is silent or says so.
-            made=(Made("AHI/User/Devs/AudioModes/PAULA", "ahi.prefs",
-                       "Prefs/Env-Archive/Sys",
-                       lambda source, _chosen: ahi.prefs_from(source)),)),
-        note="Installed, not staged: ahi.device and the Paula driver go "
-             "straight into DEVS:, and AHI Prefs into Prefs, already saved "
-             "with a Paula 14-bit stereo++ mode on every unit. Only the "
-             "Paula driver is copied - the Toccata and Delfina drivers are "
-             "for sound cards this machine has not got.",
+             ("m68k-amigaos-ahi/User/Devs/DOSDrivers/AUDIO",
+              "Devs/DOSDrivers"),
+             ("m68k-amigaos-ahi/User/Devs/DOSDrivers/AUDIO.info",
+              "Devs/DOSDrivers"),
+             ("m68k-amigaos-ahi/User/L/AHI-Handler", "L"),
+             ("m68k-amigaos-ahi/User/C/AddAudioModes", "C"),
+             ("m68k-amigaos-ahi/User/Prefs/AHI", "Prefs"),
+             ("m68k-amigaos-ahi/User/Prefs/AHI.info", "Prefs"),
+             ("m68k-amigaos-ahi/User/Docs/ahiusr.guide", STAGING + "/AHI"))),
+        note="Version 6.0, installed, not staged: ahi.device goes straight "
+             "into DEVS:, and AHI Prefs into Prefs, already saved with a "
+             "Paula 14-bit stereo++ mode on every unit. Only the Paula "
+             "driver is copied - the other drivers are for sound cards this "
+             "machine has not got. It needs a 68020 or better.",
         os_advice=(
             OsAdvice(below='2.0',
                      why='It needs AmigaOS 2.0 or newer.',
-                     source='https://aminet.net/driver/audio/ahiusr_4.18.readme'),
+                     source='https://aminet.net/driver/audio/'
+                            'm68k-amigaos-ahiusr.readme'),
         ),
     ),
     Package(
@@ -3552,9 +3565,9 @@ CATALOGUE: list[Package] = [
              "included: copy pak0.pak, and the other .pak files, from your "
              "own copy of Quake II or its demo into "
              "Games/AmiQuake2/baseq2. Its author asks for a 32-bit screen "
-             "mode, a Raspberry Pi 4 or better and AHI 4.18, since later "
-             "versions are too slow. Music needs the digital music packs, "
-             "which are not installed.",
+             "mode and a Raspberry Pi 4 or better. It recommends AHI 4.18 "
+             "for speed; the card carries AHI 6.0. Music needs the digital "
+             "music packs, which are not installed.",
         os_advice=(
             OsAdvice(below='3.1',
                      why='It needs AmigaOS 3.1 or newer.',
